@@ -180,6 +180,29 @@ struct ReadingView: View {
     @State private var pendingJump: NoteJump?
     @State private var noteSaves = 0
 
+    // Ticket 16: "Continue where you left off?" resume prompt. The book
+    // always opens at chapter 0 (the actual beginning) — a saved position
+    // anywhere else is offered as an explicit jump, never an automatic one.
+    /// Set once `restore()` judges the saved position worth asking about
+    /// (see `ResumeTunables`); nil the rest of the time.
+    @State private var resumePrompt: ResumePrompt?
+    /// Guards `present(_:)`'s chapter-fresh auto-restore from
+    /// `readingPosition` while a resume decision is pending, so the book
+    /// visibly opens at the top even when the saved chapter *is* chapter 0
+    /// (otherwise it would silently land on the saved word before the
+    /// reader ever sees the prompt).
+    @State private var resumeGate = true
+    /// A resume landing waiting for its chapter's layout to land (mirrors
+    /// `pendingJump`, kept separate so the two features can never clobber
+    /// each other's in-flight jump).
+    @State private var pendingResumeJump: PendingResumeLanding?
+    /// True after declining the resume prompt, until the reader reads past
+    /// the trivial threshold again (or switches chapters) — while true,
+    /// `persistPosition()` no-ops so the declined (still valid) saved
+    /// position survives idle navigation instead of being silently
+    /// overwritten with the top.
+    @State private var suppressPersistUntilRead = false
+
     var book: Book?
 
     final class ViewportBox {
@@ -291,6 +314,7 @@ struct ReadingView: View {
         .overlay(alignment: .bottomTrailing) { typeButton }
         .overlay { discussionOverlay }
         .overlay { noteComposerOverlay }
+        .overlay { resumeOverlay }
         .sensoryFeedback(.success, trigger: noteSaves)
         .preferredColorScheme(.dark)
         .toolbar {
@@ -353,9 +377,11 @@ struct ReadingView: View {
         let sameChapter = layout?.chapterID == column.chapterID
         var target = cursor
         if !sameChapter {
-            // Fresh chapter: restore the persisted word if it lives here.
-            if let pos = book?.readingPosition, pos.chapterIndex == chapterIndex {
-                target = pos.wordIndex
+            // Fresh chapter: restore the persisted word if it lives here —
+            // unless a resume decision is still pending (ticket 16), in
+            // which case the book stays at the top until the reader chooses.
+            if resumeGate, let pos = book?.readingPosition, pos.chapterIndex == chapterIndex {
+                target = nudgedAwayFromHeading(pos.wordIndex, in: column)
             } else {
                 target = 0
             }
@@ -379,6 +405,13 @@ struct ReadingView: View {
             Task { @MainActor in
                 // The freshly-identity-swapped ScrollView may have missed the
                 // first scroll command — land it again, settled.
+                scrollToCursor(column, animated: false)
+            }
+        } else if let resumeJump = pendingResumeJump, resumeJump.chapterIndex == chapterIndex {
+            // Ditto for an accepted cross-chapter resume landing (ticket 16).
+            pendingResumeJump = nil
+            applyResume(resumeJump.wordIndex, in: column)
+            Task { @MainActor in
                 scrollToCursor(column, animated: false)
             }
         } else {
@@ -611,17 +644,61 @@ struct ReadingView: View {
     // The persisted unit is (chapterIndex, wordIndex) — layout-independent,
     // survives any window size or font size. Scroll offset is never stored.
 
+    /// Ticket 16: decides whether the saved position is trivial (land
+    /// directly, silently — `chapterIndex`/`cursor` stay at their defaults,
+    /// which already point at the book's true beginning), the book is
+    /// finished (land directly, same as always — "continue?" is a
+    /// non-question once there's nothing left), or genuinely worth asking
+    /// about (leave the book open at the top and show the resume prompt).
+    /// See `ResumeTunables` for the thresholds and the ticket file for the
+    /// full rationale. The book always opens at chapter 0 — a saved
+    /// position anywhere else is offered as an explicit jump (`landResume`),
+    /// never silently applied, so `chapterIndex`/`cursor` are deliberately
+    /// NOT set from `pos` here (unlike pre-ticket-16 behavior).
     private func restore() {
         guard let book else { return }
-        if let pos = book.readingPosition {
-            chapterIndex = pos.chapterIndex
-            cursor = pos.wordIndex
-            wpm = Double(pos.wordsPerMinute).clamped(to: PacingTunables.range)
+        guard let pos = book.readingPosition else { return }
+        wpm = Double(pos.wordsPerMinute).clamped(to: PacingTunables.range)
+        guard let src = source(at: pos.chapterIndex) else { return }
+
+        let bodyTotal = approxTotalBodyWords(src.sections)
+        let bodyBefore = approxBodyWordsBefore(pos.wordIndex, in: src.sections)
+
+        if pos.chapterIndex == 0, bodyBefore < ResumeTunables.trivialWordThreshold {
+            // Essentially the very start of the book already — nothing to
+            // choose. `present(_:)` restores the exact word once chapter 0
+            // lands (`resumeGate` stays at its default `true`).
+            return
         }
+
+        let isLastChapter = pos.chapterIndex == sortedChapters.count - 1
+        if isLastChapter, bodyTotal - bodyBefore <= ResumeTunables.finishedTailThreshold {
+            landResume(PendingResumeLanding(
+                chapterIndex: pos.chapterIndex, wordIndex: pos.wordIndex
+            ))
+            return
+        }
+
+        // A real choice: `resumeGate = false` holds `present(_:)` at the
+        // top even if the saved chapter is chapter 0 itself.
+        resumeGate = false
+        resumePrompt = ResumePrompt(
+            chapterIndex: pos.chapterIndex,
+            wordIndex: pos.wordIndex,
+            chapterTitle: src.title,
+            percent: bodyTotal > 0 ? Double(bodyBefore) / Double(bodyTotal) : 0
+        )
     }
 
     private func persistPosition() {
         guard let book else { return }
+        if suppressPersistUntilRead {
+            // Declined resume: leave the saved position alone until the
+            // reader has actually read past the top again (or switched
+            // chapters — `withinDeclineGate()` covers both, see its doc).
+            guard !withinDeclineGate() else { return }
+            suppressPersistUntilRead = false
+        }
         let pos: ReadingPosition
         if let existing = book.readingPosition {
             pos = existing
@@ -770,7 +847,7 @@ struct ReadingView: View {
     /// Plain-key shortcuts (Space/arrows) belong to the page only while no
     /// modal composer needs the keyboard.
     private var plainKeysActive: Bool {
-        discussion == nil && noteTarget == nil
+        discussion == nil && noteTarget == nil && resumePrompt == nil
     }
 
     private var bottomBar: some View {
@@ -1274,6 +1351,116 @@ extension ReadingView {
         }
         scrollToCursor(column, animated: !reduceMotion)
         persistPosition()
+    }
+}
+
+// MARK: - Resume (ticket 16: "Continue where you left off?" prompt)
+
+extension ReadingView {
+    /// A resume landing waiting for its chapter's layout to land (mirrors
+    /// `NoteJump`, kept as a separate flag so the two jump-back features can
+    /// never clobber each other's in-flight target). Unlike `NoteJump`,
+    /// `wordIndex` is already a full COLUMN word index — `ReadingPosition`
+    /// stores it that way (see `persistPosition()`), so no section-relative
+    /// resolution is needed the way `apply(_:in:)` does for notes.
+    struct PendingResumeLanding: Equatable {
+        let chapterIndex: Int
+        let wordIndex: Int
+    }
+
+    /// Held until the target chapter has actually rendered, per the ticket
+    /// ("shown over the reading view after the chapter renders").
+    @ViewBuilder
+    var resumeOverlay: some View {
+        if let resumePrompt, displayedLayout != nil {
+            ResumeModal(
+                prompt: resumePrompt,
+                onContinue: { acceptResume(resumePrompt) },
+                onDecline: declineResume
+            )
+            .transition(.opacity)
+        }
+    }
+
+    /// Lands the cursor at a saved position, paused, animated — safe to
+    /// call whether or not that chapter's layout has landed yet (if not,
+    /// `present(_:)` finishes the job via `pendingResumeJump`).
+    func landResume(_ target: PendingResumeLanding) {
+        if target.chapterIndex == chapterIndex, let column = displayedLayout {
+            applyResume(target.wordIndex, in: column)
+        } else {
+            pendingResumeJump = target
+            chapterIndex = target.chapterIndex
+        }
+    }
+
+    /// Lands the cursor on a saved COLUMN word index, nudged off a heading
+    /// stop if it happens to sit exactly on one (ticket 17's synthetic
+    /// heading words share the persisted index space — a restored cursor
+    /// resting on one would skip straight to the "ignited" title treatment
+    /// instead of the plain word-sweep landing "continue" promises).
+    func applyResume(_ wordIndex: Int, in column: ChapterLayout) {
+        guard column.wordCount > 0 else { return }
+        let clamped = min(max(wordIndex, 0), column.wordCount - 1)
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
+            cursor = nudgedAwayFromHeading(clamped, in: column)
+        }
+        scrollToCursor(column, animated: !reduceMotion)
+        persistPosition()
+    }
+
+    /// A restored cursor must never rest ON a heading's synthetic word (see
+    /// `applyResume`). Walks forward to the next body word; if the saved
+    /// index trails off the chapter's end, walks back instead.
+    func nudgedAwayFromHeading(_ index: Int, in column: ChapterLayout) -> Int {
+        guard column.wordCount > 0 else { return 0 }
+        var i = min(max(index, 0), column.wordCount - 1)
+        while i < column.wordCount, column.words[i].isHeading { i += 1 }
+        if i >= column.wordCount {
+            i = min(max(index, 0), column.wordCount - 1)
+            while i > 0, column.words[i].isHeading { i -= 1 }
+        }
+        return i
+    }
+
+    /// True while the reader is still within the "basically nothing" zone
+    /// the decline gate (`suppressPersistUntilRead`) watches — the same
+    /// trivial test `restore()` uses (chapter 0, fewer than
+    /// `ResumeTunables.trivialWordThreshold` BODY words in), but read off
+    /// the real, already-rendered layout: unlike `restore()`'s pre-layout
+    /// estimate (which may describe a chapter that isn't even on screen),
+    /// the declined chapter is always the one actually displayed, so the
+    /// exact count — headings excluded — is free.
+    func withinDeclineGate() -> Bool {
+        guard chapterIndex == 0 else { return false }
+        guard let column = displayedLayout else { return true }
+        let upper = min(max(cursor, 0), column.wordCount)
+        let before = column.words[0..<upper].reduce(into: 0) { count, word in
+            if !word.isHeading { count += 1 }
+        }
+        return before < ResumeTunables.trivialWordThreshold
+    }
+
+    func acceptResume(_ prompt: ResumePrompt) {
+        isPlaying = false
+        resumeGate = true
+        landResume(PendingResumeLanding(
+            chapterIndex: prompt.chapterIndex, wordIndex: prompt.wordIndex
+        ))
+        withAnimation(reduceMotion ? .default : .smooth(duration: 0.18)) {
+            resumePrompt = nil
+        }
+    }
+
+    /// Leaves the cursor exactly where `present(_:)` already put it — the
+    /// natural top, no centering — and gates persistence until the reader
+    /// genuinely resumes reading (see `withinDeclineGate()`).
+    func declineResume() {
+        withAnimation(reduceMotion ? .default : .smooth(duration: 0.18)) {
+            resumePrompt = nil
+        }
+        resumeGate = true
+        suppressPersistUntilRead = true
     }
 }
 
