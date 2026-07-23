@@ -6,21 +6,31 @@ import SwiftData
 // User: an easily-pulled-away reader settling in for a focused session.
 // Emotional intent: CALM / FOCUSED — zero chrome, the screen IS the page.
 //
-// Ticket 05: the chapter is paginated into fixed pages sized to the window.
-// An amber cursor sweeps word-by-word at the reader's WPM (length- and
-// punctuation-weighted), magnifying the current word Dock-style — neighbors
-// swell with a cosine falloff, purely visual scale, never a reflow. Pages
-// turn themselves when the cursor crosses the fold; the reader can pause,
-// flip pages, or click any word to move the cursor. Pacing guides, never
-// forces.
+// Ticket 13: the chapter flows as ONE continuous scrollable column — no page
+// boundaries, no page turns. An amber cursor sweeps word-by-word at the
+// reader's WPM (length- and punctuation-weighted), magnifying the current
+// word Dock-style. While pacing plays, the view quietly nudges the scroll
+// whenever the cursor nears the viewport's edge so the reader never chases
+// it (ticket 14 upgrades this to continuous centering). The reader can pause,
+// scroll freely anywhere, or click any word to move the cursor. Pacing
+// guides, never forces.
 //
-// Performance model (ticket 12 + 05): bionic AttributedStrings are built
-// off-main by ChapterBuilder (LRU cache + neighbor prefetch); Paginator
-// (also an actor, off-main, CoreText measurement) turns a BuiltChapter into
-// absolutely-positioned word frames. The playback loop is a single async
+// Performance model (tickets 12 + 13): bionic AttributedStrings are built
+// off-main by ChapterBuilder (LRU cache + neighbor prefetch);
+// ChapterLayoutEngine (also an actor, off-main, CoreText measurement) turns a
+// BuiltChapter into one tall column of absolutely-positioned word frames.
+// Only the words near the viewport are rendered (ColumnView windowing), so
+// 200K-word chapters scroll natively. The playback loop is a single async
 // task sleeping per-word intervals — one small withAnimation per tick, and
-// Equatable word glyphs mean only the few words whose scale changed
-// re-render.
+// Equatable word glyphs mean only the few words whose scale changed re-render.
+//
+// Position model (consumed by tickets 14/16/19): the persisted unit is the
+// WORD INDEX within the chapter (ReadingPosition.chapterIndex + .wordIndex) —
+// layout-independent, so it survives resizes and font changes. The scroll
+// side is derived geometry: ChapterLayout.frame(ofWord:) maps a word to its
+// column rect, ChapterLayout.wordIndex(nearestToY:) maps a scroll offset
+// back to a word, and scrollToCursor(_:animated:) rides the viewport to the
+// cursor.
 
 // MARK: - Palette (seed 38°, analogous, WCAG-validated)
 
@@ -114,15 +124,23 @@ struct ReadingView: View {
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
     @State private var built: BuiltChapter?
-    @State private var paginated: PaginatedChapter?
-    @State private var pageIndex: Int = 0
-    /// Global word index of the amber cursor within the current chapter.
+    @State private var layout: ChapterLayout?
+    /// Global word index of the amber cursor within the current chapter —
+    /// THE position; everything else (scroll offset, progress) derives.
     @State private var cursor: Int = 0
     @State private var isPlaying = false
     @State private var wpm: Double = 250
-    /// +1 forward, -1 backward — decides which way pages drift.
-    @State private var turnDirection: Int = 1
     @State private var pageArea: CGSize = .zero
+
+    // Scroll state (ticket 13). The scroll offset is view state, not reading
+    // state — it is never persisted; the word index is.
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+    /// Quantized viewport band driving the render window (coarse on purpose:
+    /// state only changes every `bandQuantum` points of scrolling).
+    @State private var scrollBand: ScrollBand?
+    /// Precise viewport rect, updated every scroll tick WITHOUT touching
+    /// SwiftUI state (class box) — read by playback's keep-in-view logic.
+    @State private var viewport = ViewportBox()
 
     // Ticket 08: selection → Define/Explain → threaded modal.
     /// Global word range of the reader's selection in the current chapter.
@@ -140,11 +158,25 @@ struct ReadingView: View {
     /// This chapter's note anchors as global word ranges (recomputed off the
     /// render path — see `noteAnchorKey`).
     @State private var noteRanges: [Range<Int>] = []
-    /// Jump-back target waiting for another chapter's pagination to land.
+    /// Jump-back target waiting for another chapter's layout to land.
     @State private var pendingJump: NoteJump?
     @State private var noteSaves = 0
 
     var book: Book?
+
+    final class ViewportBox {
+        /// Visible rect in chapter-column coordinates.
+        var rect: CGRect = .zero
+    }
+
+    private struct ScrollBand: Equatable {
+        let index: Int
+        let viewportHeight: CGFloat
+    }
+
+    private static let bandQuantum: CGFloat = 256
+    /// Extra points rendered above/below the viewport.
+    private static let windowBuffer: CGFloat = 700
 
     private var sortedChapters: [Chapter] {
         (book?.chapters ?? []).sorted { $0.index < $1.index }
@@ -192,41 +224,31 @@ struct ReadingView: View {
         )
     }
 
-    private var layoutSpec: PageLayoutSpec? {
+    private var layoutSpec: ColumnLayoutSpec? {
         guard pageArea.width > 60, pageArea.height > 120 else { return nil }
-        return PageLayoutSpec(
+        return ColumnLayoutSpec(
             fontSize: fontSize,
-            columnWidth: min(fontSize * 34, 720, pageArea.width),
-            pageHeight: pageArea.height,
+            columnWidth: min(fontSize * 34, 720, pageArea.width).rounded(),
             dark: scheme == .dark
         )
     }
 
-    /// Only show pages that belong to the current chapter — never stale
+    /// Only show a column that belongs to the current chapter — never stale
     /// paragraphs under a new header. (A stale *layout* of the same chapter
     /// stays visible during a resize until the new one lands.)
-    private var displayedPagination: PaginatedChapter? {
-        guard let paginated, paginated.chapterID == currentMeta.id else { return nil }
-        return paginated
+    private var displayedLayout: ChapterLayout? {
+        guard let layout, layout.chapterID == currentMeta.id else { return nil }
+        return layout
     }
 
     private struct PipelineRequest: Equatable {
         let chapterID: String
-        let size: CGFloat
-        let dark: Bool
-        let columnWidth: CGFloat
-        let pageHeight: CGFloat
+        let spec: ColumnLayoutSpec
     }
 
     private var pipelineRequest: PipelineRequest? {
         guard let spec = layoutSpec else { return nil }
-        return PipelineRequest(
-            chapterID: currentMeta.id,
-            size: fontSize,
-            dark: spec.dark,
-            columnWidth: spec.columnWidth.rounded(),
-            pageHeight: spec.pageHeight.rounded()
-        )
+        return PipelineRequest(chapterID: currentMeta.id, spec: spec)
     }
 
     var body: some View {
@@ -234,7 +256,7 @@ struct ReadingView: View {
             backdrop
 
             VStack(spacing: 10) {
-                pageContainer
+                readingSurface
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGSize.self) { proxy in
                         proxy.size
@@ -268,12 +290,9 @@ struct ReadingView: View {
         .onChange(of: chapterIndex) {
             isPlaying = false
             cursor = 0
-            pageIndex = 0
+            scrollBand = nil
             clearSelection()
             persistPosition()
-        }
-        .onChange(of: pageIndex) {
-            clearSelection()
         }
         .onChange(of: wpm) {
             book?.readingPosition?.wordsPerMinute = Int(wpm)
@@ -283,30 +302,36 @@ struct ReadingView: View {
         .task(id: noteAnchorKey) { recomputeNoteRanges() }
     }
 
-    // MARK: Pipeline: build (cached) → paginate (cached) → present
+    // MARK: Pipeline: build (cached) → lay out (cached) → present
 
     private func runPipeline() async {
-        guard let request = pipelineRequest, let spec = layoutSpec else { return }
+        guard let request = pipelineRequest else { return }
         guard let src = source(at: chapterIndex) else {
             built = nil
-            paginated = nil
+            layout = nil
             return
         }
-        let chapterScheme: ColorScheme = request.dark ? .dark : .light
+        // Same-chapter re-layouts (live resize, font slider) come in bursts;
+        // a short debounce keeps detached layout passes from piling up.
+        if layout?.chapterID == request.chapterID {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+        }
+        let chapterScheme: ColorScheme = request.spec.dark ? .dark : .light
         let result = await ChapterBuilder.shared.built(
-            for: src, size: request.size, scheme: chapterScheme
+            for: src, size: request.spec.fontSize, scheme: chapterScheme
         )
         guard !Task.isCancelled else { return }
         built = result
-        prefetchNeighbors(of: chapterIndex, size: request.size)
+        prefetchNeighbors(of: chapterIndex, size: request.spec.fontSize)
 
-        let pages = await Paginator.shared.paginate(result, spec: spec)
+        let column = await ChapterLayoutEngine.shared.layout(result, spec: request.spec)
         guard !Task.isCancelled else { return }
-        present(pages)
+        present(column)
     }
 
-    private func present(_ pages: PaginatedChapter) {
-        let sameChapter = paginated?.chapterID == pages.chapterID
+    private func present(_ column: ChapterLayout) {
+        let sameChapter = layout?.chapterID == column.chapterID
         var target = cursor
         if !sameChapter {
             // Fresh chapter: restore the persisted word if it lives here.
@@ -316,24 +341,35 @@ struct ReadingView: View {
                 target = 0
             }
         }
-        target = max(0, min(target, pages.wordCount - 1))
+        target = column.wordCount > 0 ? max(0, min(target, column.wordCount - 1)) : 0
         if sameChapter {
             // Re-layout (resize / font change): keep place, no animation.
-            paginated = pages
-            cursor = max(target, 0)
-            pageIndex = pages.pageIndex(ofWord: cursor)
+            layout = column
+            cursor = target
         } else {
             withAnimation(.easeOut(duration: 0.15)) {
-                paginated = pages
-                cursor = max(target, 0)
-                pageIndex = pages.pageIndex(ofWord: cursor)
+                layout = column
+                cursor = target
             }
         }
         // A notes-list jump into another chapter completes here, once the
-        // target chapter's pagination has landed.
+        // target chapter's layout has landed.
         if let jump = pendingJump, jump.chapterIndex == chapterIndex {
             pendingJump = nil
-            apply(jump, in: pages)
+            apply(jump, in: column)
+            Task { @MainActor in
+                // The freshly-identity-swapped ScrollView may have missed the
+                // first scroll command — land it again, settled.
+                scrollToCursor(column, animated: false)
+            }
+        } else {
+            // Land the viewport on the cursor (restore / keep-place). The
+            // deferred second call catches a freshly-identity-swapped
+            // ScrollView that wasn't ready for the first.
+            scrollToCursor(column, animated: false)
+            Task { @MainActor in
+                scrollToCursor(column, animated: false)
+            }
         }
     }
 
@@ -349,17 +385,80 @@ struct ReadingView: View {
         }
     }
 
+    // MARK: Scroll geometry (word index ⇄ column offset)
+
+    /// The word range ColumnView materializes: the current scroll band plus
+    /// a buffer. Coarse band state means scrolling re-evaluates this body
+    /// only every `bandQuantum` points, not every frame.
+    private var renderWindow: Range<Int> {
+        guard let column = displayedLayout else { return 0..<0 }
+        guard let band = scrollBand else {
+            // Before the first scroll callback: render the top of the column.
+            return column.wordRange(
+                intersecting: 0...(max(pageArea.height, 400) + Self.windowBuffer)
+            )
+        }
+        let minY = CGFloat(band.index) * Self.bandQuantum - Self.windowBuffer
+        let maxY = CGFloat(band.index + 1) * Self.bandQuantum
+            + band.viewportHeight + Self.windowBuffer
+        return column.wordRange(intersecting: minY...maxY)
+    }
+
+    private var viewportHeight: CGFloat {
+        viewport.rect.height > 0 ? viewport.rect.height : pageArea.height
+    }
+
+    /// Ride the viewport so `cursor` sits ~30% from the top.
+    private func scrollToCursor(_ column: ChapterLayout, animated: Bool) {
+        guard let frame = column.frame(ofWord: cursor) else { return }
+        let target = max(frame.midY - viewportHeight * 0.3, 0)
+        if animated {
+            withAnimation(reduceMotion ? .default : ReadingMotion.autoScroll) {
+                scrollPosition.scrollTo(y: target)
+            }
+        } else {
+            scrollPosition.scrollTo(y: target)
+        }
+    }
+
+    /// Keep-in-view bridge while pacing plays: when the cursor nears the
+    /// viewport's bottom edge (or leaves it entirely), glide the scroll so
+    /// the cursor line returns to the upper third. Ticket 14 replaces this
+    /// with continuous centering.
+    private func nudgeCursorIntoView(_ column: ChapterLayout) {
+        guard let frame = column.frame(ofWord: cursor) else { return }
+        let visible = viewport.rect
+        guard visible.height > 0 else { return }
+        let bottomLimit = visible.minY + visible.height * 0.82
+        if frame.maxY > bottomLimit || frame.minY < visible.minY {
+            scrollToCursor(column, animated: !reduceMotion)
+        }
+    }
+
+    /// Manual scroll-by-viewport (chevrons + arrow keys).
+    private func scrollByViewport(_ direction: Int) {
+        guard let column = displayedLayout, viewportHeight > 0 else { return }
+        let current = viewport.rect.minY
+        let maxOffset = max(column.totalHeight - viewportHeight, 0)
+        let target = min(
+            max(current + CGFloat(direction) * viewportHeight * 0.85, 0), maxOffset
+        )
+        withAnimation(reduceMotion ? .default : ReadingMotion.autoScroll) {
+            scrollPosition.scrollTo(y: target)
+        }
+    }
+
     // MARK: Playback (one async loop; variable per-word intervals)
 
     private func playbackLoop() async {
         guard isPlaying else { return }
         while !Task.isCancelled, isPlaying {
-            guard let pag = displayedPagination, pag.wordCount > 0,
-                  cursor < pag.wordCount else {
+            guard let column = displayedLayout, column.wordCount > 0,
+                  cursor < column.wordCount else {
                 isPlaying = false
                 return
             }
-            let word = pag.words[cursor]
+            let word = column.words[cursor]
             let interval = PacingTunables.interval(weight: word.pacingWeight, wpm: wpm)
             try? await Task.sleep(for: .seconds(interval))
             guard !Task.isCancelled, isPlaying else { return }
@@ -368,55 +467,34 @@ struct ReadingView: View {
     }
 
     private func advance() {
-        guard let pag = displayedPagination else { return }
+        guard let column = displayedLayout else { return }
         let next = cursor + 1
-        guard next < pag.wordCount else {
+        guard next < column.wordCount else {
             // Chapter finished: rest on the last word; the reader decides.
             isPlaying = false
             persistPosition()
             return
         }
-        let nextPage = pag.pageIndex(ofWord: next)
-        if nextPage != pageIndex {
-            turnDirection = nextPage > pageIndex ? 1 : -1
-            withAnimation(reduceMotion ? .default : ReadingMotion.pageTurn) {
-                pageIndex = nextPage
-                cursor = next
-            }
-            persistPosition()
-        } else {
-            withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
-                cursor = next
-            }
-            if next % 25 == 0 { persistPosition() }
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
+            cursor = next
         }
+        nudgeCursorIntoView(column)
+        if next % 25 == 0 { persistPosition() }
     }
 
     private func togglePlay() {
         // Restart a finished chapter from the top.
-        if !isPlaying, let pag = displayedPagination,
-           cursor >= pag.wordCount - 1, pag.wordCount > 1 {
-            turnDirection = -1
-            withAnimation(reduceMotion ? .default : ReadingMotion.pageTurn) {
-                cursor = 0
-                pageIndex = pag.pageIndex(ofWord: 0)
-            }
+        if !isPlaying, let column = displayedLayout,
+           cursor >= column.wordCount - 1, column.wordCount > 1 {
+            cursor = 0
+            scrollPosition.scrollTo(edge: .top)
+        }
+        // Resuming pacing rides the view back to wherever the cursor rests.
+        if !isPlaying, let column = displayedLayout {
+            nudgeCursorIntoView(column)
         }
         isPlaying.toggle()
         if !isPlaying { persistPosition() }
-    }
-
-    private func turnPage(_ delta: Int) {
-        guard let pag = displayedPagination else { return }
-        let target = max(0, min(pageIndex + delta, pag.pages.count - 1))
-        guard target != pageIndex else { return }
-        turnDirection = delta > 0 ? 1 : -1
-        withAnimation(reduceMotion ? .default : ReadingMotion.pageTurn) {
-            pageIndex = target
-            let range = pag.pages[target].wordRange
-            if !range.isEmpty { cursor = range.lowerBound }
-        }
-        persistPosition()
     }
 
     private func jump(toWord id: Int) {
@@ -427,6 +505,8 @@ struct ReadingView: View {
     }
 
     // MARK: Persistence (SwiftData ReadingPosition)
+    // The persisted unit is (chapterIndex, wordIndex) — layout-independent,
+    // survives any window size or font size. Scroll offset is never stored.
 
     private func restore() {
         guard let book else { return }
@@ -449,71 +529,112 @@ struct ReadingView: View {
         }
         pos.chapterIndex = chapterIndex
         pos.wordIndex = cursor
-        if let pag = displayedPagination, pag.words.indices.contains(cursor) {
-            pos.sectionIndex = pag.words[cursor].sectionIndex
+        if let column = displayedLayout, column.words.indices.contains(cursor) {
+            pos.sectionIndex = column.words[cursor].sectionIndex
         }
         pos.wordsPerMinute = Int(wpm)
         pos.updatedAt = .now
     }
 
-    // MARK: Page container
-
-    private var pageTransition: AnyTransition {
-        if reduceMotion { return .opacity }
-        let drift = CGFloat(turnDirection) * 44
-        return .asymmetric(
-            insertion: .offset(x: drift).combined(with: .opacity),
-            removal: .offset(x: -drift).combined(with: .opacity)
-        )
-    }
+    // MARK: Reading surface (the scrollable column)
 
     @ViewBuilder
-    private var pageContainer: some View {
-        ZStack(alignment: .top) {
-            if let pag = displayedPagination, pag.pages.indices.contains(pageIndex) {
-                PageView(
-                    page: pag.pages[pageIndex],
-                    paginated: pag,
-                    spec: pag.spec,
-                    scheme: scheme,
-                    cursor: cursor,
-                    magnify: !reduceMotion,
-                    selection: selection,
-                    menuVisible: selectionMenuShown,
-                    canNote: book != nil,
-                    noteRanges: noteRanges,
-                    onTapWord: { jump(toWord: $0) },
-                    onSelectionChanged: { range in
-                        if range != nil, isPlaying { isPlaying = false }
-                        selectionMenuShown = false
-                        selection = range
-                    },
-                    onSelectionEnded: {
-                        guard selection != nil else { return }
-                        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
-                            selectionMenuShown = true
-                        }
-                    },
-                    onSelectionAction: handleSelectionAction,
-                    onSwipe: { turnPage($0) }
-                )
-                .id("\(pag.chapterID)#\(pageIndex)")
-                .transition(pageTransition)
+    private var readingSurface: some View {
+        Group {
+            if let column = displayedLayout {
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ColumnView(
+                            layout: column,
+                            window: renderWindow,
+                            scheme: scheme,
+                            cursor: cursor,
+                            magnify: !reduceMotion,
+                            selection: selection,
+                            menuVisible: selectionMenuShown,
+                            canNote: book != nil,
+                            noteRanges: noteRanges,
+                            onTapWord: { jump(toWord: $0) },
+                            onSelectionChanged: { range in
+                                if range != nil, isPlaying { isPlaying = false }
+                                selectionMenuShown = false
+                                selection = range
+                            },
+                            onSelectionEnded: {
+                                guard selection != nil else { return }
+                                withAnimation(
+                                    reduceMotion ? .default : ReadingMotion.controls
+                                ) {
+                                    selectionMenuShown = true
+                                }
+                            },
+                            onSelectionAction: handleSelectionAction
+                        )
+                        chapterFooter
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollPosition($scrollPosition)
+                .scrollIndicators(.hidden)
+                .onScrollGeometryChange(for: ScrollBand.self) { geo in
+                    ScrollBand(
+                        index: Int((geo.visibleRect.minY / Self.bandQuantum)
+                            .rounded(.down)),
+                        viewportHeight: geo.containerSize.height
+                    )
+                } action: { _, band in
+                    scrollBand = band
+                }
+                .onScrollGeometryChange(for: CGRect.self) { geo in
+                    geo.visibleRect
+                } action: { _, rect in
+                    viewport.rect = rect
+                }
+                .id(column.chapterID)
             } else {
                 // Cold chapter jump: header appears instantly, text fades in
                 // when the (usually prefetched) build + layout lands.
                 interimHeader
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
-        .gesture(
-            DragGesture(minimumDistance: 30).onEnded { value in
-                let dx = value.translation.width
-                guard abs(dx) > 60, abs(dx) > abs(value.translation.height) else { return }
-                turnPage(dx < 0 ? 1 : -1)
+    }
+
+    /// End of the column: the seam to the next chapter (or a quiet close).
+    @ViewBuilder
+    private var chapterFooter: some View {
+        VStack(spacing: 14) {
+            Capsule()
+                .fill(ReadingPalette.brand(scheme).opacity(0.35))
+                .frame(width: 44, height: 2)
+            if book != nil, chapterIndex + 1 < sortedChapters.count {
+                Button {
+                    chapterIndex += 1
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Next Chapter")
+                            .font(.system(size: 15, weight: .semibold, design: .serif))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(ReadingPalette.brand(scheme))
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(ReadingPalette.brand(scheme).opacity(0.25))
+                )
+            } else {
+                Text("The End")
+                    .font(.system(size: 13, weight: .medium, design: .serif))
+                    .foregroundStyle(ReadingPalette.inkFaded(scheme))
             }
-        )
+        }
+        .padding(.bottom, 56)
     }
 
     private var interimHeader: some View {
@@ -532,8 +653,8 @@ struct ReadingView: View {
     // MARK: Bottom bar (progress hairline + pacing controls)
 
     private var chapterProgress: Double {
-        guard let pag = displayedPagination, pag.wordCount > 1 else { return 0 }
-        return Double(cursor) / Double(pag.wordCount - 1)
+        guard let column = displayedLayout, column.wordCount > 1 else { return 0 }
+        return Double(cursor) / Double(column.wordCount - 1)
     }
 
     /// Plain-key shortcuts (Space/arrows) belong to the page only while no
@@ -551,15 +672,14 @@ struct ReadingView: View {
                     .frame(width: max(geo.size.width * chapterProgress, 2), height: 2)
             }
             .frame(width: min(fontSize * 34, 720, max(pageArea.width, 60)), height: 2)
-            .opacity(displayedPagination == nil ? 0 : 1)
+            .opacity(displayedLayout == nil ? 0 : 1)
 
             HStack(spacing: 2) {
                 // Plain-key shortcuts hand back to the keyboard while a
                 // modal is open (Space/arrows must type in the composers).
-                controlButton("chevron.left", help: "Previous page") { turnPage(-1) }
+                controlButton("chevron.up", help: "Scroll back") { scrollByViewport(-1) }
                     .keyboardShortcut(plainKeysActive
-                        ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
-                    .disabled(pageIndex == 0)
+                        ? KeyboardShortcut(.upArrow, modifiers: []) : nil)
 
                 Button(action: togglePlay) {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
@@ -573,10 +693,9 @@ struct ReadingView: View {
                     ? KeyboardShortcut(.space, modifiers: []) : nil)
                 .help(isPlaying ? "Pause pacing" : "Start pacing")
 
-                controlButton("chevron.right", help: "Next page") { turnPage(1) }
+                controlButton("chevron.down", help: "Scroll ahead") { scrollByViewport(1) }
                     .keyboardShortcut(plainKeysActive
-                        ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
-                    .disabled(displayedPagination.map { pageIndex >= $0.pages.count - 1 } ?? true)
+                        ? KeyboardShortcut(.downArrow, modifiers: []) : nil)
 
                 Divider()
                     .frame(height: 16)
@@ -617,19 +736,12 @@ struct ReadingView: View {
                     .padding(16)
                 }
 
-                if let pag = displayedPagination {
-                    Text("\(pageIndex + 1) of \(pag.pages.count)")
+                if displayedLayout != nil {
+                    Text("\(Int((chapterProgress * 100).rounded()))%")
                         .font(.system(size: 12))
                         .monospacedDigit()
                         .foregroundStyle(ReadingPalette.inkFaded(scheme))
                         .padding(.leading, 8)
-                }
-
-                if book != nil, chapterIndex + 1 < sortedChapters.count,
-                   let pag = displayedPagination, pageIndex >= pag.pages.count - 1 {
-                    nextChapterButton
-                        .padding(.leading, 10)
-                        .transition(.opacity)
                 }
             }
             .padding(.horizontal, 14)
@@ -651,23 +763,6 @@ struct ReadingView: View {
         }
         .buttonStyle(.plain)
         .help(help)
-    }
-
-    private var nextChapterButton: some View {
-        Button {
-            chapterIndex += 1
-        } label: {
-            HStack(spacing: 6) {
-                Text("Next Chapter")
-                    .font(.system(size: 12, weight: .semibold, design: .serif))
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundStyle(ReadingPalette.brand(scheme))
-            .frame(height: 34)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var chapterMenu: some ToolbarContent {
@@ -788,12 +883,12 @@ extension ReadingView {
     }
 
     /// Fresh thread from the current selection. The reading position is
-    /// deliberately untouched — closing the modal reveals the page exactly
+    /// deliberately untouched — closing the modal reveals the column exactly
     /// as it was, cursor included.
     private func openDiscussion(kind: String) {
-        guard let pag = displayedPagination, let selection else { return }
-        let range = selection.clamped(to: 0..<pag.wordCount)
-        let words = pag.words[range]
+        guard let column = displayedLayout, let selection else { return }
+        let range = selection.clamped(to: 0..<column.wordCount)
+        let words = column.words[range]
         guard let first = words.first else { return }
         let text = words.map(\.plain).joined(separator: " ")
 
@@ -802,7 +897,9 @@ extension ReadingView {
         thread.chapterIndex = chapterIndex
         thread.sectionIndex = first.sectionIndex
         // ContextAssembler wants the word index *within the section*.
-        let sectionStart = pag.words.firstIndex { $0.sectionIndex == first.sectionIndex } ?? 0
+        let sectionStart = column.words.firstIndex {
+            $0.sectionIndex == first.sectionIndex
+        } ?? 0
         thread.wordIndex = first.id - sectionStart
 
         let context: AssembledContext
@@ -901,14 +998,14 @@ extension ReadingView {
     }
 
     /// Cheap fingerprint of this chapter's note anchors + the displayed
-    /// pagination — global ranges are recomputed only when it changes, so
-    /// the per-word cursor ticks never pay for anchor resolution.
+    /// layout — global ranges are recomputed only when it changes, so the
+    /// per-word cursor ticks never pay for anchor resolution.
     private var noteAnchorKey: NoteAnchorKey {
         let anchors = (book?.notes ?? []).flatMap { note -> [Int] in
             guard note.chapterIndex == chapterIndex else { return [] }
             return [note.sectionIndex ?? 0, note.wordIndex ?? 0, note.wordLength ?? 1]
         }
-        return NoteAnchorKey(chapterID: displayedPagination?.chapterID, anchors: anchors)
+        return NoteAnchorKey(chapterID: displayedLayout?.chapterID, anchors: anchors)
     }
 
     struct NoteAnchorKey: Equatable {
@@ -917,21 +1014,22 @@ extension ReadingView {
     }
 
     private func recomputeNoteRanges() {
-        guard let book, let pag = displayedPagination else {
+        guard let book, let column = displayedLayout else {
             noteRanges = []
             return
         }
         // One scan for section start offsets, then O(1) per note.
         var sectionStart: [Int: Int] = [:]
-        for (i, word) in pag.words.enumerated() where sectionStart[word.sectionIndex] == nil {
+        for (i, word) in column.words.enumerated()
+        where sectionStart[word.sectionIndex] == nil {
             sectionStart[word.sectionIndex] = i
         }
         noteRanges = book.notes.compactMap { note in
             guard note.chapterIndex == chapterIndex,
                   let start = sectionStart[note.sectionIndex ?? 0] else { return nil }
             let lo = start + max(note.wordIndex ?? 0, 0)
-            guard lo < pag.wordCount else { return nil }
-            let hi = min(lo + max(note.wordLength ?? 1, 1), pag.wordCount)
+            guard lo < column.wordCount else { return nil }
+            let hi = min(lo + max(note.wordLength ?? 1, 1), column.wordCount)
             return lo..<hi
         }
     }
@@ -942,12 +1040,14 @@ extension ReadingView {
     /// selection wash stays lit underneath so the reader sees exactly what
     /// the note will hold.
     private func openNoteComposer() {
-        guard book != nil, let pag = displayedPagination, let selection else { return }
-        let range = selection.clamped(to: 0..<pag.wordCount)
-        let words = pag.words[range]
+        guard book != nil, let column = displayedLayout, let selection else { return }
+        let range = selection.clamped(to: 0..<column.wordCount)
+        let words = column.words[range]
         guard let first = words.first else { return }
         isPlaying = false
-        let sectionStart = pag.words.firstIndex { $0.sectionIndex == first.sectionIndex } ?? 0
+        let sectionStart = column.words.firstIndex {
+            $0.sectionIndex == first.sectionIndex
+        } ?? 0
         let target = NoteDraftTarget(
             excerpt: words.map(\.plain).joined(separator: " "),
             chapterIndex: chapterIndex,
@@ -1031,8 +1131,8 @@ extension ReadingView {
         }
     }
 
-    /// Ride back to the note's passage: same chapter jumps immediately;
-    /// another chapter switches and completes the jump when its pagination
+    /// Ride back to the note's passage: same chapter scrolls immediately;
+    /// another chapter switches and completes the jump when its layout
     /// lands (see `present`).
     private func jump(to note: Note) {
         guard book != nil, let targetChapter = note.chapterIndex else { return }
@@ -1042,26 +1142,27 @@ extension ReadingView {
             sectionIndex: note.sectionIndex ?? 0,
             wordIndex: note.wordIndex ?? 0
         )
-        if targetChapter == chapterIndex, let pag = displayedPagination {
-            apply(jump, in: pag)
+        if targetChapter == chapterIndex, let column = displayedLayout {
+            apply(jump, in: column)
         } else {
             pendingJump = jump
             chapterIndex = targetChapter
         }
     }
 
-    /// Land the cursor on the note's first word — the amber cursor itself
-    /// marks the spot, resting on the underlined passage.
-    func apply(_ jump: NoteJump, in pag: PaginatedChapter) {
-        guard pag.wordCount > 0 else { return }
-        let sectionStart = pag.words.firstIndex { $0.sectionIndex == jump.sectionIndex } ?? 0
-        let global = min(max(sectionStart + jump.wordIndex, 0), pag.wordCount - 1)
-        let targetPage = pag.pageIndex(ofWord: global)
-        turnDirection = targetPage >= pageIndex ? 1 : -1
-        withAnimation(reduceMotion ? .default : ReadingMotion.pageTurn) {
-            pageIndex = targetPage
+    /// Land the cursor on the note's first word and ride the viewport there —
+    /// the amber cursor itself marks the spot, resting on the underlined
+    /// passage.
+    func apply(_ jump: NoteJump, in column: ChapterLayout) {
+        guard column.wordCount > 0 else { return }
+        let sectionStart = column.words.firstIndex {
+            $0.sectionIndex == jump.sectionIndex
+        } ?? 0
+        let global = min(max(sectionStart + jump.wordIndex, 0), column.wordCount - 1)
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = global
         }
+        scrollToCursor(column, animated: !reduceMotion)
         persistPosition()
     }
 }

@@ -1,26 +1,33 @@
 import SwiftUI
 
-// One fixed page of the paginated reading view (ticket 05).
+// The windowed renderer for the continuous reading column (ticket 13,
+// replacing PageView).
 //
-// Every word is its own Text positioned at a frame the Paginator computed,
-// so the Dock-style magnifier is pure visual scale: the word under the amber
-// cursor grows to MagnifierTunables.maxScale, same-line neighbors swell with
-// a raised-cosine falloff, and nothing ever reflows. A single amber capsule
-// slides under the current word (one spring, not a per-word storm), and a
-// spatial tap anywhere on the page jumps the cursor to the nearest word.
+// The view owns the chapter's full coordinate space (a frame as tall as the
+// whole column) but only materializes the words inside `window` — the range
+// the reading view computed from the scroll viewport plus a buffer. Everything
+// else is empty space, so a 200K-word chapter renders a few hundred Texts at
+// a time while scrolling stays native.
 //
-// Ticket 08 adds selection: a drag that STARTS on a word sweeps out a word
-// range (per-line amber wash behind the text), and releasing surfaces the
-// small Define/Explain menu above the selection. Drags that start on
-// whitespace still read as page-turn swipes; a tap while a selection exists
-// clears it instead of jumping the cursor.
+// Every rendered word is its own Text positioned at its layout frame, so the
+// Dock-style magnifier is pure visual scale: the word under the amber cursor
+// grows to MagnifierTunables.maxScale, same-line neighbors swell with a
+// raised-cosine falloff, and nothing ever reflows. A single amber capsule
+// slides under the current word, and a spatial tap anywhere jumps the cursor
+// to the nearest word.
+//
+// Selection (ticket 08): a drag that starts on a word sweeps out a word range
+// (per-line amber wash), releasing surfaces the Define/Explain/Note menu. On
+// macOS a plain mouse drag does this directly (mouse drags don't pan a
+// ScrollView); on iPad a short press-then-drag selects so one-finger pans
+// still scroll.
 
-struct PageView: View {
-    let page: BuiltPage
-    let paginated: PaginatedChapter
-    let spec: PageLayoutSpec
+struct ColumnView: View {
+    let layout: ChapterLayout
+    /// Global word range to actually render (viewport + buffer).
+    let window: Range<Int>
     let scheme: ColorScheme
-    /// Global word index of the cursor (may be on another page).
+    /// Global word index of the cursor (may be outside the window).
     let cursor: Int
     let magnify: Bool
     /// In-progress or committed selection (global word indices).
@@ -30,32 +37,31 @@ struct PageView: View {
     /// Whether the selection menu offers the Note action (needs a real book).
     let canNote: Bool
     /// Anchored notes intersecting this chapter (ticket 10), as global word
-    /// ranges — rendered as faint amber underlines, a pencil line in the
-    /// margin rather than a highlighter smear.
+    /// ranges — rendered as faint amber underlines.
     let noteRanges: [Range<Int>]
     let onTapWord: (Int) -> Void
     let onSelectionChanged: (Range<Int>?) -> Void
     let onSelectionEnded: () -> Void
     let onSelectionAction: (SelectionAction) -> Void
-    /// Swipe-like drag that didn't start on a word: +1 next page, -1 previous.
-    let onSwipe: (Int) -> Void
 
-    /// Transient drag state (resets with the page's identity).
+    /// Transient drag state.
     @State private var dragAnchor: Int?
-    @State private var dragIsSwipe = false
+    @State private var dragRejected = false
     /// Last single-tap (word id + time): a second tap on the same word within
     /// `doubleTapWindow` upgrades to a one-word selection with the menu shown,
     /// so double-clicking the highlighted word reaches Define/Explain/Note.
     @State private var lastTap: (word: Int, at: Date)?
     private static let doubleTapWindow: TimeInterval = 0.35
 
-    private var pageWords: ArraySlice<PageWord> {
-        paginated.words[page.wordRange]
+    private var windowWords: ArraySlice<LayoutWord> {
+        layout.words[window.clamped(to: 0..<layout.wordCount)]
     }
 
-    private var currentWord: PageWord? {
-        guard page.wordRange.contains(cursor) else { return nil }
-        return paginated.words[cursor]
+    private var currentWord: LayoutWord? {
+        guard window.contains(cursor), layout.words.indices.contains(cursor) else {
+            return nil
+        }
+        return layout.words[cursor]
     }
 
     var body: some View {
@@ -94,11 +100,12 @@ struct PageView: View {
                     .position(x: current.frame.midX, y: current.frame.midY + 1)
             }
 
-            ForEach(page.blocks) { block in
+            // Headers are few per chapter — always rendered.
+            ForEach(layout.blocks) { block in
                 blockView(block)
             }
 
-            ForEach(pageWords) { word in
+            ForEach(windowWords) { word in
                 WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
                     .equatable()
             }
@@ -109,9 +116,12 @@ struct PageView: View {
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
         }
-        .frame(width: spec.columnWidth, height: spec.pageHeight, alignment: .topLeading)
+        .frame(
+            width: layout.spec.columnWidth, height: layout.totalHeight,
+            alignment: .topLeading
+        )
         .contentShape(Rectangle())
-        .gesture(selectionOrSwipeDrag)
+        .gesture(selectionGesture)
         .gesture(
             SpatialTapGesture().onEnded { tap in
                 guard let hit = nearestWord(to: tap.location) else {
@@ -135,47 +145,64 @@ struct PageView: View {
         )
     }
 
-    // MARK: Selection drag (falls back to a page-turn swipe off-text)
+    // MARK: Selection drag
 
-    private var selectionOrSwipeDrag: some Gesture {
+    #if os(macOS)
+    /// Mouse drags never pan a macOS ScrollView, so a plain drag selects.
+    private var selectionGesture: some Gesture {
         DragGesture(minimumDistance: 5)
             .onChanged { value in
-                if dragAnchor == nil && !dragIsSwipe {
-                    if let hit = selectionHit(value.startLocation, maxCost: 460) {
-                        dragAnchor = hit.id
-                    } else {
-                        dragIsSwipe = true
-                    }
-                }
-                if let anchor = dragAnchor, let current = selectionHit(value.location) {
-                    let lo = min(anchor, current.id)
-                    let hi = max(anchor, current.id)
-                    onSelectionChanged(lo..<(hi + 1))
-                }
+                dragChanged(start: value.startLocation, location: value.location)
+            }
+            .onEnded { _ in dragEnded() }
+    }
+    #else
+    /// On iPad a bare drag must stay a scroll pan — selection is a short
+    /// press-then-drag (like text selection loupes).
+    private var selectionGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.25)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .onChanged { value in
+                guard case .second(true, let drag?) = value else { return }
+                dragChanged(start: drag.startLocation, location: drag.location)
             }
             .onEnded { value in
-                let wasSelecting = dragAnchor != nil
-                dragAnchor = nil
-                dragIsSwipe = false
-                if wasSelecting {
-                    onSelectionEnded()
-                } else {
-                    let dx = value.translation.width
-                    if abs(dx) > 60, abs(dx) > abs(value.translation.height) {
-                        onSwipe(dx < 0 ? 1 : -1)
-                    }
-                }
+                if case .second = value { dragEnded() }
             }
+    }
+    #endif
+
+    private func dragChanged(start: CGPoint, location: CGPoint) {
+        if dragAnchor == nil && !dragRejected {
+            if let hit = selectionHit(start, maxCost: 460) {
+                dragAnchor = hit.id
+            } else {
+                dragRejected = true
+            }
+        }
+        if let anchor = dragAnchor, let current = selectionHit(location) {
+            let lo = min(anchor, current.id)
+            let hi = max(anchor, current.id)
+            onSelectionChanged(lo..<(hi + 1))
+        }
+    }
+
+    private func dragEnded() {
+        let wasSelecting = dragAnchor != nil
+        dragAnchor = nil
+        dragRejected = false
+        if wasSelecting { onSelectionEnded() }
     }
 
     /// Word nearest the point for selection: line distance dominates, then
     /// horizontal distance — so sweeping below a line still tracks it.
     /// `maxCost` gates drag *starts* (must begin close to actual text).
+    /// Scans only the rendered window (drags happen in the visible band).
     private func selectionHit(
         _ point: CGPoint, maxCost: CGFloat = .infinity
-    ) -> PageWord? {
-        var best: (word: PageWord, cost: CGFloat)?
-        for word in pageWords {
+    ) -> LayoutWord? {
+        var best: (word: LayoutWord, cost: CGFloat)?
+        for word in windowWords {
             let f = word.frame
             let dy = max(0, max(f.minY - point.y, point.y - f.maxY))
             let dx = max(0, max(f.minX - point.x, point.x - f.maxX))
@@ -186,24 +213,26 @@ struct PageView: View {
         return best.word
     }
 
-    /// One rect per selected line on this page.
+    /// One rect per selected line inside the render window.
     private var selectionRects: [CGRect] {
         guard let selection else { return [] }
         return lineRects(of: selection)
     }
 
-    /// Per-line rects for every note range that touches this page.
+    /// Per-line rects for every note range that touches the window.
     private var noteRects: [CGRect] {
         noteRanges.flatMap(lineRects(of:))
     }
 
     /// Groups a global word range into one rect per rendered line.
     private func lineRects(of range: Range<Int>) -> [CGRect] {
-        let clamped = range.clamped(to: page.wordRange)
+        let clamped = range
+            .clamped(to: 0..<layout.wordCount)
+            .clamped(to: window.clamped(to: 0..<layout.wordCount))
         guard !clamped.isEmpty else { return [] }
         var rects: [CGRect] = []
         var current: CGRect?
-        for word in paginated.words[clamped] {
+        for word in layout.words[clamped] {
             if let c = current, abs(c.minY - word.frame.minY) < 1 {
                 current = c.union(word.frame)
             } else {
@@ -216,23 +245,24 @@ struct PageView: View {
     }
 
     /// Menu floats above the selection's first line (below the last line
-    /// when the selection starts too close to the page top), clamped into
+    /// when the selection starts too close to the column top), clamped into
     /// the column.
     private var menuPosition: CGPoint? {
         guard let first = selectionRects.first, let last = selectionRects.last else {
             return nil
         }
         let halfWidth: CGFloat = canNote ? 128 : 95
-        let x = min(max(first.midX, halfWidth), max(spec.columnWidth - halfWidth, halfWidth))
+        let width = layout.spec.columnWidth
+        let x = min(max(first.midX, halfWidth), max(width - halfWidth, halfWidth))
         let y = first.minY > 52 ? first.minY - 30 : last.maxY + 32
         return CGPoint(x: x, y: y)
     }
 
     /// Dock falloff: only the cursor's own line swells, by word distance.
-    private func scale(for word: PageWord) -> CGFloat {
+    private func scale(for word: LayoutWord) -> CGFloat {
         guard magnify,
               let current = currentWord,
-              abs(word.frame.minY - current.frame.minY) < 1
+              word.line == current.line
         else { return 1 }
         return MagnifierTunables.scale(distance: Double(abs(word.id - current.id)))
     }
@@ -242,29 +272,29 @@ struct PageView: View {
     /// extra width, the full extra width of every swollen word between them
     /// (ids on one line are contiguous), and half its own — the spacing each
     /// pair needs to keep its original gap.
-    private func xOffset(for word: PageWord) -> CGFloat {
+    private func xOffset(for word: LayoutWord) -> CGFloat {
         guard magnify,
               let current = currentWord,
               word.id != current.id,
-              abs(word.frame.minY - current.frame.minY) < 1
+              word.line == current.line
         else { return 0 }
         var shift = (extraWidth(of: current) + extraWidth(of: word)) / 2
         for id in (min(word.id, current.id) + 1)..<max(word.id, current.id) {
-            shift += extraWidth(of: paginated.words[id])
+            shift += extraWidth(of: layout.words[id])
         }
         let direction: CGFloat = word.id > current.id ? 1 : -1
         return direction * shift * MagnifierTunables.pushApart
     }
 
     /// Width a word gains from magnification (0 when outside the falloff).
-    private func extraWidth(of word: PageWord) -> CGFloat {
+    private func extraWidth(of word: LayoutWord) -> CGFloat {
         word.frame.width * (scale(for: word) - 1)
     }
 
     /// Word whose (slightly inflated) frame contains or is nearest the point.
-    private func nearestWord(to point: CGPoint) -> PageWord? {
-        var best: (word: PageWord, distance: CGFloat)?
-        for word in pageWords {
+    private func nearestWord(to point: CGPoint) -> LayoutWord? {
+        var best: (word: LayoutWord, distance: CGFloat)?
+        for word in windowWords {
             let f = word.frame.insetBy(dx: -6, dy: -4)
             if f.contains(point) { return word }
             // Same line band only — no jumping across lines on a miss.
@@ -278,7 +308,7 @@ struct PageView: View {
     }
 
     @ViewBuilder
-    private func blockView(_ block: PageBlock) -> some View {
+    private func blockView(_ block: LayoutBlock) -> some View {
         Group {
             switch block.kind {
             case .kicker(let text):
@@ -288,11 +318,15 @@ struct PageView: View {
                     .foregroundStyle(ReadingPalette.brand(scheme))
             case .chapterTitle(let text):
                 Text(text)
-                    .font(.system(size: spec.fontSize * 1.9, weight: .bold, design: .serif))
+                    .font(.system(
+                        size: layout.spec.fontSize * 1.9, weight: .bold, design: .serif
+                    ))
                     .foregroundStyle(ReadingPalette.ink(scheme))
             case .sectionTitle(let text):
                 Text(text)
-                    .font(.system(size: spec.fontSize * 1.25, weight: .semibold, design: .serif))
+                    .font(.system(
+                        size: layout.spec.fontSize * 1.25, weight: .semibold, design: .serif
+                    ))
                     .foregroundStyle(ReadingPalette.ink(scheme))
             }
         }
@@ -304,7 +338,7 @@ struct PageView: View {
 /// A single positioned word. Equatable so a cursor tick only re-renders the
 /// handful of words whose scale changed.
 struct WordGlyph: View, Equatable {
-    let word: PageWord
+    let word: LayoutWord
     let scale: CGFloat
     let xOffset: CGFloat
 

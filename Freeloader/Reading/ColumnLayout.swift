@@ -7,19 +7,25 @@ import AppKit
 import UIKit
 #endif
 
-// Pagination engine (ticket 05).
+// Continuous column layout engine (ticket 13, replacing ticket 05's Paginator).
 //
-// Takes a BuiltChapter (ticket 12's cached bionic paragraphs) and lays it out
-// into fixed pages sized to the view. Words are measured with CoreText using
-// the same serif fonts SwiftUI draws with, then positioned absolutely — the
-// page view renders each word as its own Text at a computed frame. That is
-// what makes the Dock-style magnification cheap: the cursor scales words
-// visually (scaleEffect) without ever reflowing text, and word frames double
-// as hit-test targets for click-to-jump.
+// A BuiltChapter (ticket 12's cached bionic paragraphs) is laid out ONCE as a
+// single tall column: every word gets an absolute frame in chapter-column
+// coordinates and a global line index. The reading view scrolls a viewport
+// over this column and renders only the words near it (see ColumnView), so
+// chapters of hundreds of thousands of words stay cheap — layout is O(words)
+// off-main with memoized word widths, rendering is O(visible words).
 //
-//   BuiltChapter ──(Paginator actor, off-main, LRU cache)──▶ PaginatedChapter
-//     pages: [BuiltPage]  ·  flat word list with frames, pacing weights,
-//     section indices (for ReadingPosition persistence)
+// Word frames remain the load-bearing geometry: the amber pacing cursor,
+// Dock-style magnification, click-to-scrub, drag selection and note
+// underlines all read `LayoutWord.frame` exactly as they read per-page frames
+// before — only the coordinate space changed (one chapter column instead of a
+// page). `lines` is the windowing index: binary-searchable by y, it maps a
+// vertical band to the word range that intersects it, and a y offset to the
+// nearest word (the primitive tickets 14/16/19 build on).
+//
+//   BuiltChapter ──(ChapterLayoutEngine actor, off-main, LRU)──▶ ChapterLayout
+//     words: [LayoutWord] · lines: [LayoutLine] · blocks (headers) · totalHeight
 
 // MARK: - Tunables
 
@@ -51,7 +57,8 @@ enum MagnifierTunables {
 /// Word-by-word pacing. The interval for a word is (60 / WPM) × weight,
 /// where weight ≈ 1 for a typical 5-letter word and grows with length and
 /// trailing punctuation. Guides, never forces: the reader can pause, scrub,
-/// or click any word at any time.
+/// or click any word at any time. (Ticket 18 will generalize this into a
+/// composable per-word timing engine; this curve stays the default.)
 enum PacingTunables {
     static let range: ClosedRange<Double> = 100...600
     /// Flat share of the interval every word gets regardless of length.
@@ -94,29 +101,31 @@ enum PacingTunables {
 enum ReadingMotion {
     /// Cursor hop + magnification swell: one spring covers both.
     static let cursor = Animation.smooth(duration: 0.26)
-    /// Page drift-fade on turn.
-    static let pageTurn = Animation.smooth(duration: 0.32)
+    /// Programmatic scroll rides (keep-in-view nudge, jump-back, restores).
+    static let autoScroll = Animation.smooth(duration: 0.5)
     /// Chrome show/hide.
     static let controls = Animation.snappy(duration: 0.2)
 }
 
-// MARK: - Page models (Sendable snapshots)
+// MARK: - Column models (Sendable snapshots)
 
-struct PageWord: Sendable, Identifiable {
-    /// Global word index within the chapter (== index in `PaginatedChapter.words`).
+struct LayoutWord: Sendable, Identifiable {
+    /// Global word index within the chapter (== index in `ChapterLayout.words`).
     let id: Int
     let text: AttributedString
     let plain: String
-    /// Frame in page coordinates (origin at the page's top-leading corner).
+    /// Frame in chapter-column coordinates (origin at the column's top-leading
+    /// corner; y grows through the whole chapter).
     let frame: CGRect
-    /// Line number within the page — magnification falloff stays on one line.
+    /// Global line index within the chapter — magnification falloff stays on
+    /// one line, and lines are the windowing/scroll-mapping unit.
     let line: Int
     let sectionIndex: Int
     /// Precomputed pacing weight (length + punctuation + paragraph joint).
     let pacingWeight: Double
 }
 
-struct PageBlock: Sendable, Identifiable {
+struct LayoutBlock: Sendable, Identifiable {
     enum Kind: Sendable {
         case kicker(String)
         case chapterTitle(String)
@@ -127,36 +136,74 @@ struct PageBlock: Sendable, Identifiable {
     let frame: CGRect
 }
 
-struct BuiltPage: Sendable, Identifiable {
-    let id: Int                 // page index
-    let wordRange: Range<Int>   // into PaginatedChapter.words
-    let blocks: [PageBlock]
+/// One rendered line of words: the binary-searchable windowing index.
+struct LayoutLine: Sendable {
+    let minY: CGFloat
+    let maxY: CGFloat
+    /// Into `ChapterLayout.words` (global word indices; contiguous per line).
+    let wordRange: Range<Int>
 }
 
-struct PaginatedChapter: Sendable {
+struct ChapterLayout: Sendable {
     let chapterID: String
-    /// The layout spec these pages were built for — the view must render
+    /// The layout spec these frames were built for — the view must render
     /// with this (not the current spec) so frames always match.
-    let spec: PageLayoutSpec
-    let pages: [BuiltPage]
-    let words: [PageWord]
-    /// pageOfWord[globalWordIndex] = page index.
-    let pageOfWord: [Int]
+    let spec: ColumnLayoutSpec
+    let words: [LayoutWord]
+    let blocks: [LayoutBlock]
+    let lines: [LayoutLine]
+    /// Full column height (includes top/bottom insets).
+    let totalHeight: CGFloat
 
     var wordCount: Int { words.count }
 
-    func pageIndex(ofWord index: Int) -> Int {
-        guard pageOfWord.indices.contains(index) else { return 0 }
-        return pageOfWord[index]
+    func frame(ofWord index: Int) -> CGRect? {
+        guard words.indices.contains(index) else { return nil }
+        return words[index].frame
+    }
+
+    /// Words whose lines intersect the vertical band — the render window.
+    /// O(log lines).
+    func wordRange(intersecting band: ClosedRange<CGFloat>) -> Range<Int> {
+        guard !lines.isEmpty else { return 0..<0 }
+        // First line whose bottom reaches the band.
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].maxY < band.lowerBound { lo = mid + 1 } else { hi = mid }
+        }
+        let first = lo
+        // One past the last line whose top is inside the band.
+        lo = first
+        hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].minY <= band.upperBound { lo = mid + 1 } else { hi = mid }
+        }
+        guard first < lo else { return 0..<0 }
+        return lines[first].wordRange.lowerBound..<lines[lo - 1].wordRange.upperBound
+    }
+
+    /// First word of the line at (or nearest below) a y offset — maps a
+    /// scroll position back to a layout-independent word index. This is the
+    /// primitive auto-scroll (14), resume (16) and checkpoints (19) build on.
+    func wordIndex(nearestToY y: CGFloat) -> Int {
+        guard !lines.isEmpty else { return 0 }
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].maxY < y { lo = mid + 1 } else { hi = mid }
+        }
+        let line = lines[min(lo, lines.count - 1)]
+        return line.wordRange.lowerBound
     }
 }
 
 // MARK: - Layout spec
 
-struct PageLayoutSpec: Hashable, Sendable {
+struct ColumnLayoutSpec: Hashable, Sendable {
     var fontSize: CGFloat
     var columnWidth: CGFloat
-    var pageHeight: CGFloat
     var dark: Bool
 
     var lineSpacing: CGFloat { fontSize * 0.58 }
@@ -164,23 +211,26 @@ struct PageLayoutSpec: Hashable, Sendable {
     /// Word gap: matches the reading view's wide-gap language
     /// (space width is measured; kern 0.28×size added on top).
     var extraKern: CGFloat { fontSize * 0.28 }
+    /// Breathing room baked into the column coordinates.
+    var topInset: CGFloat { 8 }
+    var bottomInset: CGFloat { fontSize * 3 }
 }
 
-// MARK: - Paginator actor
+// MARK: - Layout engine actor
 
-actor Paginator {
-    static let shared = Paginator()
+actor ChapterLayoutEngine {
+    static let shared = ChapterLayoutEngine()
 
     private struct Key: Hashable {
         let chapterID: String
-        let spec: PageLayoutSpec
+        let spec: ColumnLayoutSpec
     }
 
-    private var cache: [Key: PaginatedChapter] = [:]
+    private var cache: [Key: ChapterLayout] = [:]
     private var lru: [Key] = []
     private let capacity = 6
 
-    func paginate(_ chapter: BuiltChapter, spec: PageLayoutSpec) async -> PaginatedChapter {
+    func layout(_ chapter: BuiltChapter, spec: ColumnLayoutSpec) async -> ChapterLayout {
         let key = Key(chapterID: chapter.sourceID, spec: spec)
         if let hit = cache[key] {
             touch(key)
@@ -236,7 +286,7 @@ actor Paginator {
 
     // MARK: The layout pass (pure; runs detached off-main)
 
-    private static func build(_ chapter: BuiltChapter, spec: PageLayoutSpec) -> PaginatedChapter {
+    private static func build(_ chapter: BuiltChapter, spec: ColumnLayoutSpec) -> ChapterLayout {
         let bold = serifFont(size: spec.fontSize, weight: .bold)
         let regular = serifFont(size: spec.fontSize, weight: .regular)
 
@@ -272,34 +322,15 @@ actor Paginator {
         let sectionFont = serifFont(size: spec.fontSize * 1.25, weight: .semibold)
         let kickerHeight: CGFloat = 16
 
-        var words: [PageWord] = []
-        var pageOfWord: [Int] = []
-        var pages: [BuiltPage] = []
-
-        // Per-page assembly state.
-        var pageStartWord = 0
-        var blocks: [PageBlock] = []
+        var words: [LayoutWord] = []
+        var blocks: [LayoutBlock] = []
+        var lines: [LayoutLine] = []
         var blockID = 0
-        var y: CGFloat = 0
+        var lineIndex = 0
+        var y = spec.topInset
 
-        func closePage() {
-            pages.append(BuiltPage(
-                id: pages.count,
-                wordRange: pageStartWord..<words.count,
-                blocks: blocks
-            ))
-            pageStartWord = words.count
-            blocks = []
-            y = 0
-        }
-
-        /// Ensures at least `needed` points remain on the current page.
-        func ensureRoom(_ needed: CGFloat) {
-            if y + needed > spec.pageHeight, y > 0 { closePage() }
-        }
-
-        // Chapter header on page 0.
-        blocks.append(PageBlock(
+        // Chapter header at the top of the column.
+        blocks.append(LayoutBlock(
             id: blockID, kind: .kicker(chapter.kicker),
             frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: kickerHeight)
         ))
@@ -309,7 +340,7 @@ actor Paginator {
             NSAttributedString(string: chapter.title, attributes: [.font: titleFont]),
             width: spec.columnWidth
         ) + 6
-        blocks.append(PageBlock(
+        blocks.append(LayoutBlock(
             id: blockID, kind: .chapterTitle(chapter.title),
             frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: titleHeight)
         ))
@@ -322,11 +353,8 @@ actor Paginator {
                     NSAttributedString(string: title, attributes: [.font: sectionFont]),
                     width: spec.columnWidth
                 ) + 4
-                // A section title never strands at a page bottom: it needs
-                // room for itself plus one line of text.
-                ensureRoom(h + spec.lineSpacing + lineAdvance)
-                if y > 0 { y += spec.lineSpacing }
-                blocks.append(PageBlock(
+                y += spec.lineSpacing
+                blocks.append(LayoutBlock(
                     id: blockID, kind: .sectionTitle(title),
                     frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: h)
                 ))
@@ -339,49 +367,53 @@ actor Paginator {
                 let slices = wordSlices(of: paragraph)
                 guard !slices.isEmpty else { continue }
 
-                ensureRoom(lineHeight)
                 var x: CGFloat = 0
-                var lineOnPage = Int((y / lineAdvance).rounded())
+                var lineStartWord = words.count
 
                 for (i, slice) in slices.enumerated() {
                     let width = measure(slice.plain)
                     if x > 0, x + width > spec.columnWidth {
-                        // Wrap to next line.
+                        // Wrap: close the line record, move down.
+                        lines.append(LayoutLine(
+                            minY: y, maxY: y + lineHeight,
+                            wordRange: lineStartWord..<words.count
+                        ))
+                        lineIndex += 1
+                        lineStartWord = words.count
                         x = 0
                         y += lineAdvance
-                        lineOnPage += 1
-                        if y + lineHeight > spec.pageHeight {
-                            closePage()
-                            lineOnPage = 0
-                        }
                     }
                     let isParagraphEnd = i == slices.count - 1
-                    words.append(PageWord(
+                    words.append(LayoutWord(
                         id: words.count,
                         text: slice.text,
                         plain: slice.plain,
                         frame: CGRect(x: x, y: y, width: width, height: lineHeight),
-                        line: lineOnPage,
+                        line: lineIndex,
                         sectionIndex: sectionIndex,
                         pacingWeight: PacingTunables.weight(
                             word: slice.plain, isParagraphEnd: isParagraphEnd
                         )
                     ))
-                    pageOfWord.append(pages.count)
                     x += width + gap
                 }
+                // Close the paragraph's last line.
+                lines.append(LayoutLine(
+                    minY: y, maxY: y + lineHeight,
+                    wordRange: lineStartWord..<words.count
+                ))
+                lineIndex += 1
                 y += lineHeight + spec.paragraphSpacing
             }
         }
 
-        closePage()
-
-        return PaginatedChapter(
+        return ChapterLayout(
             chapterID: chapter.sourceID,
             spec: spec,
-            pages: pages,
             words: words,
-            pageOfWord: pageOfWord
+            blocks: blocks,
+            lines: lines,
+            totalHeight: y + spec.bottomInset
         )
     }
 
