@@ -101,10 +101,43 @@ enum PacingTunables {
 enum ReadingMotion {
     /// Cursor hop + magnification swell: one spring covers both.
     static let cursor = Animation.smooth(duration: 0.26)
-    /// Programmatic scroll rides (keep-in-view nudge, jump-back, restores).
+    /// Programmatic scroll rides (jump-back, restores, chevron paging).
     static let autoScroll = Animation.smooth(duration: 0.5)
     /// Chrome show/hide.
     static let controls = Animation.snappy(duration: 0.2)
+}
+
+/// Teleprompter auto-scroll while pacing plays (ticket 14). The viewport rides
+/// so the amber cursor stays at a fixed vertical reading focus — the text
+/// drifts past it. Two natural exceptions fall out of clamping the target to
+/// the column's scroll range: at the chapter TOP the target pins to 0 (text
+/// sits at its natural top, the cursor walks *down* to the focus before any
+/// scrolling begins), and at the chapter END the target pins to the last
+/// scrollable offset (the view rests at the natural bottom, the cursor walks
+/// down the remaining lines to the last word).
+///
+/// Motion model: continuous per-*line* glide, not per-word. The target only
+/// changes when the cursor crosses to a new line (words on one line share a
+/// midY), so we re-issue a scroll once per line — every ~40pt. Each step is a
+/// `.smooth` spring; because a spring preserves velocity when it's retargeted
+/// before settling (ios-animations `spring-velocity-preservation`), the
+/// rapid-fire line steps at high WPM blend into one continuous drift rather
+/// than a stop-start pulse. At low WPM the steps are far apart and read as
+/// calm, discrete settles. Reduce Motion drops the spring for instant per-line
+/// jumps (each is only one line tall, and the cursor stays at the focus, so
+/// there is no large disorienting travel).
+enum AutoScrollTunables {
+    /// Vertical reading focus as a fraction of viewport height. 0.5 = true
+    /// center (teleprompter). Nudge upward (smaller) to keep more unread text
+    /// visible below the focus.
+    static let focus: CGFloat = 0.5
+    /// Per-line glide. A `.smooth` spring so consecutive retargets preserve
+    /// velocity and read as continuous motion at speed.
+    static let glide = Animation.smooth(duration: 0.5)
+    /// Minimum change in target offset (points) that re-issues a glide. Words
+    /// on the same line produce an identical target, so this collapses the
+    /// per-word ticks into one scroll per line.
+    static let minStep: CGFloat = 1.0
 }
 
 // MARK: - Column models (Sendable snapshots)

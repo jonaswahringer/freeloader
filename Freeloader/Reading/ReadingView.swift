@@ -9,11 +9,17 @@ import SwiftData
 // Ticket 13: the chapter flows as ONE continuous scrollable column — no page
 // boundaries, no page turns. An amber cursor sweeps word-by-word at the
 // reader's WPM (length- and punctuation-weighted), magnifying the current
-// word Dock-style. While pacing plays, the view quietly nudges the scroll
-// whenever the cursor nears the viewport's edge so the reader never chases
-// it (ticket 14 upgrades this to continuous centering). The reader can pause,
-// scroll freely anywhere, or click any word to move the cursor. Pacing
-// guides, never forces.
+// word Dock-style.
+//
+// Ticket 14: while pacing plays the view rides the scroll teleprompter-style
+// so the cursor stays at a fixed vertical reading focus — the text drifts up
+// past it (see AutoScrollTunables). At the chapter top the text sits at its
+// natural top and the cursor walks down to the focus before scrolling begins;
+// at the chapter end the view rests at its natural bottom and the cursor walks
+// the last lines to the final word. The reader can pause, click any word to
+// scrub (centering re-locks on the new word), or grab the scroll — which
+// releases centering and pauses so we never fight their hand; play re-captures.
+// Pacing guides, never forces.
 //
 // Performance model (tickets 12 + 13): bionic AttributedStrings are built
 // off-main by ChapterBuilder (LRU cache + neighbor prefetch);
@@ -139,8 +145,15 @@ struct ReadingView: View {
     /// state only changes every `bandQuantum` points of scrolling).
     @State private var scrollBand: ScrollBand?
     /// Precise viewport rect, updated every scroll tick WITHOUT touching
-    /// SwiftUI state (class box) — read by playback's keep-in-view logic.
+    /// SwiftUI state (class box) — read by playback's centering logic.
     @State private var viewport = ViewportBox()
+    /// Ticket 14: while true the viewport rides the cursor to keep it at the
+    /// reading focus (teleprompter centering). Captured when pacing starts or
+    /// resumes; released the instant the reader grabs the scroll themselves.
+    @State private var isCentering = false
+    /// Last scroll offset centering commanded — lets a per-word tick skip the
+    /// glide when the cursor hasn't left its line (target unchanged).
+    @State private var lastCenteredY: CGFloat = -1
 
     // Ticket 08: selection → Define/Explain → threaded modal.
     /// Global word range of the reader's selection in the current chapter.
@@ -421,18 +434,44 @@ struct ReadingView: View {
         }
     }
 
-    /// Keep-in-view bridge while pacing plays: when the cursor nears the
-    /// viewport's bottom edge (or leaves it entirely), glide the scroll so
-    /// the cursor line returns to the upper third. Ticket 14 replaces this
-    /// with continuous centering.
-    private func nudgeCursorIntoView(_ column: ChapterLayout) {
-        guard let frame = column.frame(ofWord: cursor) else { return }
-        let visible = viewport.rect
-        guard visible.height > 0 else { return }
-        let bottomLimit = visible.minY + visible.height * 0.82
-        if frame.maxY > bottomLimit || frame.minY < visible.minY {
-            scrollToCursor(column, animated: !reduceMotion)
+    /// Ticket 14 — teleprompter centering. The scroll offset that puts the
+    /// cursor's line at the reading focus, CLAMPED to the column's scrollable
+    /// range. The clamp is the whole trick: near the top the raw target goes
+    /// negative and pins to 0 (text at natural top, cursor walks down to the
+    /// focus); near the end it exceeds the last offset and pins there (view at
+    /// natural bottom, cursor walks down to the last word).
+    private func centeredTargetY(_ column: ChapterLayout) -> CGFloat? {
+        guard let frame = column.frame(ofWord: cursor), viewportHeight > 0 else {
+            return nil
         }
+        let maxOffset = max(column.totalHeight - viewportHeight, 0)
+        let raw = frame.midY - viewportHeight * AutoScrollTunables.focus
+        return min(max(raw, 0), maxOffset)
+    }
+
+    /// Ride the viewport so the cursor sits at the reading focus. A no-op when
+    /// centering is released (the reader is scrolling freely) or when the
+    /// cursor hasn't left its line since the last ride (`force` overrides that
+    /// for (re)captures and scrubs). Per-line spring steps preserve velocity
+    /// and blend into a continuous drift at speed; Reduce Motion jumps.
+    private func centerOnCursor(_ column: ChapterLayout, force: Bool, animated: Bool) {
+        guard isCentering, let target = centeredTargetY(column) else { return }
+        if !force, abs(target - lastCenteredY) < AutoScrollTunables.minStep { return }
+        lastCenteredY = target
+        if animated, !reduceMotion {
+            withAnimation(AutoScrollTunables.glide) { scrollPosition.scrollTo(y: target) }
+        } else {
+            scrollPosition.scrollTo(y: target)
+        }
+    }
+
+    /// The reader grabbed the scroll during playback: release centering and
+    /// pause so we never fight their hand. Resuming (play/Space) re-captures.
+    private func releaseCenteringToReader() {
+        guard isPlaying else { return }
+        isCentering = false
+        isPlaying = false
+        persistPosition()
     }
 
     /// Manual scroll-by-viewport (chevrons + arrow keys).
@@ -478,7 +517,7 @@ struct ReadingView: View {
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = next
         }
-        nudgeCursorIntoView(column)
+        centerOnCursor(column, force: false, animated: true)
         if next % 25 == 0 { persistPosition() }
     }
 
@@ -489,17 +528,29 @@ struct ReadingView: View {
             cursor = 0
             scrollPosition.scrollTo(edge: .top)
         }
-        // Resuming pacing rides the view back to wherever the cursor rests.
-        if !isPlaying, let column = displayedLayout {
-            nudgeCursorIntoView(column)
-        }
         isPlaying.toggle()
-        if !isPlaying { persistPosition() }
+        if isPlaying {
+            // (Re)capture centering and ride the view to the cursor's focus —
+            // from the chapter top it stays put and the cursor walks down.
+            isCentering = true
+            lastCenteredY = -1
+            if let column = displayedLayout {
+                centerOnCursor(column, force: true, animated: true)
+            }
+        } else {
+            isCentering = false
+            persistPosition()
+        }
     }
 
     private func jump(toWord id: Int) {
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = id
+        }
+        // Scrubbing while centered re-centers on the new word (no fight); when
+        // paused/free, moving the cursor leaves the reader's scroll untouched.
+        if isCentering, let column = displayedLayout {
+            centerOnCursor(column, force: true, animated: true)
         }
         persistPosition()
     }
@@ -589,6 +640,13 @@ struct ReadingView: View {
                     geo.visibleRect
                 } action: { _, rect in
                     viewport.rect = rect
+                }
+                // Manual-scroll handoff: `.interacting` is the reader actively
+                // dragging (programmatic centering rides are `.animating`, so
+                // we never trip on our own scroll). Grabbing the view during
+                // playback releases centering and pauses — resuming re-captures.
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { releaseCenteringToReader() }
                 }
                 .id(column.chapterID)
             } else {
