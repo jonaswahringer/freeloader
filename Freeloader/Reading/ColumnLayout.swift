@@ -98,15 +98,34 @@ enum PacingTunables {
 
     // --- Structural holds / dwells (ticket 17 owns these defaults) ---
     // A HOLD pauses playback ON the boundary word until the reader nudges play,
-    // which then resumes PAST the boundary. Conservative here: holds off,
-    // extra dwells 0; ticket 17 enables section-end hold and tunes dwells.
-    static let holdAtSectionEnd = false
-    static let holdAtChapterEnd = false
+    // which then resumes PAST the boundary — the digestion stop the user asked
+    // for (600 WPM blew through section/chapter ends). Section & chapter ends
+    // HOLD by default; headings do NOT hold (mid-flow sub-headings get a short
+    // wall-clock dwell and auto-resume).
+    static let holdAtSectionEnd = true
+    static let holdAtChapterEnd = true
     static let holdAtHeading = false
-    /// Extra beats added at a section's last word (on top of the paragraph joint).
+    /// WALL-CLOCK seconds to wait at a section/chapter end when its HOLD is
+    /// turned OFF — the ticket's "long wait" alternative to a hard stop. 0 by
+    /// default because the hold does the digesting; set these (and clear the
+    /// hold) for an auto-resuming long pause instead.
     static let sectionEndDwell = 0.0
     static let chapterEndDwell = 0.0
-    static let headingDwell = 0.0
+    /// Base WALL-CLOCK seconds the cursor rests ON a heading before flowing
+    /// into the body — a "here's a new section" breath, scaled by heading level
+    /// (see `headingLevelMultiplier`). Seconds, not weight, so the breath holds
+    /// its length at 600 WPM instead of vanishing under the weight clamp.
+    static let headingDwell = 1.1
+
+    /// Heading dwell scales with depth: a chapter title (level 0) lingers
+    /// longer than a section sub-heading (level 1). Fixed for unknown levels.
+    static func headingLevelMultiplier(_ level: Int?) -> Double {
+        switch level {
+        case 0:  1.7   // chapter title — the fullest opening breath
+        case 1:  1.0   // section sub-heading — a shorter beat
+        default: 0.85  // deeper / unknown headings — briefer still
+        }
+    }
 
     static func interval(weight: Double, wpm: Double) -> Double {
         (60.0 / max(wpm, 40)) * weight
@@ -175,6 +194,12 @@ struct LayoutWord: Sendable, Identifiable {
     /// reads this directly — no engine work on the reading path. `var` only so
     /// the build pass can back-fill it after the chapter-level grouping pass.
     var pacing: WordPacing
+
+    /// A synthetic word standing in for a heading title (ticket 17): the cursor
+    /// stops on it and its title block "ignites", but it is NOT rendered as a
+    /// glyph (the title block draws the text) and is excluded from selection,
+    /// magnification and note anchoring. Its `frame` is the title block's frame.
+    var isHeading: Bool { pacing.boundary == .heading }
 }
 
 /// The pacing engine's resolved per-word output (ticket 18). Stored on every
@@ -188,12 +213,18 @@ struct WordPacing: Sendable, Equatable {
     /// If true, playback HOLDS on this word (pauses until the reader nudges
     /// play, which resumes past it). Ticket 17's section/chapter auto-stop.
     var holds: Bool
+    /// WALL-CLOCK pause (seconds) added on top of the word's interval — a
+    /// structural breath that must NOT shrink with WPM (ticket 17's heading
+    /// dwell). 0 for ordinary words. Applied by the playback loop after the
+    /// interval; independent of the WPM-scaled `weight`.
+    var dwellSeconds: Double
     /// True when this word is swept together with the next as one group
     /// (grouping is off by default; frames are never merged).
     var groupsWithNext: Bool
 
     static let neutral = WordPacing(
-        weight: 1, boundary: .none, holds: false, groupsWithNext: false
+        weight: 1, boundary: .none, holds: false, dwellSeconds: 0,
+        groupsWithNext: false
     )
 }
 
@@ -206,6 +237,11 @@ struct LayoutBlock: Sendable, Identifiable {
     let id: Int
     let kind: Kind
     let frame: CGRect
+    /// Index (in `ChapterLayout.words`) of the synthetic heading word the
+    /// cursor stops on for this title, or nil for the kicker. When the cursor
+    /// equals this, ticket 17 "ignites" the title (amber) instead of drawing
+    /// the word capsule — the heading reads as a structural stop, not a sweep.
+    var headingWordID: Int? = nil
 }
 
 /// One rendered line of words: the binary-searchable windowing index.
@@ -398,12 +434,41 @@ actor ChapterLayoutEngine {
         // Per-word pacing inputs gathered during layout; resolved into
         // `WordPacing` in one off-main pass after the whole chapter is laid out
         // (grouping needs neighbor context, boundaries need lookahead).
-        var pacingInputs: [(features: WordFeatures, punct: PunctuationClass, paraEnd: Bool)] = []
+        // `headingLevel` is non-nil for the synthetic heading words (ticket 17).
+        var pacingInputs: [(
+            features: WordFeatures, punct: PunctuationClass,
+            paraEnd: Bool, headingLevel: Int?
+        )] = []
         var blocks: [LayoutBlock] = []
         var lines: [LayoutLine] = []
         var blockID = 0
         var lineIndex = 0
         var y = spec.topInset
+
+        // Insert a synthetic heading word (ticket 17) the cursor can stop on:
+        // it occupies the title block's frame and its own line (so it windows
+        // and centers), but renders no glyph — the title block draws the text.
+        // Its `.heading` boundary drives the wall-clock dwell + ignite treatment.
+        func appendHeadingWord(level: Int, sectionIndex: Int, frame: CGRect) -> Int {
+            let idx = words.count
+            words.append(LayoutWord(
+                id: idx,
+                text: AttributedString(),
+                plain: "",
+                frame: frame,
+                line: lineIndex,
+                sectionIndex: sectionIndex,
+                pacing: .neutral
+            ))
+            pacingInputs.append((
+                features: .neutral, punct: .none, paraEnd: false, headingLevel: level
+            ))
+            lines.append(LayoutLine(
+                minY: frame.minY, maxY: frame.maxY, wordRange: idx..<(idx + 1)
+            ))
+            lineIndex += 1
+            return idx
+        }
 
         // Chapter header at the top of the column.
         blocks.append(LayoutBlock(
@@ -416,11 +481,18 @@ actor ChapterLayoutEngine {
             NSAttributedString(string: chapter.title, attributes: [.font: titleFont]),
             width: spec.columnWidth
         ) + 6
+        let chapterTitleFrame = CGRect(
+            x: 0, y: y, width: spec.columnWidth, height: titleHeight
+        )
         blocks.append(LayoutBlock(
-            id: blockID, kind: .chapterTitle(chapter.title),
-            frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: titleHeight)
+            id: blockID, kind: .chapterTitle(chapter.title), frame: chapterTitleFrame
         ))
         blockID += 1
+        // The chapter title is a level-0 heading stop (the fullest opening beat).
+        let chapterHeadingIdx = appendHeadingWord(
+            level: 0, sectionIndex: 0, frame: chapterTitleFrame
+        )
+        blocks[blocks.count - 1].headingWordID = chapterHeadingIdx
         y += titleHeight + spec.lineSpacing * 2
 
         for (sectionIndex, section) in chapter.sections.enumerated() {
@@ -430,11 +502,18 @@ actor ChapterLayoutEngine {
                     width: spec.columnWidth
                 ) + 4
                 y += spec.lineSpacing
+                let sectionTitleFrame = CGRect(
+                    x: 0, y: y, width: spec.columnWidth, height: h
+                )
                 blocks.append(LayoutBlock(
-                    id: blockID, kind: .sectionTitle(title),
-                    frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: h)
+                    id: blockID, kind: .sectionTitle(title), frame: sectionTitleFrame
                 ))
                 blockID += 1
+                // A level-1 heading stop for the sub-section.
+                let headingIdx = appendHeadingWord(
+                    level: 1, sectionIndex: sectionIndex, frame: sectionTitleFrame
+                )
+                blocks[blocks.count - 1].headingWordID = headingIdx
                 y += h + spec.lineSpacing * 0.8
             }
 
@@ -472,7 +551,8 @@ actor ChapterLayoutEngine {
                     pacingInputs.append((
                         features: WordFeatureStore.shared.features(for: slice.plain),
                         punct: PacingClassifier.punctuation(of: slice.plain),
-                        paraEnd: isParagraphEnd
+                        paraEnd: isParagraphEnd,
+                        headingLevel: nil
                     ))
                     x += width + gap
                 }
@@ -493,7 +573,20 @@ actor ChapterLayoutEngine {
         if !words.isEmpty {
             let contexts: [WordPacingContext] = words.indices.map { idx in
                 let input = pacingInputs[idx]
+                // Synthetic heading words are forced to `.heading` (they carry
+                // the level that scales the dwell) — never a body boundary.
+                if let level = input.headingLevel {
+                    return WordPacingContext(
+                        features: input.features,
+                        boundary: .heading,
+                        punctuation: .none,
+                        isParagraphEnd: false,
+                        headingLevel: level
+                    )
+                }
                 let isChapterEnd = idx == words.count - 1
+                // A word ends its section when the NEXT word (the next section's
+                // heading, or its first body word) belongs to another section.
                 let isSectionEnd = !isChapterEnd
                     && words[idx + 1].sectionIndex != words[idx].sectionIndex
                 let boundary = PacingClassifier.boundary(

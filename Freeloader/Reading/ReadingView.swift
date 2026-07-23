@@ -502,6 +502,15 @@ struct ReadingView: View {
         if heldBoundary == cursor {
             heldBoundary = nil
             advance()
+            // Composition — section/chapter-end HOLD immediately followed by the
+            // next section's heading: the hold already gave the digestion beat
+            // and the reader just chose to continue, so DON'T dwell on the
+            // heading too. Step past it into the body — one coherent beat, not
+            // stall-then-stall.
+            if let column = displayedLayout, cursor < column.wordCount,
+               column.words[cursor].isHeading {
+                advance()
+            }
         }
         while !Task.isCancelled, isPlaying {
             guard let column = displayedLayout, column.wordCount > 0,
@@ -510,20 +519,41 @@ struct ReadingView: View {
                 return
             }
             let word = column.words[cursor]
+            // `interval` is WPM-scaled; `dwellSeconds` is a WALL-CLOCK structural
+            // breath (a heading stop) added on top so it survives high WPM — the
+            // heading beat doesn't vanish at 600 WPM the way a weight-based dwell
+            // would (weight is clamped ≤ maxWeight ≈ 0.36s at 600 WPM).
             let interval = PacingTunables.interval(weight: word.pacing.weight, wpm: wpm)
-            try? await Task.sleep(for: .seconds(interval))
+            try? await Task.sleep(for: .seconds(interval + word.pacing.dwellSeconds))
             guard !Task.isCancelled, isPlaying else { return }
-            // A HOLD boundary (ticket 17's section/chapter auto-stop): the dwell
-            // is done, now pause ON this word — a held cursor reads as
-            // paused-at-word, and the reader nudges play to continue past it.
+            // A HOLD boundary (ticket 17's section/chapter auto-stop): pause ON
+            // this word — a held cursor reads as paused-at-word, and the reader
+            // nudges play to continue past it.
             if word.pacing.holds {
                 heldBoundary = cursor
                 isPlaying = false
+                boundaryReached(word)
                 persistPosition()
                 return
             }
             advance()
         }
+    }
+
+    /// Extension seam for boundary-triggered features that pause playback at a
+    /// section/chapter end (called the instant a HOLD boundary is reached, before
+    /// the plain hold surfaces). Currently a no-op — the documented hook point:
+    ///
+    ///  • Ticket 09 (retention prompts): present the prompt HERE and let it own
+    ///    the pause. Leaving `heldBoundary` set means dismissing the prompt
+    ///    resumes past the boundary exactly like a nudged hold — so the reader
+    ///    gets ONE beat (the prompt), not a dwell + hold + modal stacked on the
+    ///    same boundary. Return early from the plain hold if the prompt handled it.
+    ///  • Ticket 19 (checkpoints): a section/chapter end (and any heading stop)
+    ///    is a natural back-navigation anchor — drop a checkpoint keyed on
+    ///    (chapterIndex, cursor) here; `word.sectionIndex` gives the section.
+    private func boundaryReached(_ word: LayoutWord) {
+        // Intentionally empty — reserved for tickets 09 & 19.
     }
 
     private func advance() {
@@ -978,7 +1008,7 @@ extension ReadingView {
         thread.sectionIndex = first.sectionIndex
         // ContextAssembler wants the word index *within the section*.
         let sectionStart = column.words.firstIndex {
-            $0.sectionIndex == first.sectionIndex
+            $0.sectionIndex == first.sectionIndex && !$0.isHeading
         } ?? 0
         thread.wordIndex = first.id - sectionStart
 
@@ -1101,7 +1131,7 @@ extension ReadingView {
         // One scan for section start offsets, then O(1) per note.
         var sectionStart: [Int: Int] = [:]
         for (i, word) in column.words.enumerated()
-        where sectionStart[word.sectionIndex] == nil {
+        where !word.isHeading && sectionStart[word.sectionIndex] == nil {
             sectionStart[word.sectionIndex] = i
         }
         noteRanges = book.notes.compactMap { note in
@@ -1126,7 +1156,7 @@ extension ReadingView {
         guard let first = words.first else { return }
         isPlaying = false
         let sectionStart = column.words.firstIndex {
-            $0.sectionIndex == first.sectionIndex
+            $0.sectionIndex == first.sectionIndex && !$0.isHeading
         } ?? 0
         let target = NoteDraftTarget(
             excerpt: words.map(\.plain).joined(separator: " "),
@@ -1236,7 +1266,7 @@ extension ReadingView {
     func apply(_ jump: NoteJump, in column: ChapterLayout) {
         guard column.wordCount > 0 else { return }
         let sectionStart = column.words.firstIndex {
-            $0.sectionIndex == jump.sectionIndex
+            $0.sectionIndex == jump.sectionIndex && !$0.isHeading
         } ?? 0
         let global = min(max(sectionStart + jump.wordIndex, 0), column.wordCount - 1)
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {

@@ -51,11 +51,14 @@ enum PunctuationClass: UInt8, Sendable, Equatable {
 // MARK: - Scorer contribution & protocol
 
 /// One scorer's effect on a word's dwell. `addedWeight` accumulates additively
-/// (in the same "beats" unit as today's curve); `multiplier` scales the folded
-/// weight; `hold` requests a playback hold at this word.
+/// (in the same "beats" unit as today's curve, so WPM-scaled); `multiplier`
+/// scales the folded weight; `addedDwellSeconds` adds a WALL-CLOCK pause on top
+/// of the word's interval (a structural breath that must survive high WPM —
+/// ticket 17's heading dwell); `hold` requests a playback hold at this word.
 struct PacingContribution {
     var addedWeight: Double = 0
     var multiplier: Double = 1
+    var addedDwellSeconds: Double = 0
     var hold: Bool = false
 
     static let none = PacingContribution()
@@ -67,6 +70,9 @@ struct WordPacingContext: Sendable {
     let boundary: PacingBoundary
     let punctuation: PunctuationClass
     let isParagraphEnd: Bool
+    /// Heading depth when `boundary == .heading` (0 = chapter title, 1 =
+    /// section title); nil otherwise. Scales the heading dwell (ticket 17).
+    var headingLevel: Int? = nil
 
     /// A word that carries no reading cost and no boundary — a candidate for
     /// grouping into a quick sweep ("of the", "in a").
@@ -139,27 +145,40 @@ struct DifficultyScorer: PacingScorer {
     }
 }
 
-/// Structural classes → extra dwell and/or HOLD. This is where ticket 17's
-/// boundary behavior lives. DEFAULTS ARE CONSERVATIVE: every hold flag is off
-/// and every structural dwell is 0, so the default profile is unchanged from
-/// today; ticket 17 enables `holdAtSectionEnd` and tunes the dwells.
+/// Structural classes → wall-clock dwell and/or HOLD. This is where ticket 17's
+/// boundary behavior lives.
+///
+/// Two mechanisms, deliberately separated:
+///   • HOLD (section/chapter end, default ON) — playback stops ON the boundary
+///     word until the reader nudges play, which resumes past it. A hard stop:
+///     the direct answer to the 600-WPM "blows through the boundary" evidence.
+///     A hold makes any extra dwell moot, so the end dwells default to 0.
+///   • Wall-clock DWELL (heading, default a short breath) — a fixed pause in
+///     SECONDS, NOT weight, so a heading breath doesn't shrink to nothing at
+///     600 WPM (weight is WPM-scaled and clamped ≤ maxWeight ≈ 0.36s @ 600).
+///     Heading dwell auto-resumes (mid-flow sub-headings shouldn't stall).
+///     Scaled by heading level: a chapter title lingers longer than a section.
+///
+/// The section/chapter-end dwells are wall-clock too, exposing the ticket's
+/// "long wait" alternative to a hard hold (set a dwell, turn the hold off).
 struct StructuralScorer: PacingScorer {
     let name = "structural"
     func contribution(for ctx: WordPacingContext) -> PacingContribution {
         switch ctx.boundary {
         case .sectionEnd:
             PacingContribution(
-                addedWeight: PacingTunables.sectionEndDwell,
+                addedDwellSeconds: PacingTunables.sectionEndDwell,
                 hold: PacingTunables.holdAtSectionEnd
             )
         case .chapterEnd:
             PacingContribution(
-                addedWeight: PacingTunables.chapterEndDwell,
+                addedDwellSeconds: PacingTunables.chapterEndDwell,
                 hold: PacingTunables.holdAtChapterEnd
             )
         case .heading:
             PacingContribution(
-                addedWeight: PacingTunables.headingDwell,
+                addedDwellSeconds: PacingTunables.headingDwell
+                    * PacingTunables.headingLevelMultiplier(ctx.headingLevel),
                 hold: PacingTunables.holdAtHeading
             )
         case .none, .sentenceEnd, .paragraphEnd:
@@ -187,16 +206,19 @@ struct PacingEngine: Sendable {
     func resolve(_ ctx: WordPacingContext) -> WordPacing {
         var weight = PacingTunables.baseShare
         var multiplier = 1.0
+        var dwellSeconds = 0.0
         var hold = false
         for scorer in scorers {
             let c = scorer.contribution(for: ctx)
             weight += c.addedWeight
             multiplier *= c.multiplier
+            dwellSeconds += c.addedDwellSeconds
             hold = hold || c.hold
         }
         weight = clamp(weight * multiplier)
         return WordPacing(
-            weight: weight, boundary: ctx.boundary, holds: hold, groupsWithNext: false
+            weight: weight, boundary: ctx.boundary, holds: hold,
+            dwellSeconds: dwellSeconds, groupsWithNext: false
         )
     }
 

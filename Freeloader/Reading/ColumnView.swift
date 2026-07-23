@@ -84,8 +84,10 @@ struct ColumnView: View {
                     .position(x: rect.midX, y: rect.midY + 1)
             }
 
-            // The amber cursor: one capsule sliding beneath the line.
-            if let current = currentWord {
+            // The amber cursor: one capsule sliding beneath the line. Skipped
+            // when the cursor rests on a heading — the title block "ignites"
+            // instead (a structural stop reads differently from a word sweep).
+            if let current = currentWord, !current.isHeading {
                 let pad = MagnifierTunables.highlightPadding
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(ReadingPalette.cursorHighlight(scheme))
@@ -105,9 +107,13 @@ struct ColumnView: View {
                 blockView(block)
             }
 
+            // Heading words are cursor stops only — the title block draws their
+            // text, so they never render a glyph here.
             ForEach(windowWords) { word in
-                WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
-                    .equatable()
+                if !word.isHeading {
+                    WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
+                        .equatable()
+                }
             }
 
             if menuVisible, let position = menuPosition {
@@ -203,6 +209,7 @@ struct ColumnView: View {
     ) -> LayoutWord? {
         var best: (word: LayoutWord, cost: CGFloat)?
         for word in windowWords {
+            if word.isHeading { continue }  // headings aren't selectable
             let f = word.frame
             let dy = max(0, max(f.minY - point.y, point.y - f.maxY))
             let dx = max(0, max(f.minX - point.x, point.x - f.maxX))
@@ -233,6 +240,7 @@ struct ColumnView: View {
         var rects: [CGRect] = []
         var current: CGRect?
         for word in layout.words[clamped] {
+            if word.isHeading { continue }  // headings don't wear selection/note washes
             if let c = current, abs(c.minY - word.frame.minY) < 1 {
                 current = c.union(word.frame)
             } else {
@@ -295,6 +303,7 @@ struct ColumnView: View {
     private func nearestWord(to point: CGPoint) -> LayoutWord? {
         var best: (word: LayoutWord, distance: CGFloat)?
         for word in windowWords {
+            if word.isHeading { continue }  // taps land on body words, not headings
             let f = word.frame.insetBy(dx: -6, dy: -4)
             if f.contains(point) { return word }
             // Same line band only — no jumping across lines on a miss.
@@ -309,6 +318,11 @@ struct ColumnView: View {
 
     @ViewBuilder
     private func blockView(_ block: LayoutBlock) -> some View {
+        // Ticket 17 "ignite": when the cursor stops on this heading, the title
+        // itself lights amber (the reader's-focus language) with a soft glow and
+        // an underline that sweeps in — distinct from the word-sweep capsule so a
+        // structural boundary reads as a boundary, not another highlighted word.
+        let ignited = block.headingWordID != nil && block.headingWordID == cursor
         Group {
             switch block.kind {
             case .kicker(let text):
@@ -317,21 +331,37 @@ struct ColumnView: View {
                     .tracking(3.2)
                     .foregroundStyle(ReadingPalette.brand(scheme))
             case .chapterTitle(let text):
-                Text(text)
-                    .font(.system(
-                        size: layout.spec.fontSize * 1.9, weight: .bold, design: .serif
-                    ))
-                    .foregroundStyle(ReadingPalette.ink(scheme))
+                headingTitle(text, size: layout.spec.fontSize * 1.9,
+                             weight: .bold, ignited: ignited)
             case .sectionTitle(let text):
-                Text(text)
-                    .font(.system(
-                        size: layout.spec.fontSize * 1.25, weight: .semibold, design: .serif
-                    ))
-                    .foregroundStyle(ReadingPalette.ink(scheme))
+                headingTitle(text, size: layout.spec.fontSize * 1.25,
+                             weight: .semibold, ignited: ignited)
             }
         }
         .frame(width: block.frame.width, alignment: .topLeading)
         .position(x: block.frame.midX, y: block.frame.midY)
+    }
+
+    @ViewBuilder
+    private func headingTitle(
+        _ text: String, size: CGFloat, weight: Font.Weight, ignited: Bool
+    ) -> some View {
+        Text(text)
+            .font(.system(size: size, weight: weight, design: .serif))
+            .foregroundStyle(
+                ignited ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme)
+            )
+            .shadow(
+                color: ReadingPalette.brand(scheme).opacity(ignited ? 0.45 : 0),
+                radius: ignited ? 14 : 0
+            )
+            .overlay(alignment: .bottomLeading) {
+                Capsule()
+                    .fill(ReadingPalette.brand(scheme).opacity(0.7))
+                    .frame(height: 2)
+                    .frame(maxWidth: ignited ? .infinity : 0, alignment: .leading)
+                    .offset(y: 7)
+            }
     }
 }
 
