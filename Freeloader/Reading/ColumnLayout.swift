@@ -117,6 +117,32 @@ enum PacingTunables {
     /// its length at 600 WPM instead of vanishing under the weight clamp.
     static let headingDwell = 1.1
 
+    // --- Content blocks (ticket 20) ---
+    // Boxes are treated like mini-sections: a brief wall-clock ENTRY beat on the
+    // block's first word (heading-style — longer when the box carries a label
+    // like "TIP"/"Exercise 9" worth registering), then the body sweeps normally,
+    // and the box's last item ends on a paragraph-style beat before prose
+    // resumes. List items sweep normally with a small paragraph-style beat
+    // between items. Code blocks: the cursor PAUSES on the block's first line
+    // (a beat to notice the listing), then SKIPS past the rest of the run —
+    // bionic pacing through code is nonsense (ticket 15), and the reader can
+    // still click INTO the code to scrub/select. All wall-clock so the beats
+    // survive high WPM. Skipping is a tunable (turn off to sweep code line-by-
+    // line at the code cursor's leisure).
+    /// Entry beat (seconds) on a box's first word when it has NO label.
+    static let boxEntryDwell = 0.45
+    /// Entry beat (seconds) on a labelled box's first word (TIP/Exercise/…) —
+    /// a touch longer, the label is worth registering.
+    static let boxLabelEntryDwell = 0.8
+    /// Entry beat (seconds) the cursor rests on a code listing's first line
+    /// before it skips past the block — "here's some code" (figure-style).
+    static let codeEntryDwell = 0.7
+    /// When true (default), the pacing cursor jumps from a code block's first
+    /// line straight to the word after the block instead of sweeping every
+    /// line. The reader reads the code at leisure; a click lands the cursor
+    /// inside it to scrub/select. Turn OFF to sweep code line-by-line.
+    static let skipCodeBlocks = true
+
     /// Heading dwell scales with depth: a chapter title (level 0) lingers
     /// longer than a section sub-heading (level 1). Fixed for unknown levels.
     static func headingLevelMultiplier(_ level: Int?) -> Double {
@@ -189,6 +215,11 @@ struct LayoutWord: Sendable, Identifiable {
     /// one line, and lines are the windowing/scroll-mapping unit.
     let line: Int
     let sectionIndex: Int
+    /// Rendering/pacing role within the word's content block (ticket 20).
+    /// `.body` sweeps + magnifies + bolds bionically as usual; `.code` is a
+    /// whole verbatim monospace line — no bionic, no magnification — that the
+    /// pacing cursor skips past (the reader can still click it to scrub/select).
+    var role: WordRole = .body
     /// Precomputed pacing resolved off-main by PacingEngine: dwell weight,
     /// structural boundary class, HOLD flag, and grouping. The playback timer
     /// reads this directly — no engine work on the reading path. `var` only so
@@ -200,6 +231,31 @@ struct LayoutWord: Sendable, Identifiable {
     /// glyph (the title block draws the text) and is excluded from selection,
     /// magnification and note anchoring. Its `frame` is the title block's frame.
     var isHeading: Bool { pacing.boundary == .heading }
+
+    /// Whether this word participates in Dock magnification: headings and code
+    /// lines do not (ticket 20 — magnifying a whole code line is noise).
+    var magnifies: Bool { !isHeading && role != .code }
+}
+
+/// Rendering/pacing role of a laid-out word within its content block.
+enum WordRole: UInt8, Sendable, Equatable {
+    case body
+    case code
+}
+
+/// Chrome drawn behind/around a content block (ticket 20) — the card for a box,
+/// the left rule for a quote, the inset panel for code, and a list item's
+/// marker glyph. Positioned in chapter-column coordinates like everything else.
+struct LayoutDecoration: Sendable, Identifiable {
+    enum Kind: Sendable {
+        case box(label: String?)
+        case quote
+        case code
+        case listMarker(String)
+    }
+    let id: Int
+    let kind: Kind
+    let frame: CGRect
 }
 
 /// The pacing engine's resolved per-word output (ticket 18). Stored on every
@@ -259,6 +315,8 @@ struct ChapterLayout: Sendable {
     let spec: ColumnLayoutSpec
     let words: [LayoutWord]
     let blocks: [LayoutBlock]
+    /// Content-block chrome (box cards, quote rules, code panels, list markers).
+    let decorations: [LayoutDecoration]
     let lines: [LayoutLine]
     /// Full column height (includes top/bottom insets).
     let totalHeight: CGFloat
@@ -322,6 +380,20 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     /// Breathing room baked into the column coordinates.
     var topInset: CGFloat { 8 }
     var bottomInset: CGFloat { fontSize * 3 }
+
+    // --- Content-block geometry (ticket 20) ---
+    /// Left indent for indented blocks (quotes, boxes, code, and the list text
+    /// column past its marker gutter).
+    var blockIndent: CGFloat { fontSize * 1.35 }
+    /// Inner padding of a box card (also the code inset padding).
+    var boxPadding: CGFloat { fontSize * 0.7 }
+    /// Vertical rhythm between successive list items (roomier than a wrapped
+    /// line, tighter than a paragraph — a comfortable inter-item beat).
+    var itemSpacing: CGFloat { lineSpacing * 1.15 }
+    /// Height reserved above a labelled box's body for its header row.
+    var boxLabelHeight: CGFloat { fontSize * 1.35 }
+    /// Line advance for a verbatim code line (no wrapping/paragraph spacing).
+    var codeLineHeight: CGFloat { (fontSize * 0.92) * 1.5 }
 }
 
 // MARK: - Layout engine actor
@@ -370,11 +442,17 @@ actor ChapterLayoutEngine {
               let serif = NSFont(descriptor: desc, size: size) else { return sys }
         return serif
     }
+    private static func monoFont(size: CGFloat) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
     #else
     private static func serifFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
         let sys = UIFont.systemFont(ofSize: size, weight: weight)
         guard let desc = sys.fontDescriptor.withDesign(.serif) else { return sys }
         return UIFont(descriptor: desc, size: size)
+    }
+    private static func monoFont(size: CGFloat) -> UIFont {
+        UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
     #endif
 
@@ -425,6 +503,15 @@ actor ChapterLayoutEngine {
             return w
         }
 
+        // Verbatim code lines are set in the same monospace face ChapterBuilder
+        // built them with (size × 0.92), so measured widths match what's drawn.
+        let monoRegular = monoFont(size: spec.fontSize * 0.92)
+        func measureMono(_ line: String) -> CGFloat {
+            lineWidth(NSAttributedString(
+                string: line.isEmpty ? " " : line, attributes: [.font: monoRegular]
+            ))
+        }
+
         // Header / title metrics (measured with the fonts the view uses).
         let titleFont = serifFont(size: spec.fontSize * 1.9, weight: .bold)
         let sectionFont = serifFont(size: spec.fontSize * 1.25, weight: .semibold)
@@ -434,14 +521,17 @@ actor ChapterLayoutEngine {
         // Per-word pacing inputs gathered during layout; resolved into
         // `WordPacing` in one off-main pass after the whole chapter is laid out
         // (grouping needs neighbor context, boundaries need lookahead).
-        // `headingLevel` is non-nil for the synthetic heading words (ticket 17).
+        // `headingLevel` is non-nil for the synthetic heading words (ticket 17);
+        // `entryDwell` is the wall-clock block-entry beat (ticket 20).
         var pacingInputs: [(
             features: WordFeatures, punct: PunctuationClass,
-            paraEnd: Bool, headingLevel: Int?
+            paraEnd: Bool, headingLevel: Int?, entryDwell: Double
         )] = []
         var blocks: [LayoutBlock] = []
+        var decorations: [LayoutDecoration] = []
         var lines: [LayoutLine] = []
         var blockID = 0
+        var decorationID = 0
         var lineIndex = 0
         var y = spec.topInset
 
@@ -461,13 +551,107 @@ actor ChapterLayoutEngine {
                 pacing: .neutral
             ))
             pacingInputs.append((
-                features: .neutral, punct: .none, paraEnd: false, headingLevel: level
+                features: .neutral, punct: .none, paraEnd: false,
+                headingLevel: level, entryDwell: 0
             ))
             lines.append(LayoutLine(
                 minY: frame.minY, maxY: frame.maxY, wordRange: idx..<(idx + 1)
             ))
             lineIndex += 1
             return idx
+        }
+
+        // Lay one FLOWING (wrapping) text unit — a paragraph, a quote/box/list
+        // item — at [indentX, indentX+width]. Applies `entryDwell` (the block-
+        // entry beat) to its first word and, when `unitEnd`, a paragraph-style
+        // beat to its last. Returns whether it produced any words. Advances `y`
+        // to the bottom of its last line; the caller adds inter-item/-block gaps.
+        @discardableResult
+        func flowUnit(
+            _ paragraph: BuiltParagraph, indentX: CGFloat, width: CGFloat,
+            sectionIndex: Int, unitEnd: Bool, entryDwell: Double
+        ) -> Bool {
+            let slices = wordSlices(of: paragraph)
+            guard !slices.isEmpty else { return false }
+            var x: CGFloat = 0
+            var lineStartWord = words.count
+            var firstWord = true
+            for (i, slice) in slices.enumerated() {
+                let w = measure(slice.plain)
+                if x > 0, x + w > width {
+                    lines.append(LayoutLine(
+                        minY: y, maxY: y + lineHeight,
+                        wordRange: lineStartWord..<words.count
+                    ))
+                    lineIndex += 1
+                    lineStartWord = words.count
+                    x = 0
+                    y += lineAdvance
+                }
+                words.append(LayoutWord(
+                    id: words.count, text: slice.text, plain: slice.plain,
+                    frame: CGRect(x: indentX + x, y: y, width: w, height: lineHeight),
+                    line: lineIndex, sectionIndex: sectionIndex, pacing: .neutral
+                ))
+                pacingInputs.append((
+                    features: WordFeatureStore.shared.features(for: slice.plain),
+                    punct: PacingClassifier.punctuation(of: slice.plain),
+                    paraEnd: unitEnd && i == slices.count - 1,
+                    headingLevel: nil,
+                    entryDwell: firstWord ? entryDwell : 0
+                ))
+                firstWord = false
+                x += w + gap
+            }
+            lines.append(LayoutLine(
+                minY: y, maxY: y + lineHeight, wordRange: lineStartWord..<words.count
+            ))
+            lineIndex += 1
+            y += lineHeight
+            return true
+        }
+
+        // Lay a code block as verbatim monospace lines (ticket 20): one word per
+        // source line (kept whole so indentation/spacing survive), NO bionic, its
+        // own non-wrapping layout line. Marks the first line with the code-entry
+        // beat and the last with a paragraph-style boundary so a checkpoint drops
+        // just past the block. Draws the inset code panel behind the lines.
+        func layoutCodeBlock(_ block: BuiltBlock, sectionIndex: Int) {
+            let pad = spec.boxPadding
+            let innerX = spec.blockIndent
+            let panelTop = y
+            y += pad * 0.6
+            for (i, item) in block.items.enumerated() {
+                let slices = wordSlices(of: item.paragraph)
+                guard let slice = slices.first else { continue }
+                let w = measureMono(slice.plain)
+                words.append(LayoutWord(
+                    id: words.count, text: slice.text, plain: slice.plain,
+                    frame: CGRect(x: innerX, y: y, width: max(w, 1), height: spec.codeLineHeight),
+                    line: lineIndex, sectionIndex: sectionIndex, role: .code, pacing: .neutral
+                ))
+                pacingInputs.append((
+                    features: .neutral, punct: .none,
+                    paraEnd: i == block.items.count - 1,
+                    headingLevel: nil,
+                    entryDwell: i == 0 ? PacingTunables.codeEntryDwell : 0
+                ))
+                lines.append(LayoutLine(
+                    minY: y, maxY: y + spec.codeLineHeight,
+                    wordRange: (words.count - 1)..<words.count
+                ))
+                lineIndex += 1
+                y += spec.codeLineHeight
+            }
+            y += pad * 0.6
+            decorations.append(LayoutDecoration(
+                id: decorationID, kind: .code,
+                frame: CGRect(
+                    x: innerX - pad, y: panelTop,
+                    width: spec.columnWidth - (innerX - pad), height: y - panelTop
+                )
+            ))
+            decorationID += 1
         }
 
         // Chapter header at the top of the column.
@@ -517,52 +701,99 @@ actor ChapterLayoutEngine {
                 y += h + spec.lineSpacing * 0.8
             }
 
-            for paragraph in section.paragraphs {
-                // Slice the built paragraph into per-word attributed runs.
-                let slices = wordSlices(of: paragraph)
-                guard !slices.isEmpty else { continue }
-
-                var x: CGFloat = 0
-                var lineStartWord = words.count
-
-                for (i, slice) in slices.enumerated() {
-                    let width = measure(slice.plain)
-                    if x > 0, x + width > spec.columnWidth {
-                        // Wrap: close the line record, move down.
-                        lines.append(LayoutLine(
-                            minY: y, maxY: y + lineHeight,
-                            wordRange: lineStartWord..<words.count
-                        ))
-                        lineIndex += 1
-                        lineStartWord = words.count
-                        x = 0
-                        y += lineAdvance
+            for block in section.blocks {
+                switch block.kind {
+                case .paragraph, .caption, .table:
+                    // Plain prose, full width. (caption/table are placeholder
+                    // cases with no real extractor output yet — a harmless
+                    // paragraph-like fallback so nothing crashes if they appear.)
+                    for item in block.items {
+                        flowUnit(
+                            item.paragraph, indentX: 0, width: spec.columnWidth,
+                            sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
+                        )
+                        y += spec.paragraphSpacing
                     }
-                    let isParagraphEnd = i == slices.count - 1
-                    words.append(LayoutWord(
-                        id: words.count,
-                        text: slice.text,
-                        plain: slice.plain,
-                        frame: CGRect(x: x, y: y, width: width, height: lineHeight),
-                        line: lineIndex,
-                        sectionIndex: sectionIndex,
-                        pacing: .neutral
+
+                case .bulletList, .numberedList:
+                    // Indented text column past a marker gutter; a comfortable
+                    // beat between items.
+                    let gutter = spec.blockIndent
+                    let textWidth = spec.columnWidth - gutter
+                    for (i, item) in block.items.enumerated() {
+                        let itemTop = y
+                        let produced = flowUnit(
+                            item.paragraph, indentX: gutter, width: textWidth,
+                            sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
+                        )
+                        if produced, let marker = item.marker {
+                            decorations.append(LayoutDecoration(
+                                id: decorationID, kind: .listMarker(marker),
+                                frame: CGRect(x: 0, y: itemTop, width: gutter, height: lineHeight)
+                            ))
+                            decorationID += 1
+                        }
+                        if i < block.items.count - 1 { y += spec.itemSpacing }
+                    }
+                    y += spec.paragraphSpacing
+
+                case .quote:
+                    // Indented, italic-serif (built), softened ink, with a quiet
+                    // amber rule down the left margin.
+                    let indent = spec.blockIndent
+                    let textWidth = spec.columnWidth - indent
+                    let quoteTop = y
+                    for (i, item) in block.items.enumerated() {
+                        flowUnit(
+                            item.paragraph, indentX: indent, width: textWidth,
+                            sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
+                        )
+                        if i < block.items.count - 1 { y += spec.paragraphSpacing }
+                    }
+                    decorations.append(LayoutDecoration(
+                        id: decorationID, kind: .quote,
+                        frame: CGRect(
+                            x: indent * 0.34, y: quoteTop,
+                            width: max(spec.fontSize * 0.12, 2), height: y - quoteTop
+                        )
                     ))
-                    pacingInputs.append((
-                        features: WordFeatureStore.shared.features(for: slice.plain),
-                        punct: PacingClassifier.punctuation(of: slice.plain),
-                        paraEnd: isParagraphEnd,
-                        headingLevel: nil
+                    decorationID += 1
+                    y += spec.paragraphSpacing
+
+                case .box:
+                    // A quiet inset card: faint amber-tinted parchment with a
+                    // label header ("TIP", "Exercise 9") when present. A brief
+                    // heading-style entry beat, then the body sweeps.
+                    let pad = spec.boxPadding
+                    let innerX = pad
+                    let innerWidth = spec.columnWidth - pad * 2
+                    let cardTop = y
+                    y += pad
+                    if block.label != nil { y += spec.boxLabelHeight }
+                    let entry = block.label != nil
+                        ? PacingTunables.boxLabelEntryDwell : PacingTunables.boxEntryDwell
+                    for (i, item) in block.items.enumerated() {
+                        flowUnit(
+                            item.paragraph, indentX: innerX, width: innerWidth,
+                            sectionIndex: sectionIndex, unitEnd: true,
+                            entryDwell: i == 0 ? entry : 0
+                        )
+                        if i < block.items.count - 1 { y += spec.paragraphSpacing }
+                    }
+                    y += pad
+                    decorations.append(LayoutDecoration(
+                        id: decorationID, kind: .box(label: block.label),
+                        frame: CGRect(
+                            x: 0, y: cardTop, width: spec.columnWidth, height: y - cardTop
+                        )
                     ))
-                    x += width + gap
+                    decorationID += 1
+                    y += spec.paragraphSpacing
+
+                case .code:
+                    layoutCodeBlock(block, sectionIndex: sectionIndex)
+                    y += spec.paragraphSpacing
                 }
-                // Close the paragraph's last line.
-                lines.append(LayoutLine(
-                    minY: y, maxY: y + lineHeight,
-                    wordRange: lineStartWord..<words.count
-                ))
-                lineIndex += 1
-                y += lineHeight + spec.paragraphSpacing
             }
         }
 
@@ -599,7 +830,8 @@ actor ChapterLayoutEngine {
                     features: input.features,
                     boundary: boundary,
                     punctuation: input.punct,
-                    isParagraphEnd: input.paraEnd
+                    isParagraphEnd: input.paraEnd,
+                    blockEntryDwell: input.entryDwell
                 )
             }
             let pacings = PacingEngine.standard.resolveChapter(contexts)
@@ -611,6 +843,7 @@ actor ChapterLayoutEngine {
             spec: spec,
             words: words,
             blocks: blocks,
+            decorations: decorations,
             lines: lines,
             totalHeight: y + spec.bottomInset
         )

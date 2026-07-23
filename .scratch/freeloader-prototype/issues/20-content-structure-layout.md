@@ -1,7 +1,7 @@
 # Prototype: preserve & render content structure (lists, boxes, quotes, code)
 
 Type: prototype (HITL)
-Status: open — extraction half done (2026-07-23); rendering (part 2) and pacing (part 3) still blocked by ticket 13
+Status: done-pending-taste-pass — all three parts (extraction 2026-07-23; rendering + pacing 2026-07-24)
 Blocked by: 13
 
 ## Question
@@ -80,3 +80,147 @@ Overall: heuristic misfires are real but all cosmetic (wrong-but-plausible type,
 **What the rendering half (part 2) needs:** iterate `section.blocks` instead of splitting `section.text`; per `ContentBlockItem.marker` for list bullet/number glyphs; `ContentBlock.label` for box headers; `.code` items render one-per-line with a mono face and no bionic bolding (ticket 15 already flags this); `.quote` gets the indented/italic quiet treatment. `ContentBlock.flatten(_:)` in `PDFExtraction.swift` stays as the plain-text fallback for LLM context assembly (`ContextAssembler` wants prose, not markup) even after rendering switches to `blocks` directly.
 
 **Verification:** `xcodebuild -scheme Freeloader -destination 'platform=macOS' build` and `xcodebuild -scheme Freeloader -sdk iphonesimulator -arch arm64 build EXCLUDED_SOURCE_FILE_NAMES='*.xcassets'` (asset-catalog/simulator-runtime workaround already in the build-environment memory, unrelated to this change) both succeed. `Freeloader/Reading/` was not modified.
+
+## Answer — rendering (part 2) + pacing (part 3) (2026-07-24)
+
+Implemented and both platforms build (macOS + `iphonesimulator arm64`). No app
+launch (build-verify only; the code-skip/entry-beat/checkpoint algorithm was
+exercised standalone off-app — see Verification). Touched:
+`ChapterBuilder.swift`, `ColumnLayout.swift`, `ColumnView.swift`,
+`PacingEngine.swift`, `ReadingView.swift`, and `PDFExtraction.swift` (Sendable
+only). `ContextAssembler` was NOT touched — it stays on the flattened `text`.
+
+### The load-bearing migration
+
+`ChapterBuilder.build` no longer splits `section.text` on `"\n\n"`; it iterates
+`section.blocks` (`BuiltChapter` now carries `BuiltSection.blocks: [BuiltBlock]`,
+each `BuiltBlock` a `kind` + `label` + pre-built `[BuiltItem]`). `ChapterSource.
+Section` grew a `blocks: [ContentBlock]` field alongside `text`. The off-main
+build + LRU cache + neighbor prefetch are untouched — only the per-section body
+changed. `ColumnLayoutEngine.build` iterates the built blocks and lays each out
+with its own indent/width/chrome/pacing. `ContentBlock`/`ContentBlockItem`/
+`ContentBlockKind` gained `Sendable` (needed to cross into `ChapterSource`).
+
+### Visual treatment per block (warm-paper language)
+
+- **paragraph** — unchanged: full-width bionic serif prose (the existing feel).
+- **bulletList / numberedList** — text indented past a marker gutter
+  (`blockIndent ≈ 1.35×fontSize`); the real `ContentBlockItem.marker` glyph
+  ("•", "1.", "a)") drawn amber in the gutter, right-aligned to the text; a
+  roomier inter-item beat (`itemSpacing ≈ 1.15×lineSpacing`) between items,
+  full paragraph spacing after the block.
+- **box** — a quiet inset card spanning the column: faint amber-tinted
+  parchment fill (`ReadingPalette.boxFill`) + a whisper-amber border
+  (`boxBorder`), NOT a loud banner. `ContentBlock.label` ("TIP", "Exercise 9")
+  renders as a small tracked amber header row reserved at the card top; body is
+  ordinary bionic prose inset by the card padding.
+- **quote** — indented, built in *italic serif with softened ink* (bionic
+  anchor kept, just quieter), with a thin amber rule down the left margin.
+- **code** — verbatim monospace, one word == one whole source line (kept intact
+  so indentation/spacing survive; **no bionic bolding**, per ticket 15), each
+  on its own non-wrapping layout line, over a subtle inset code panel
+  (`codePanel`); slightly inset from the column.
+- **caption / table** — no real extractor output yet; routed through the plain
+  paragraph path as a harmless fallback (they render as prose if they ever
+  appear, nothing crashes).
+
+Bionic word rendering, word frames, selection, Dock magnification, note
+underlines, and Define/Explain keep working inside every block type — every
+item's words are ordinary `LayoutWord`s with frames. Two deliberate exclusions
+via `LayoutWord.magnifies` (`= !isHeading && role != .code`): code lines and
+headings never magnify (swelling a whole verbatim line is noise). Code lines are
+still selectable/clickable (line granularity).
+
+### Pacing / cursor behaviour per block (ticket 18 engine)
+
+- **list items** — sweep normally; the last word of each item is marked a
+  paragraph-style boundary, so `ParagraphScorer` gives the "small beat between
+  items" the ticket asked for (and each item start becomes a checkpoint).
+- **box** — treated like a mini-section: a wall-clock ENTRY beat on the box's
+  first word via a new `blockEntryDwell` context field + `BlockScorer`
+  (`boxEntryDwell = 0.45s`, or `boxLabelEntryDwell = 0.8s` when there's a label
+  worth registering), then the body sweeps; the box's last item ends on a
+  paragraph beat. **Decision:** no distinct box-*end* stop — the trailing
+  paragraph beat + returning to prose already reads as leaving the card;
+  another hold there would over-punctuate a short aside.
+- **code** — **DECISION: pause-at-block-start-then-skip** (the ticket's
+  recommended lean, "like a figure"). The cursor arrives on the code block's
+  first line, rests for a wall-clock `codeEntryDwell = 0.7s` beat (a beat to
+  *notice* the listing), then `advance()` SKIPS straight past the rest of the
+  run to the first word after the block. **Rationale:** bionic word-pacing
+  through code is meaningless (ticket 15 already exempts code from bolding);
+  fast-sweeping every code token still wastes the reader's time on syntax the
+  cursor can't meaningfully pace, and a pure skip (no beat) makes a listing easy
+  to miss. Pause-then-skip registers "there's code here" then hands the reading
+  to the reader. Exposed as `PacingTunables.skipCodeBlocks` (flip off to sweep
+  code line-by-line instead). All beats are wall-clock seconds so they survive
+  the user's 600 WPM (same reasoning as ticket 17's heading dwell).
+
+### How code-skip interacts with scrub / selection / checkpoints (14/17/19)
+
+- **Scrub/select:** the skip is a *playback* behaviour only. Every code line is
+  a real `LayoutWord` with a frame, so a click lands the cursor INTO the code
+  (`jump(toWord:)` unchanged) and a drag selects code lines (line granularity) —
+  the reader can freely scrub/read/select inside a listing; resuming play from a
+  code line simply skips out of the block again.
+- **Checkpoints (19):** the block's last code line carries a paragraph-style
+  boundary, so when the skip lands the cursor just past the block,
+  `maybeCheckpointBoundaryCrossing` sees `prev.boundary == .paragraphEnd` and
+  drops a checkpoint there — block starts/ends count as checkpoint anchors just
+  like paragraph/section starts, exactly as the ticket required. (Verified in
+  the standalone probe below.)
+- **Auto-centering (14) / holds (17):** untouched. `advance()` still calls
+  `centerOnCursor` after moving; skipping just changes *which* index it lands
+  on. Holds are unaffected — code words never hold; heading synthetic words and
+  their ignite/dwell path are unchanged.
+
+### Legacy-store fallback
+
+The user's books were imported before the extraction half, so their stored
+`BookSection`s have empty `blocks`. `ChapterBuilder.builtBlocks` is defensive:
+**when a section's `blocks` is empty it falls back to paragraph-splitting the
+flat `text`** exactly as the pre-ticket-20 path did (one `.paragraph` block of
+`"\n\n"`-split items) — cheap, never crashes. Caveat: `BookSection.text` is now
+a *computed* flatten of `blocks` (extraction-half change), so a truly-legacy
+section whose typed structure was never captured flattens to `""` and simply
+renders empty rather than crashing. **A re-import is required to see real block
+structure for previously-imported books.** The SwiftData store is NOT deleted.
+`ContextAssembler` still reads `section.text` (flattened prose) unchanged.
+
+### Verification
+
+- `xcodebuild -scheme Freeloader -destination 'platform=macOS' build` and
+  `xcodebuild -scheme Freeloader -sdk iphonesimulator -arch arm64 build
+  EXCLUDED_SOURCE_FILE_NAMES='*.xcassets'` both succeed.
+- The block→layout pass is SwiftUI/CoreText-bound (font measurement, `Color`,
+  `AttributedString`), so unlike the extraction half it can't be exercised as a
+  pure CLI harness without effectively rebuilding the app — no app launch was
+  done. The *new pure logic* (code-skip walk + block-entry beat + checkpoint-on-
+  landing) was validated in a throwaway standalone Swift probe (not committed):
+  a prose→4-line-code→prose sequence produced cursor trail `[0,1,2,6,7]` — rests
+  on the first code line (idx 2, 0.7s beat), skips lines 3–5, lands past the
+  block (idx 6) dropping a checkpoint, no checkpoint when *entering* code.
+- The no-book preview (`SampleChapter`) was given a mixed block set (prose +
+  bullet list + Tip box + quote + code) so all five renderings can be seen
+  without importing.
+
+### What to taste-test
+
+Import **The Pragmatic Programmer** first (richest: Tip boxes + lists + code) —
+**a re-import is required** (pre-blocks books render empty until then).
+
+1. Box cards: quiet enough on the dark warm-paper page (fill/border opacity), or
+   too loud / too faint? Label header ("TIP", "Exercise N") legible and calm?
+2. Lists: marker glyph alignment in the gutter, indent depth, inter-item rhythm.
+3. Code listings: monospace legibility, indentation preserved, the inset panel;
+   confirm NO bionic bolding on code.
+4. Quotes: italic serif + softened ink + left rule — quiet enough, or is the
+   italic-vs-regular width mismatch on the cursor capsule/selection noticeable?
+   (frames are measured non-italic — a known minor cosmetic imprecision.)
+5. Pacing at 600 WPM: box entry beat (0.45s / 0.8s labelled) — a noticeable
+   "notice this" without stalling? Code pause-then-skip — does resting a beat on
+   the first line then jumping past feel right, or prefer sweep / pure skip?
+   (`PacingTunables.boxEntryDwell` / `boxLabelEntryDwell` / `codeEntryDwell` /
+   `skipCodeBlocks`.)
+6. Confirm nothing regressed inside blocks: selection/Define/Explain, notes,
+   tap-to-scrub, magnifier, checkpoints, auto-centering, heading holds/ignite.

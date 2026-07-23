@@ -56,7 +56,7 @@ struct ExtractedDocument {
 // table handling is eventually built; nothing in this pipeline produces them
 // yet (detection absent, exactly as scoped).
 
-enum ContentBlockKind: String, Codable, CaseIterable, Hashable {
+enum ContentBlockKind: String, Codable, CaseIterable, Hashable, Sendable {
     case paragraph
     case bulletList
     case numberedList
@@ -70,12 +70,12 @@ enum ContentBlockKind: String, Codable, CaseIterable, Hashable {
 /// One item within a block: a list entry (marker + text), a code line
 /// (marker nil, text verbatim with indentation preserved), or a paragraph/
 /// quote/box chunk (marker nil).
-struct ContentBlockItem: Codable, Hashable {
+struct ContentBlockItem: Codable, Hashable, Sendable {
     var marker: String?
     var text: String
 }
 
-struct ContentBlock: Codable, Hashable {
+struct ContentBlock: Codable, Hashable, Sendable {
     var kind: ContentBlockKind
     var items: [ContentBlockItem]
     /// Box-only: heuristic label sniffed from the run's first line ("Tip",

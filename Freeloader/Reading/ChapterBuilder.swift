@@ -31,14 +31,29 @@ enum Bionic {
         }
     }
 
+    /// Emphasis face for a built text unit (ticket 20). `.body` is the default
+    /// bionic serif; `.quote` is the same bionic anchoring in an italic serif
+    /// with softened ink — the indented, quiet quote treatment. Code is NOT
+    /// built here (it must never be bionic-bolded — see `buildCodeLine`).
+    enum Emphasis {
+        case body
+        case quote
+    }
+
     /// Builds a bionic paragraph plus per-word character ranges.
     static func buildParagraph(
         _ paragraph: String,
         size: CGFloat,
-        scheme: ColorScheme
+        scheme: ColorScheme,
+        emphasis: Emphasis = .body
     ) -> BuiltParagraph {
-        let ink = ReadingPalette.ink(scheme)
-        let faded = ReadingPalette.inkFaded(scheme)
+        // Quotes read quieter: the bold anchor uses the faded ink, the tail a
+        // further-softened ink, and the whole run is italic serif.
+        let ink = emphasis == .quote
+            ? ReadingPalette.inkFaded(scheme) : ReadingPalette.ink(scheme)
+        let faded = emphasis == .quote
+            ? ReadingPalette.inkFaded(scheme).opacity(0.82) : ReadingPalette.inkFaded(scheme)
+        let italic = emphasis == .quote
         var result = AttributedString()
         var wordRanges: [Range<Int>] = []
         var offset = 0
@@ -54,10 +69,31 @@ enum Bionic {
             }
             let count = word.count
             wordRanges.append(offset..<(offset + count))
-            result += bionicWord(String(word), size: size, ink: ink, faded: faded)
+            result += bionicWord(
+                String(word), size: size, ink: ink, faded: faded, italic: italic
+            )
             offset += count
         }
         return BuiltParagraph(text: result, wordRanges: wordRanges)
+    }
+
+    /// Builds one verbatim code line as a SINGLE monospaced word (ticket 20):
+    /// NO bionic bolding (nonsense on code — ticket 15), indentation preserved,
+    /// no reflow. Kept whole so the source line's spacing survives exactly; the
+    /// reader can still click the line to scrub/select it, and the pacing cursor
+    /// skips code runs (see ReadingView.advance). The single wordRange spans the
+    /// whole line so windowing/selection still address it.
+    static func buildCodeLine(
+        _ line: String, size: CGFloat, scheme: ColorScheme
+    ) -> BuiltParagraph {
+        let faded = ReadingPalette.inkFaded(scheme)
+        // A visible placeholder keeps a blank line in a listing occupying a row
+        // (and gives it a non-empty word frame to sit on) without printing ink.
+        let text = line.isEmpty ? " " : line
+        var attr = AttributedString(text)
+        attr.font = .system(size: size * 0.92, design: .monospaced)
+        attr.foregroundColor = faded
+        return BuiltParagraph(text: attr, wordRanges: [0..<text.count])
     }
 
     /// Index just past the bold prefix of `word` (shared by the renderer and
@@ -77,19 +113,23 @@ enum Bionic {
     }
 
     private static func bionicWord(
-        _ word: String, size: CGFloat, ink: Color, faded: Color
+        _ word: String, size: CGFloat, ink: Color, faded: Color, italic: Bool = false
     ) -> AttributedString {
         let boldEnd = boldPrefixEnd(of: word)
 
         var head = AttributedString(String(word[word.startIndex..<boldEnd]))
-        head.font = .system(size: size, weight: .bold, design: .serif)
+        head.font = italicized(.system(size: size, weight: .bold, design: .serif), italic)
         head.foregroundColor = ink
 
         var tail = AttributedString(String(word[boldEnd...]))
-        tail.font = .system(size: size, weight: .regular, design: .serif)
+        tail.font = italicized(.system(size: size, weight: .regular, design: .serif), italic)
         tail.foregroundColor = faded
 
         return head + tail
+    }
+
+    private static func italicized(_ font: Font, _ italic: Bool) -> Font {
+        italic ? font.italic() : font
     }
 }
 
@@ -100,7 +140,20 @@ enum Bionic {
 struct ChapterSource: Sendable, Equatable {
     struct Section: Sendable, Equatable {
         let title: String?
+        /// Typed content blocks (ticket 20). The reading path builds from these
+        /// directly. `text` is retained as the flattened fallback (see below).
+        let blocks: [ContentBlock]
+        /// Flat-text fallback: used by the LLM context path (ContextAssembler,
+        /// which intentionally still wants prose) and by ChapterBuilder ONLY as
+        /// a defensive fallback when `blocks` is empty — a section from a
+        /// pre-blocks (legacy) import whose typed structure was never extracted.
         let text: String
+
+        init(title: String?, blocks: [ContentBlock], text: String) {
+            self.title = title
+            self.blocks = blocks
+            self.text = text
+        }
     }
 
     let id: String
@@ -134,9 +187,26 @@ struct BuiltParagraph: Sendable, Identifiable {
     }
 }
 
+/// One built text unit inside a block: the bionic/mono paragraph the layout
+/// engine measures, plus the list marker glyph to draw in the gutter (nil
+/// outside lists).
+struct BuiltItem: Sendable {
+    let marker: String?
+    let paragraph: BuiltParagraph
+}
+
+/// A typed content block with its items pre-built off-main (ticket 20). The
+/// layout engine reads `kind`/`label` to choose the block's visual identity and
+/// pacing, and lays out each item's `paragraph`.
+struct BuiltBlock: Sendable {
+    let kind: ContentBlockKind
+    let label: String?
+    let items: [BuiltItem]
+}
+
 struct BuiltSection: Sendable {
     let title: String?
-    let paragraphs: [BuiltParagraph]
+    let blocks: [BuiltBlock]
 }
 
 struct BuiltChapter: Sendable {
@@ -210,10 +280,7 @@ actor ChapterBuilder {
         let sections = source.sections.map { section in
             BuiltSection(
                 title: section.title,
-                paragraphs: section.text
-                    .components(separatedBy: "\n\n")
-                    .filter { !$0.isEmpty }
-                    .map { Bionic.buildParagraph($0, size: size, scheme: scheme) }
+                blocks: builtBlocks(for: section, size: size, scheme: scheme)
             )
         }
         return BuiltChapter(
@@ -222,5 +289,74 @@ actor ChapterBuilder {
             title: source.title,
             sections: sections
         )
+    }
+
+    /// Turns a section's typed blocks into built (measured-ready) blocks.
+    ///
+    /// LEGACY FALLBACK: a section imported before the extraction half of ticket
+    /// 20 has an empty `blocks` array (its typed structure was never captured).
+    /// Rather than render nothing, we fall back to paragraph-splitting the flat
+    /// `text` exactly as the pre-ticket-20 reading path did — cheap and
+    /// defensive. (A re-import is required to see real structure for those
+    /// books; a legacy store whose `text` no longer survives migration simply
+    /// renders empty, never crashes.)
+    private static func builtBlocks(
+        for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme
+    ) -> [BuiltBlock] {
+        guard !section.blocks.isEmpty else {
+            let paragraphs = section.text
+                .components(separatedBy: "\n\n")
+                .filter { !$0.isEmpty }
+                .map { BuiltItem(
+                    marker: nil,
+                    paragraph: Bionic.buildParagraph($0, size: size, scheme: scheme)
+                ) }
+            return paragraphs.isEmpty
+                ? []
+                : [BuiltBlock(kind: .paragraph, label: nil, items: paragraphs)]
+        }
+
+        return section.blocks.map { block in
+            let items: [BuiltItem]
+            switch block.kind {
+            case .code:
+                // One verbatim monospace line per item — never bionic, never
+                // reflowed (the pacing cursor skips the whole run).
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: nil,
+                        paragraph: Bionic.buildCodeLine(item.text, size: size, scheme: scheme)
+                    )
+                }
+            case .quote:
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: nil,
+                        paragraph: Bionic.buildParagraph(
+                            item.text, size: size, scheme: scheme, emphasis: .quote
+                        )
+                    )
+                }
+            case .bulletList, .numberedList:
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: item.marker,
+                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme)
+                    )
+                }
+            case .paragraph, .box, .caption, .table:
+                // Box body, plain paragraphs, and the caption/table placeholder
+                // cases all render as ordinary bionic prose (the box gets its
+                // card chrome from the layout pass; caption/table are harmless
+                // paragraph-like fallbacks until real extraction exists).
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: nil,
+                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme)
+                    )
+                }
+            }
+            return BuiltBlock(kind: block.kind, label: block.label, items: items)
+        }
     }
 }

@@ -73,6 +73,11 @@ struct WordPacingContext: Sendable {
     /// Heading depth when `boundary == .heading` (0 = chapter title, 1 =
     /// section title); nil otherwise. Scales the heading dwell (ticket 17).
     var headingLevel: Int? = nil
+    /// Wall-clock ENTRY beat (seconds) for a content block's first word — the
+    /// "notice this" pause the cursor takes as it arrives at a box or a code
+    /// listing (ticket 20). 0 for ordinary words. Wall-clock, not weight, so it
+    /// survives high WPM exactly like the heading dwell.
+    var blockEntryDwell: Double = 0
 
     /// A word that carries no reading cost and no boundary — a candidate for
     /// grouping into a quick sweep ("of the", "in a").
@@ -187,6 +192,19 @@ struct StructuralScorer: PacingScorer {
     }
 }
 
+/// Content-block entry beats (ticket 20): a wall-clock pause on a block's first
+/// word so a box/code listing reads as a distinct thing to notice, not more
+/// prose swept past. Seconds (not weight) so the beat holds at high WPM. Off
+/// (0) for ordinary words, so the default prose feel is untouched.
+struct BlockScorer: PacingScorer {
+    let name = "block"
+    func contribution(for ctx: WordPacingContext) -> PacingContribution {
+        ctx.blockEntryDwell > 0
+            ? PacingContribution(addedDwellSeconds: ctx.blockEntryDwell)
+            : .none
+    }
+}
+
 // MARK: - Engine
 
 /// Folds a scorer list into per-word `WordPacing`. Stateless & Sendable; the
@@ -200,6 +218,7 @@ struct PacingEngine: Sendable {
         ParagraphScorer(),
         DifficultyScorer(),
         StructuralScorer(),
+        BlockScorer(),
     ])
 
     /// Resolve one word (per-word scorers only; grouping is a chapter pass).

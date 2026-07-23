@@ -57,6 +57,16 @@ struct ColumnView: View {
         layout.words[window.clamped(to: 0..<layout.wordCount)]
     }
 
+    /// Block chrome whose frame intersects the rendered window's vertical band
+    /// (plus a margin so a card starting just above the window still draws).
+    private var visibleDecorations: [LayoutDecoration] {
+        let ww = windowWords
+        guard let first = ww.first, let last = ww.last else { return layout.decorations }
+        let minY = first.frame.minY - 500
+        let maxY = last.frame.maxY + 500
+        return layout.decorations.filter { $0.frame.maxY >= minY && $0.frame.minY <= maxY }
+    }
+
     private var currentWord: LayoutWord? {
         guard window.contains(cursor), layout.words.indices.contains(cursor) else {
             return nil
@@ -66,6 +76,14 @@ struct ColumnView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            // Content-block chrome (ticket 20): box cards, quote rules, code
+            // panels, list markers — drawn behind everything else so selection
+            // washes and the cursor capsule read on top. Windowed like the words
+            // so a chapter with hundreds of list items stays cheap.
+            ForEach(visibleDecorations) { decoration in
+                decorationView(decoration)
+            }
+
             // Note underlines: a thin amber pencil line beneath each noted
             // line — persistent, quieter than both cursor and selection.
             ForEach(Array(noteRects.enumerated()), id: \.offset) { _, rect in
@@ -96,7 +114,7 @@ struct ColumnView: View {
                         height: current.frame.height + pad.height
                     )
                     .scaleEffect(
-                        magnify ? MagnifierTunables.maxScale : 1,
+                        magnify && current.magnifies ? MagnifierTunables.maxScale : 1,
                         anchor: MagnifierTunables.anchor
                     )
                     .position(x: current.frame.midX, y: current.frame.midY + 1)
@@ -267,9 +285,11 @@ struct ColumnView: View {
     }
 
     /// Dock falloff: only the cursor's own line swells, by word distance.
+    /// Code lines and headings never magnify (ticket 20 — swelling a whole
+    /// verbatim line is noise).
     private func scale(for word: LayoutWord) -> CGFloat {
-        guard magnify,
-              let current = currentWord,
+        guard magnify, word.magnifies,
+              let current = currentWord, current.magnifies,
               word.line == current.line
         else { return 1 }
         return MagnifierTunables.scale(distance: Double(abs(word.id - current.id)))
@@ -314,6 +334,49 @@ struct ColumnView: View {
             }
         }
         return best?.word
+    }
+
+    /// Draws one content-block decoration (ticket 20) at its column frame.
+    @ViewBuilder
+    private func decorationView(_ decoration: LayoutDecoration) -> some View {
+        let f = decoration.frame
+        switch decoration.kind {
+        case .box(let label):
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(ReadingPalette.boxFill(scheme))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
+                )
+                .overlay(alignment: .topLeading) {
+                    if let label {
+                        Text(label.uppercased())
+                            .font(.system(size: layout.spec.fontSize * 0.6, weight: .semibold))
+                            .tracking(1.8)
+                            .foregroundStyle(ReadingPalette.brand(scheme))
+                            .padding(.leading, layout.spec.boxPadding)
+                            .padding(.top, layout.spec.boxPadding * 0.85)
+                    }
+                }
+                .frame(width: f.width, height: f.height)
+                .position(x: f.midX, y: f.midY)
+        case .quote:
+            Capsule()
+                .fill(ReadingPalette.brand(scheme).opacity(0.5))
+                .frame(width: f.width, height: f.height)
+                .position(x: f.midX, y: f.midY)
+        case .code:
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ReadingPalette.codePanel(scheme))
+                .frame(width: f.width, height: f.height)
+                .position(x: f.midX, y: f.midY)
+        case .listMarker(let marker):
+            Text(marker)
+                .font(.system(size: layout.spec.fontSize * 0.92, design: .serif))
+                .foregroundStyle(ReadingPalette.brand(scheme).opacity(0.85))
+                .frame(width: max(f.width - 10, 4), height: f.height, alignment: .trailing)
+                .position(x: max(f.width - 10, 4) / 2, y: f.midY)
+        }
     }
 
     @ViewBuilder

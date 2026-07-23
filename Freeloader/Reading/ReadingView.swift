@@ -91,6 +91,27 @@ enum ReadingPalette {
             : Color(hue: 0.1056, saturation: 0.6, brightness: 0.6).opacity(0.5)
     }
 
+    /// Box/callout card (ticket 20) — a faint amber-tinted parchment inset that
+    /// sits quietly in the page, never a loud admonition banner.
+    static func boxFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(hue: 0.1056, saturation: 0.32, brightness: 0.17).opacity(0.55)
+            : Color(hue: 0.1056, saturation: 0.16, brightness: 0.95).opacity(0.85)
+    }
+
+    /// Box card border — the amber language at a whisper.
+    static func boxBorder(_ scheme: ColorScheme) -> Color {
+        brand(scheme).opacity(scheme == .dark ? 0.26 : 0.30)
+    }
+
+    /// Code panel (ticket 20) — a subtly darker/lighter inset behind verbatim
+    /// monospace listings, quieter than a box card.
+    static func codePanel(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(hue: 0.1056, saturation: 0.10, brightness: 0.05).opacity(0.75)
+            : Color(hue: 0.1056, saturation: 0.05, brightness: 0.93).opacity(0.9)
+    }
+
     /// Dim behind the Define/Explain modal — warm-tinted, page still legible.
     static func scrim(_ scheme: ColorScheme) -> Color {
         scheme == .dark
@@ -102,18 +123,42 @@ enum ReadingPalette {
 // MARK: - Sample content (no-book preview)
 
 enum SampleChapter {
+    // A mixed block set so the no-book preview exercises every content-block
+    // rendering (ticket 20): prose, a bullet list, a Tip box, a quote, and a
+    // code listing. (Real structure comes from importing a book; this just lets
+    // the rendering be seen without one.)
+    static let blocks: [ContentBlock] = [
+        ContentBlock(kind: .paragraph, items: [ContentBlockItem(marker: nil, text:
+            "Attention is not a spotlight you aim; it is a current you enter. Every reader knows the feeling of the current catching — the page dissolves, the room goes quiet, and the words stop being ink and start being thought. The tragedy of most reading tools is that they interrupt precisely this moment, mistaking engagement for stimulation.")], label: nil),
+        ContentBlock(kind: .paragraph, items: [ContentBlockItem(marker: nil, text:
+            "The eye does not read letter by letter. It leaps in saccades, landing three or four characters into a word and inferring the rest from shape and context.")], label: nil),
+        ContentBlock(kind: .bulletList, items: [
+            ContentBlockItem(marker: "•", text: "It leaps in saccades, landing a few characters into each word rather than scanning it whole."),
+            ContentBlockItem(marker: "•", text: "It infers the rest of a word from its shape and the surrounding context."),
+            ContentBlockItem(marker: "•", text: "Anchoring the first letters gives the leaping eye a reliable place to land."),
+        ], label: nil),
+        ContentBlock(kind: .box, items: [ContentBlockItem(marker: nil, text:
+            "A metronome does not make a pianist faster; it makes her steady. When the pace is steady, the mind stops negotiating with itself about whether to continue.")], label: "Tip"),
+        ContentBlock(kind: .quote, items: [ContentBlockItem(marker: nil, text:
+            "Ideas arrive in paragraphs, not words — and understanding is assembled quietly at the joints.")], label: nil),
+        ContentBlock(kind: .code, items: [
+            ContentBlockItem(marker: nil, text: "func interval(for word: Word, wpm: Double) -> Double {"),
+            ContentBlockItem(marker: nil, text: "    let base = 60.0 / wpm"),
+            ContentBlockItem(marker: nil, text: "    return base * word.pacing.weight"),
+            ContentBlockItem(marker: nil, text: "}"),
+        ], label: nil),
+        ContentBlock(kind: .paragraph, items: [ContentBlockItem(marker: nil, text:
+            "So the instrument we want is neither a speed-reader nor a teleprompter. It is closer to a quiet companion: one finger resting on the line, moving at your pace, patient at the joints, and silent the rest of the time.")], label: nil),
+    ]
+
     static let source = ChapterSource(
         id: "sample",
         kicker: "Chapter 3",
         title: "The Shape of Attention",
         sections: [
-            ChapterSource.Section(title: nil, text: [
-                "Attention is not a spotlight you aim; it is a current you enter. Every reader knows the feeling of the current catching — the page dissolves, the room goes quiet, and the words stop being ink and start being thought. The tragedy of most reading tools is that they interrupt precisely this moment, mistaking engagement for stimulation.",
-                "The eye does not read letter by letter. It leaps in saccades, landing three or four characters into a word and inferring the rest from shape and context. A skilled reader recognizes whole word-forms the way a face is recognized: instantly, and without inspection. Anchoring the first few letters of each word gives the leaping eye a place to land — a stepping-stone path across the sentence.",
-                "This is why pacing matters more than speed. A metronome does not make a pianist faster; it makes her steady. When the pace is steady, the mind stops negotiating with itself about whether to continue, and the decision to read the next word — a decision the distracted mind makes hundreds of times a minute — is quietly retired.",
-                "What remains is comprehension, which has its own rhythm. Ideas arrive in paragraphs, not words. A reader who moves steadily through the text but pauses at its joints — the end of a section, the turn of an argument — retains more than one who sprints and rereads. The joints are where understanding is assembled.",
-                "So the instrument we want is neither a speed-reader nor a teleprompter. It is closer to a quiet companion: one finger resting on the line, moving at your pace, patient at the joints, and silent the rest of the time."
-            ].joined(separator: "\n\n"))
+            ChapterSource.Section(
+                title: nil, blocks: blocks, text: ContentBlock.flatten(blocks)
+            )
         ]
     )
 }
@@ -250,7 +295,7 @@ struct ReadingView: View {
             title: ch.title,
             sections: ch.sections
                 .sorted { $0.index < $1.index }
-                .map { ChapterSource.Section(title: $0.title, text: $0.text) }
+                .map { ChapterSource.Section(title: $0.title, blocks: $0.blocks, text: $0.text) }
         )
     }
 
@@ -624,8 +669,20 @@ struct ReadingView: View {
     }
 
     private func advance() {
-        guard let column = displayedLayout else { return }
-        let next = cursor + 1
+        guard let column = displayedLayout,
+              column.words.indices.contains(cursor) else { return }
+        var next = cursor + 1
+        // Ticket 20: the pacing cursor pauses on a code block's first line (its
+        // entry beat) then SKIPS past the rest of the run — bionic pacing
+        // through code is nonsense (ticket 15); the reader reads the listing at
+        // leisure and can still click INTO the code to scrub/select. The last
+        // code line carries a paragraph-style boundary, so a checkpoint still
+        // drops on the word the cursor lands on just past the block (ticket 19).
+        if PacingTunables.skipCodeBlocks, column.words[cursor].role == .code {
+            while next < column.wordCount, column.words[next].role == .code {
+                next += 1
+            }
+        }
         guard next < column.wordCount else {
             // Chapter finished: rest on the last word; the reader decides.
             isPlaying = false
