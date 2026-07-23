@@ -203,6 +203,20 @@ struct ReadingView: View {
     /// overwritten with the top.
     @State private var suppressPersistUntilRead = false
 
+    // Ticket 19: checkpoint stack for low-friction back-navigation. Dropped
+    // automatically at structural boundaries and pause points (see the
+    // `dropCheckpoint` call sites throughout this file); LEFT ARROW walks
+    // back through it. Session-only — see `Checkpoints.swift` for the
+    // granularity/persistence decisions and rationale.
+    @State private var checkpoints = CheckpointStack()
+    /// A checkpoint jump waiting for its chapter's layout to land (mirrors
+    /// `pendingJump` / `pendingResumeJump`).
+    @State private var pendingCheckpointJump: Checkpoint?
+    /// Brief amber flash on the Back control the instant a jump lands — the
+    /// only feedback beyond the animated scroll itself (ticket 16's
+    /// no-modal, no-banner language).
+    @State private var checkpointPulse = false
+
     var book: Book?
 
     final class ViewportBox {
@@ -329,7 +343,16 @@ struct ReadingView: View {
             isPlaying = false
             persistPosition()
         }
-        .onChange(of: chapterIndex) {
+        .onChange(of: chapterIndex) { oldValue, _ in
+            // Ticket 19: an organic chapter switch (Next Chapter / chapter
+            // menu) leaves a checkpoint at the old spot — but not when a
+            // note/resume/checkpoint jump already changed chapters, since
+            // those already manage their own "leaving" checkpoint (or, for
+            // a checkpoint jump, would corrupt the back/forward stack it
+            // just built).
+            if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil {
+                dropCheckpoint(Checkpoint(chapterIndex: oldValue, wordIndex: cursor))
+            }
             isPlaying = false
             heldBoundary = nil
             cursor = 0
@@ -411,6 +434,13 @@ struct ReadingView: View {
             // Ditto for an accepted cross-chapter resume landing (ticket 16).
             pendingResumeJump = nil
             applyResume(resumeJump.wordIndex, in: column)
+            Task { @MainActor in
+                scrollToCursor(column, animated: false)
+            }
+        } else if let checkpointJump = pendingCheckpointJump, checkpointJump.chapterIndex == chapterIndex {
+            // Ditto for a cross-chapter checkpoint Back/Forward (ticket 19).
+            pendingCheckpointJump = nil
+            landCheckpoint(checkpointJump.wordIndex, in: column)
             Task { @MainActor in
                 scrollToCursor(column, animated: false)
             }
@@ -510,6 +540,9 @@ struct ReadingView: View {
         guard isPlaying else { return }
         isCentering = false
         isPlaying = false
+        // Ticket 19: grabbing the scroll mid-playback is functionally a
+        // pause — the spot the reader was at is worth remembering.
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
         persistPosition()
     }
 
@@ -575,18 +608,19 @@ struct ReadingView: View {
 
     /// Extension seam for boundary-triggered features that pause playback at a
     /// section/chapter end (called the instant a HOLD boundary is reached, before
-    /// the plain hold surfaces). Currently a no-op — the documented hook point:
+    /// the plain hold surfaces). The documented hook point:
     ///
     ///  • Ticket 09 (retention prompts): present the prompt HERE and let it own
     ///    the pause. Leaving `heldBoundary` set means dismissing the prompt
     ///    resumes past the boundary exactly like a nudged hold — so the reader
     ///    gets ONE beat (the prompt), not a dwell + hold + modal stacked on the
     ///    same boundary. Return early from the plain hold if the prompt handled it.
-    ///  • Ticket 19 (checkpoints): a section/chapter end (and any heading stop)
-    ///    is a natural back-navigation anchor — drop a checkpoint keyed on
-    ///    (chapterIndex, cursor) here; `word.sectionIndex` gives the section.
+    ///  • Ticket 19 (checkpoints, IMPLEMENTED): a HOLD is a natural pause
+    ///    point — "where I stopped" should always be recoverable. `cursor`
+    ///    already equals `word.id` here (set before this call), so this
+    ///    anchors exactly on the held word.
     private func boundaryReached(_ word: LayoutWord) {
-        // Intentionally empty — reserved for tickets 09 & 19.
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
     }
 
     private func advance() {
@@ -601,6 +635,7 @@ struct ReadingView: View {
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = next
         }
+        maybeCheckpointBoundaryCrossing(at: next, in: column)
         centerOnCursor(column, force: false, animated: true)
         if next % 25 == 0 { persistPosition() }
     }
@@ -623,11 +658,20 @@ struct ReadingView: View {
             }
         } else {
             isCentering = false
+            // Ticket 19: pressing pause is a natural pause point — "where I
+            // stopped" should always be recoverable.
+            dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
             persistPosition()
         }
     }
 
     private func jump(toWord id: Int) {
+        // Ticket 19: a genuine scrub (not a re-tap of basically the same
+        // word) leaves a checkpoint at the spot being left, so "recovering
+        // the thread after glancing away" is a single Back.
+        if displayedLayout != nil, abs(id - cursor) >= CheckpointTunables.minWordGap {
+            dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
+        }
         heldBoundary = nil
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = id
@@ -864,6 +908,25 @@ struct ReadingView: View {
             HStack(spacing: 2) {
                 // Plain-key shortcuts hand back to the keyboard while a
                 // modal is open (Space/arrows must type in the composers).
+                // Ticket 19: LEFT ARROW walks back through the checkpoint
+                // stack (repeated presses keep consuming it); RIGHT ARROW
+                // retraces one step forward. A quiet amber pulse on Back is
+                // the only feedback beyond the animated landing itself.
+                Button(action: jumpBack) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(checkpointPulse
+                            ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme))
+                        .frame(width: 32, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to last checkpoint")
+                .opacity(checkpoints.canGoBack ? 1 : 0.3)
+                .disabled(!checkpoints.canGoBack)
+                .keyboardShortcut(plainKeysActive
+                    ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
+
                 controlButton("chevron.up", help: "Scroll back") { scrollByViewport(-1) }
                     .keyboardShortcut(plainKeysActive
                         ? KeyboardShortcut(.upArrow, modifiers: []) : nil)
@@ -883,6 +946,12 @@ struct ReadingView: View {
                 controlButton("chevron.down", help: "Scroll ahead") { scrollByViewport(1) }
                     .keyboardShortcut(plainKeysActive
                         ? KeyboardShortcut(.downArrow, modifiers: []) : nil)
+
+                controlButton("arrow.uturn.forward", help: "Forward again") { jumpForward() }
+                    .opacity(checkpoints.canGoForward ? 1 : 0.3)
+                    .disabled(!checkpoints.canGoForward)
+                    .keyboardShortcut(plainKeysActive
+                        ? KeyboardShortcut(.rightArrow, modifiers: []) : nil)
 
                 Divider()
                     .frame(height: 16)
@@ -1323,6 +1392,9 @@ extension ReadingView {
     /// lands (see `present`).
     private func jump(to note: Note) {
         guard book != nil, let targetChapter = note.chapterIndex else { return }
+        // Ticket 19: a notes-list jump is a "glance away" — leave a
+        // checkpoint at the spot being left so Back can undo it.
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
         isPlaying = false
         let jump = NoteJump(
             chapterIndex: targetChapter,
@@ -1443,6 +1515,9 @@ extension ReadingView {
 
     func acceptResume(_ prompt: ResumePrompt) {
         isPlaying = false
+        // Ticket 19: accepting "Continue where you left off" is a jump away
+        // from the chapter top — leave a checkpoint there too.
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
         resumeGate = true
         landResume(PendingResumeLanding(
             chapterIndex: prompt.chapterIndex, wordIndex: prompt.wordIndex
@@ -1461,6 +1536,103 @@ extension ReadingView {
         }
         resumeGate = true
         suppressPersistUntilRead = true
+    }
+}
+
+// MARK: - Checkpoints (ticket 19: low-friction back-navigation)
+//
+// The stack itself (`CheckpointStack`, `Checkpoint`, `CheckpointTunables`)
+// lives in `Checkpoints.swift` — a plain, previewable value type. This
+// extension is the glue: where checkpoints get dropped (see the call sites
+// spread through `playbackLoop`/`advance`/`togglePlay`/`jump(toWord:)`/
+// `jump(to:)`/`acceptResume`/`.onChange(of: chapterIndex)` above) and how a
+// jump lands.
+
+extension ReadingView {
+    /// Land the cursor on a checkpoint's word, nudged off a heading stop
+    /// exactly like a resume landing (`applyResume`) — a checkpoint must
+    /// never rest ON a synthetic heading word. Animated scroll + paused
+    /// cursor, matching ticket 16's landing feel exactly.
+    func landCheckpoint(_ wordIndex: Int, in column: ChapterLayout) {
+        guard column.wordCount > 0 else { return }
+        let clamped = min(max(wordIndex, 0), column.wordCount - 1)
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
+            cursor = nudgedAwayFromHeading(clamped, in: column)
+        }
+        scrollToCursor(column, animated: !reduceMotion)
+        persistPosition()
+    }
+
+    /// LEFT ARROW / the Back control: walk to the most recent checkpoint,
+    /// landing paused. Repeated calls keep consuming the stack — a
+    /// paragraph back, then a section, then a chapter, without hunting.
+    func jumpBack() {
+        guard checkpoints.canGoBack else { return }
+        let current = Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor)
+        guard let target = checkpoints.goBack(from: current) else { return }
+        performCheckpointJump(target)
+    }
+
+    /// RIGHT ARROW / the Forward control — optional per the ticket, shipped
+    /// because it was trivial once the stack tracks a forward trail:
+    /// retrace one Back step.
+    func jumpForward() {
+        guard checkpoints.canGoForward else { return }
+        let current = Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor)
+        guard let target = checkpoints.goForward(from: current) else { return }
+        performCheckpointJump(target)
+    }
+
+    private func performCheckpointJump(_ target: Checkpoint) {
+        isPlaying = false
+        heldBoundary = nil
+        flashCheckpointPulse()
+        if target.chapterIndex == chapterIndex, let column = displayedLayout {
+            landCheckpoint(target.wordIndex, in: column)
+        } else {
+            // Cross-chapter jump: mirrors `landResume`'s two-phase pattern —
+            // `present(_:)` finishes the job once the target chapter's
+            // layout lands.
+            pendingCheckpointJump = target
+            chapterIndex = target.chapterIndex
+        }
+    }
+
+    /// Record a natural anchor (see the call sites throughout this file for
+    /// what counts — structural boundary crossings during playback, pause,
+    /// a HOLD engaging, a scrub, a note/resume jump, or an organic chapter
+    /// switch).
+    func dropCheckpoint(_ checkpoint: Checkpoint) {
+        checkpoints.drop(checkpoint)
+    }
+
+    /// Called from `advance()` right after the cursor lands on `index`
+    /// during normal playback: if the word it left behind closed a
+    /// paragraph, section or chapter — or WAS a heading — then `index` is
+    /// the first word of the next unit and worth remembering. Never
+    /// checkpoints ON a heading itself (mirrors `nudgedAwayFromHeading`):
+    /// the word right after a heading already gets the anchor once the
+    /// cursor reaches it.
+    func maybeCheckpointBoundaryCrossing(at index: Int, in column: ChapterLayout) {
+        guard index > 0, column.words.indices.contains(index - 1),
+              !column.words[index].isHeading else { return }
+        let prev = column.words[index - 1]
+        let closedAUnit: Bool
+        switch prev.pacing.boundary {
+        case .paragraphEnd, .sectionEnd, .chapterEnd: closedAUnit = true
+        default: closedAUnit = prev.isHeading
+        }
+        guard closedAUnit else { return }
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: index))
+    }
+
+    /// A brief amber pulse on the Back control the instant a jump lands —
+    /// the only feedback beyond the animated scroll itself (ticket 16's
+    /// no-modal, no-banner language: motion + a quiet flash IS the signal).
+    func flashCheckpointPulse() {
+        checkpointPulse = false
+        withAnimation(.easeOut(duration: 0.05)) { checkpointPulse = true }
+        withAnimation(.easeOut(duration: 0.6).delay(0.05)) { checkpointPulse = false }
     }
 }
 
