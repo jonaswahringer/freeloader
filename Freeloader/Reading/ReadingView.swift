@@ -134,6 +134,11 @@ struct ReadingView: View {
     /// Global word index of the amber cursor within the current chapter —
     /// THE position; everything else (scroll offset, progress) derives.
     @State private var cursor: Int = 0
+    /// Word index playback is HELD on at a structural boundary (ticket 18/17),
+    /// or nil. A held cursor reads as paused-at-word; the next play resumes
+    /// past it. Ticket 17 reads `displayedLayout.words[cursor].pacing.boundary`
+    /// to render the boundary/heading treatment while held here.
+    @State private var heldBoundary: Int?
     @State private var isPlaying = false
     @State private var wpm: Double = 250
     @State private var pageArea: CGSize = .zero
@@ -302,6 +307,7 @@ struct ReadingView: View {
         }
         .onChange(of: chapterIndex) {
             isPlaying = false
+            heldBoundary = nil
             cursor = 0
             scrollBand = nil
             clearSelection()
@@ -491,6 +497,12 @@ struct ReadingView: View {
 
     private func playbackLoop() async {
         guard isPlaying else { return }
+        // Resuming from a boundary HOLD: step past the held word first so play
+        // flows INTO the next section instead of re-triggering the same hold.
+        if heldBoundary == cursor {
+            heldBoundary = nil
+            advance()
+        }
         while !Task.isCancelled, isPlaying {
             guard let column = displayedLayout, column.wordCount > 0,
                   cursor < column.wordCount else {
@@ -498,9 +510,18 @@ struct ReadingView: View {
                 return
             }
             let word = column.words[cursor]
-            let interval = PacingTunables.interval(weight: word.pacingWeight, wpm: wpm)
+            let interval = PacingTunables.interval(weight: word.pacing.weight, wpm: wpm)
             try? await Task.sleep(for: .seconds(interval))
             guard !Task.isCancelled, isPlaying else { return }
+            // A HOLD boundary (ticket 17's section/chapter auto-stop): the dwell
+            // is done, now pause ON this word — a held cursor reads as
+            // paused-at-word, and the reader nudges play to continue past it.
+            if word.pacing.holds {
+                heldBoundary = cursor
+                isPlaying = false
+                persistPosition()
+                return
+            }
             advance()
         }
     }
@@ -544,6 +565,7 @@ struct ReadingView: View {
     }
 
     private func jump(toWord id: Int) {
+        heldBoundary = nil
         withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
             cursor = id
         }

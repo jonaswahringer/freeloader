@@ -54,13 +54,18 @@ enum MagnifierTunables {
     }
 }
 
-/// Word-by-word pacing. The interval for a word is (60 / WPM) × weight,
-/// where weight ≈ 1 for a typical 5-letter word and grows with length and
-/// trailing punctuation. Guides, never forces: the reader can pause, scrub,
-/// or click any word at any time. (Ticket 18 will generalize this into a
-/// composable per-word timing engine; this curve stays the default.)
+/// Tunables for the composable pacing engine (ticket 18; see PacingEngine).
+/// The interval for a word is (60 / WPM) × weight; the engine folds the weight
+/// from a pipeline of scorers over precomputed features. Every scorer's
+/// contribution is a knob here so the user can dial strategies up/down and
+/// taste-test. The DEFAULTS reproduce ticket 05's original weighted-WPM curve
+/// exactly (length + punctuation + paragraph joints; difficulty off, grouping
+/// off, boundary holds off) — the existing feel is the default profile.
+/// Guides, never forces: the reader can pause, scrub, or click any word.
 enum PacingTunables {
     static let range: ClosedRange<Double> = 100...600
+
+    // --- Base curve (ticket 05; reproduced by Length/Punctuation/Paragraph scorers) ---
     /// Flat share of the interval every word gets regardless of length.
     static let baseShare = 0.55
     /// Additional weight per significant letter (5-letter word ≈ 1.0 total).
@@ -74,23 +79,34 @@ enum PacingTunables {
     static let minWeight = 0.6
     static let maxWeight = 3.6
 
-    static func weight(word: String, isParagraphEnd: Bool) -> Double {
-        let letters = word.unicodeScalars.filter {
-            CharacterSet.alphanumerics.contains($0)
-        }.count
-        var w = baseShare + perLetter * Double(letters)
-        if let last = word.unicodeScalars.reversed().first(where: {
-            !CharacterSet(charactersIn: "\"')]»’”").contains($0)
-        }) {
-            if CharacterSet(charactersIn: ".!?…").contains(last) {
-                w += sentenceBonus
-            } else if CharacterSet(charactersIn: ",;:—–)").contains(last) {
-                w += clauseBonus
-            }
-        }
-        if isParagraphEnd { w += paragraphBonus }
-        return min(max(w, minWeight), maxWeight)
-    }
+    // --- Difficulty scorer (ticket 15's shared signal; OFF by default) ---
+    /// Beats added to the rarest word; 0 keeps today's feel. The primary
+    /// taste-pass knob: raise to make rare/hard words dwell longer.
+    static let difficultyStrength = 0.0
+    /// Floor importance for function words / the least-costly words (mirrors
+    /// ticket 15's never-fully-zero emphasis floor).
+    static let functionWordFloor = 0.15
+
+    // --- Grouping (easy adjacent runs → quick sweep; OFF by default) ---
+    static let groupingEnabled = false
+    /// Zipf at/above which a non-function word counts as "easy" for grouping.
+    static let groupEasyZipf: Float = 5.0
+    /// Minimum run length of easy words before a run is swept as a group.
+    static let groupMinRun = 2
+    /// Dwell multiplier applied to each word in a grouped run.
+    static let groupSweep = 0.6
+
+    // --- Structural holds / dwells (ticket 17 owns these defaults) ---
+    // A HOLD pauses playback ON the boundary word until the reader nudges play,
+    // which then resumes PAST the boundary. Conservative here: holds off,
+    // extra dwells 0; ticket 17 enables section-end hold and tunes dwells.
+    static let holdAtSectionEnd = false
+    static let holdAtChapterEnd = false
+    static let holdAtHeading = false
+    /// Extra beats added at a section's last word (on top of the paragraph joint).
+    static let sectionEndDwell = 0.0
+    static let chapterEndDwell = 0.0
+    static let headingDwell = 0.0
 
     static func interval(weight: Double, wpm: Double) -> Double {
         (60.0 / max(wpm, 40)) * weight
@@ -154,8 +170,31 @@ struct LayoutWord: Sendable, Identifiable {
     /// one line, and lines are the windowing/scroll-mapping unit.
     let line: Int
     let sectionIndex: Int
-    /// Precomputed pacing weight (length + punctuation + paragraph joint).
-    let pacingWeight: Double
+    /// Precomputed pacing resolved off-main by PacingEngine: dwell weight,
+    /// structural boundary class, HOLD flag, and grouping. The playback timer
+    /// reads this directly — no engine work on the reading path. `var` only so
+    /// the build pass can back-fill it after the chapter-level grouping pass.
+    var pacing: WordPacing
+}
+
+/// The pacing engine's resolved per-word output (ticket 18). Stored on every
+/// LayoutWord; read by the playback loop (`weight`, `holds`) and by ticket 17
+/// (`boundary`) to render heading/boundary treatments.
+struct WordPacing: Sendable, Equatable {
+    /// Dwell weight; interval = (60/WPM) × weight.
+    var weight: Double
+    /// Structural role of this word's position (see PacingBoundary).
+    var boundary: PacingBoundary
+    /// If true, playback HOLDS on this word (pauses until the reader nudges
+    /// play, which resumes past it). Ticket 17's section/chapter auto-stop.
+    var holds: Bool
+    /// True when this word is swept together with the next as one group
+    /// (grouping is off by default; frames are never merged).
+    var groupsWithNext: Bool
+
+    static let neutral = WordPacing(
+        weight: 1, boundary: .none, holds: false, groupsWithNext: false
+    )
 }
 
 struct LayoutBlock: Sendable, Identifiable {
@@ -356,6 +395,10 @@ actor ChapterLayoutEngine {
         let kickerHeight: CGFloat = 16
 
         var words: [LayoutWord] = []
+        // Per-word pacing inputs gathered during layout; resolved into
+        // `WordPacing` in one off-main pass after the whole chapter is laid out
+        // (grouping needs neighbor context, boundaries need lookahead).
+        var pacingInputs: [(features: WordFeatures, punct: PunctuationClass, paraEnd: Bool)] = []
         var blocks: [LayoutBlock] = []
         var lines: [LayoutLine] = []
         var blockID = 0
@@ -424,9 +467,12 @@ actor ChapterLayoutEngine {
                         frame: CGRect(x: x, y: y, width: width, height: lineHeight),
                         line: lineIndex,
                         sectionIndex: sectionIndex,
-                        pacingWeight: PacingTunables.weight(
-                            word: slice.plain, isParagraphEnd: isParagraphEnd
-                        )
+                        pacing: .neutral
+                    ))
+                    pacingInputs.append((
+                        features: WordFeatureStore.shared.features(for: slice.plain),
+                        punct: PacingClassifier.punctuation(of: slice.plain),
+                        paraEnd: isParagraphEnd
                     ))
                     x += width + gap
                 }
@@ -438,6 +484,33 @@ actor ChapterLayoutEngine {
                 lineIndex += 1
                 y += lineHeight + spec.paragraphSpacing
             }
+        }
+
+        // Resolve pacing once for the whole chapter (off-main). Structural
+        // boundaries are derived here with lookahead: the last word overall is
+        // the chapter end; a word whose successor changes section is a section
+        // end. The playback timer later only reads each word's resolved WordPacing.
+        if !words.isEmpty {
+            let contexts: [WordPacingContext] = words.indices.map { idx in
+                let input = pacingInputs[idx]
+                let isChapterEnd = idx == words.count - 1
+                let isSectionEnd = !isChapterEnd
+                    && words[idx + 1].sectionIndex != words[idx].sectionIndex
+                let boundary = PacingClassifier.boundary(
+                    isChapterEnd: isChapterEnd,
+                    isSectionEnd: isSectionEnd,
+                    isParagraphEnd: input.paraEnd,
+                    punctuation: input.punct
+                )
+                return WordPacingContext(
+                    features: input.features,
+                    boundary: boundary,
+                    punctuation: input.punct,
+                    isParagraphEnd: input.paraEnd
+                )
+            }
+            let pacings = PacingEngine.standard.resolveChapter(contexts)
+            for idx in words.indices { words[idx].pacing = pacings[idx] }
         }
 
         return ChapterLayout(
