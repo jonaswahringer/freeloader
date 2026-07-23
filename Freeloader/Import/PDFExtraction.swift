@@ -33,6 +33,7 @@ struct ExtractedLine {
     var size: CGFloat
     var bold: Bool
     var mono: Bool
+    var italic: Bool
     var page: Int
 }
 
@@ -43,9 +44,77 @@ struct ExtractedDocument {
     var lines: [ExtractedLine]
 }
 
+// MARK: - Content blocks (ticket 20, extraction half)
+//
+// `BookSection` grows from a flat text blob into an ordered sequence of
+// typed blocks. Taxonomy settled on: paragraph (default), bulletList /
+// numberedList (item boundaries preserved, not reflowed together), box
+// (heuristic-detected callouts/sidebars — Tips, warnings), quote (indented
+// italic runs — epigraphs), code (mono-font line runs, no reflow). `caption`
+// and `table` are placeholder cases carried in the taxonomy now per the
+// ticket's decision so the model doesn't need to churn again when figure/
+// table handling is eventually built; nothing in this pipeline produces them
+// yet (detection absent, exactly as scoped).
+
+enum ContentBlockKind: String, Codable, CaseIterable, Hashable {
+    case paragraph
+    case bulletList
+    case numberedList
+    case box
+    case quote
+    case code
+    case caption
+    case table
+}
+
+/// One item within a block: a list entry (marker + text), a code line
+/// (marker nil, text verbatim with indentation preserved), or a paragraph/
+/// quote/box chunk (marker nil).
+struct ContentBlockItem: Codable, Hashable {
+    var marker: String?
+    var text: String
+}
+
+struct ContentBlock: Codable, Hashable {
+    var kind: ContentBlockKind
+    var items: [ContentBlockItem]
+    /// Box-only: heuristic label sniffed from the run's first line ("Tip",
+    /// "Warning", …); nil when the box was detected purely by font offset.
+    var label: String?
+}
+
+extension ContentBlock {
+    /// Backward-compatible flat text for consumers that haven't adopted
+    /// typed blocks yet (bionic paragraph builder in ChapterBuilder, which
+    /// still splits `BookSection.text` on "\n\n"; ContextAssembler's word-
+    /// index excerpting). Mirrors ticket 06's plain paragraph-join so
+    /// rendering is unchanged until the rendering half of ticket 20 lands:
+    /// each block becomes one "\n\n"-separated chunk; list items keep their
+    /// markers and are newline-joined within the chunk; code lines are
+    /// newline-joined verbatim (no reflow, indentation preserved).
+    static func flatten(_ blocks: [ContentBlock]) -> String {
+        blocks.map { block -> String in
+            switch block.kind {
+            case .bulletList, .numberedList:
+                return block.items.map { item in
+                    [item.marker, item.text].compactMap { $0 }.joined(separator: " ")
+                }.joined(separator: "\n")
+            case .code:
+                return block.items.map(\.text).joined(separator: "\n")
+            case .box:
+                let body = block.items.map(\.text).joined(separator: "\n\n")
+                if let label = block.label { return label + "\n" + body }
+                return body
+            case .paragraph, .quote, .caption, .table:
+                return block.items.map(\.text).joined(separator: "\n\n")
+            }
+        }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+}
+
 struct StructuredSection {
     var title: String?
-    var paragraphs: [String]
+    var blocks: [ContentBlock]
 }
 
 struct StructuredChapter {
@@ -98,6 +167,7 @@ enum PDFExtraction {
         var size: CGFloat
         var bold: Bool
         var mono: Bool
+        var italic: Bool
     }
 
     private static func linesFrom(_ attr: NSAttributedString, page: Int) -> [ExtractedLine] {
@@ -106,23 +176,28 @@ enum PDFExtraction {
         var styleChars: [RunStyle: Int] = [:]
 
         func flush() {
-            let text = normalize(current)
             let styles = styleChars
+            let dominant = styles.max { $0.value < $1.value }?.key
+                ?? RunStyle(size: 12, bold: false, mono: false, italic: false)
+            // Mono lines (code) keep their raw spacing — it's the only
+            // indentation signal PDFKit gives us, since `attributedString`
+            // exposes no run geometry to measure real x-offsets.
+            let text = normalize(current, preserveIndentation: dominant.mono)
             current = ""
             styleChars = [:]
             guard !text.isEmpty else { return }
-            let dominant = styles.max { $0.value < $1.value }?.key
-                ?? RunStyle(size: 12, bold: false, mono: false)
             result.append(ExtractedLine(
                 text: text, size: dominant.size, bold: dominant.bold,
-                mono: dominant.mono, page: page
+                mono: dominant.mono, italic: dominant.italic, page: page
             ))
         }
 
         let full = attr.string as NSString
         attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
             let font = value as? PlatformFont
-            let style = RunStyle(size: font?.pointSize ?? 12, bold: isBold(font), mono: isMono(font))
+            let style = RunStyle(
+                size: font?.pointSize ?? 12, bold: isBold(font), mono: isMono(font), italic: isItalic(font)
+            )
             var rest = Substring(full.substring(with: range))
             while let nl = rest.firstIndex(where: { $0 == "\n" || $0 == "\r" }) {
                 let head = rest[..<nl]
@@ -143,9 +218,17 @@ enum PDFExtraction {
         ("\u{FB03}", "ffi"), ("\u{FB04}", "ffl"), ("\u{00A0}", " "),
     ]
 
-    private static func normalize(_ raw: String) -> String {
+    private static func normalize(_ raw: String, preserveIndentation: Bool = false) -> String {
         var s = raw
         for (from, to) in ligatures { s = s.replacingOccurrences(of: from, with: to) }
+        if preserveIndentation {
+            // Code lines: keep interior/leading spacing verbatim so nested
+            // indentation survives; only strip stray carriage returns and
+            // trailing whitespace.
+            s = s.replacingOccurrences(of: "\r", with: "")
+            while let last = s.last, last == " " || last == "\t" { s.removeLast() }
+            return s
+        }
         s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespaces)
     }
@@ -166,6 +249,17 @@ enum PDFExtraction {
         let name = font.fontName.lowercased()
         return name.contains("mono") || name.contains("courier")
             || name.contains("consol") || name.contains("code")
+    }
+
+    private static func isItalic(_ font: PlatformFont?) -> Bool {
+        guard let font else { return false }
+        #if canImport(AppKit)
+        if font.fontDescriptor.symbolicTraits.contains(.italic) { return true }
+        #else
+        if font.fontDescriptor.symbolicTraits.contains(.traitItalic) { return true }
+        #endif
+        let name = font.fontName.lowercased()
+        return name.contains("italic") || name.contains("oblique")
     }
 
     // MARK: - Structuring
@@ -278,19 +372,19 @@ enum PDFExtraction {
             .map { $0.text.count }.sorted()
         let medianLen = bodyLens.isEmpty ? 60 : bodyLens[bodyLens.count / 2]
 
-        // Assemble Chapter → Section → paragraphs.
+        // Assemble Chapter → Section → typed blocks.
         var chapters: [StructuredChapter] = []
         var currentChapter = StructuredChapter(title: "Front Matter", sections: [])
-        var currentSection = StructuredSection(title: nil, paragraphs: [])
+        var currentSection = StructuredSection(title: nil, blocks: [])
         var buffer: [ExtractedLine] = []
 
         func closeSection(nextTitle: String? = nil) {
-            currentSection.paragraphs.append(contentsOf: reflow(buffer, medianLen: medianLen))
+            currentSection.blocks.append(contentsOf: blockify(buffer, bodySize: bodySize, medianLen: medianLen))
             buffer = []
-            if !currentSection.paragraphs.isEmpty || currentSection.title != nil {
+            if !currentSection.blocks.isEmpty || currentSection.title != nil {
                 currentChapter.sections.append(currentSection)
             }
-            currentSection = StructuredSection(title: nextTitle, paragraphs: [])
+            currentSection = StructuredSection(title: nextTitle, blocks: [])
         }
         func closeChapter(nextTitle: String? = nil) {
             closeSection()
@@ -331,9 +425,17 @@ enum PDFExtraction {
         if chapters.count == 1, chapters[0].title == "Front Matter" {
             chapters[0].title = title
         }
-        let words = chapters.flatMap(\.sections).flatMap(\.paragraphs)
-            .reduce(0) { $0 + $1.split(separator: " ").count }
+        let allBlocks = chapters.flatMap(\.sections).flatMap(\.blocks)
+        let words = allBlocks.flatMap(\.items)
+            .reduce(0) { $0 + $1.text.split(separator: " ").count }
         diags.append("\(chapters.count) chapters, \(chapters.map(\.sections.count).reduce(0, +)) sections, ~\(words) words")
+
+        var blockCounts: [ContentBlockKind: Int] = [:]
+        for b in allBlocks { blockCounts[b.kind, default: 0] += 1 }
+        let histogram = ContentBlockKind.allCases
+            .map { "\($0.rawValue)=\(blockCounts[$0] ?? 0)" }
+            .joined(separator: ", ")
+        diags.append("Block histogram: \(histogram)")
 
         return StructuredBook(title: title, author: doc.author, chapters: chapters, diagnostics: diags)
     }
@@ -385,5 +487,199 @@ enum PDFExtraction {
         }
         if !current.isEmpty { paragraphs.append(current) }
         return paragraphs
+    }
+
+    // MARK: - Block detection (ticket 20)
+
+    private static let bulletPrefixPattern = #"^[•◦▪‣●∙–]\s+"#
+    private static let numberedPrefixPattern = #"^\d+[.)]\s+"#
+    // Lowercase only ("a)", "b)") — an uppercase single letter + "." at line
+    // start is far more often a name initial ("T. Giang") or an abbreviation
+    // than a lettered sub-item; verified against *The Pragmatic Programmer*'s
+    // acknowledgments/credits pages, which false-positived on the wider
+    // pattern (recorded as a known remaining misfire in the ticket).
+    private static let letteredPrefixPattern = #"^[a-z][.)]\s+"#
+
+    /// Leading bullet glyph / `1.` / `1)` / `a)` marker, if the line starts
+    /// with one. Numbered-heading lines ("2.1 Models") don't collide — that
+    /// pattern requires two dotted number groups, this requires exactly one.
+    private static func listMarker(_ text: String) -> (marker: String, numbered: Bool)? {
+        if let r = text.range(of: bulletPrefixPattern, options: .regularExpression) {
+            return (String(text[..<r.upperBound]).trimmingCharacters(in: .whitespaces), false)
+        }
+        if let r = text.range(of: numberedPrefixPattern, options: .regularExpression) {
+            return (String(text[..<r.upperBound]).trimmingCharacters(in: .whitespaces), true)
+        }
+        if let r = text.range(of: letteredPrefixPattern, options: .regularExpression) {
+            return (String(text[..<r.upperBound]).trimmingCharacters(in: .whitespaces), true)
+        }
+        return nil
+    }
+
+    private static let boxLabelPattern =
+        #"^(tip|note|warning|caution|important|sidebar|remember|key point|challenge|exercise)\b"#
+
+    /// A short first line reading like a callout header ("Tip", "Warning …").
+    private static func boxLabel(_ line: ExtractedLine) -> String? {
+        guard line.text.count < 40 else { return nil }
+        guard line.text.range(of: boxLabelPattern, options: [.regularExpression, .caseInsensitive]) != nil
+        else { return nil }
+        return line.text
+    }
+
+    /// A paragraph-shaped run whose font sits in a consistent, distinct
+    /// offset from body text — smaller-set sidebar copy, or a bold-but-not-
+    /// heading-sized run. The closest signal PDFKit gives us to "this is a
+    /// visually distinct box" without border/position geometry.
+    private static func isBoxCandidate(_ lines: [ExtractedLine], bodySize: CGFloat) -> Bool {
+        guard lines.count >= 2, lines.count <= 25 else { return false }
+        let sizes = lines.map(\.size)
+        guard let minSize = sizes.min(), let maxSize = sizes.max(), maxSize - minSize <= 1.0 else { return false }
+        let avg = sizes.reduce(0, +) / CGFloat(sizes.count)
+        let smallerOffset = avg <= bodySize * 0.92 && avg >= bodySize * 0.6
+        let boldOffset = lines.allSatisfy(\.bold) && avg > bodySize * 0.95 && avg < bodySize * 1.4
+        return smallerOffset || boldOffset
+    }
+
+    /// Fallback code signal for when the font-name mono check misses: some
+    /// PDFs (verified on *The Pragmatic Programmer*'s code listings) lose
+    /// the embedded monospace font's real PostScript name to substitution —
+    /// `attributedString` reports plain "Helvetica" for a listing set at
+    /// 6.8pt against a 10pt body, with no "Mono"/"Courier" name to key off.
+    /// A distinctly smaller run with code-shaped punctuation density catches
+    /// these; it recovers correct block typing and line-boundary
+    /// preservation, though indentation is already lost by extraction time
+    /// (only the font-name path preserves it — see `normalize`).
+    private static func looksLikeCode(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        if text.hasSuffix("{") || text.hasSuffix("}") || text.hasSuffix(";") { return true }
+        let hints: Set<Character> = ["{", "}", ";", "(", ")", "<", ">", "=", "+", "_"]
+        let hintCount = text.filter { hints.contains($0) }.count
+        return hintCount >= 2 && Double(hintCount) / Double(text.count) >= 0.06
+    }
+
+    private static func looksLikeCodeLine(_ l: ExtractedLine, bodySize: CGFloat) -> Bool {
+        guard l.size <= bodySize * 0.78, l.size >= bodySize * 0.4 else { return false }
+        return looksLikeCode(l.text)
+    }
+
+    private enum RunKind: Equatable {
+        case code
+        case list(numbered: Bool)
+        case quote
+        case paragraph
+    }
+
+    /// Converts one classified run of lines into its typed block. Code lines
+    /// are kept one-per-item (no reflow, indentation preserved from
+    /// extraction); list lines are split into items at each marker, with
+    /// unmarked lines merged into the current item as wrapped continuations;
+    /// quote/paragraph runs are reflowed like ticket 06's paragraphs, with a
+    /// second pass promoting paragraph runs to `box` on a label or font-
+    /// offset match.
+    private static func block(for kind: RunKind, lines: [ExtractedLine], bodySize: CGFloat, medianLen: Int) -> ContentBlock {
+        switch kind {
+        case .code:
+            return ContentBlock(
+                kind: .code,
+                items: lines.map { ContentBlockItem(marker: nil, text: $0.text) },
+                label: nil
+            )
+
+        case .list(let numbered):
+            var items: [ContentBlockItem] = []
+            for l in lines {
+                if let m = listMarker(l.text) {
+                    let content = String(l.text.dropFirst(m.marker.count)).trimmingCharacters(in: .whitespaces)
+                    items.append(ContentBlockItem(marker: m.marker, text: content))
+                } else if !items.isEmpty {
+                    let prev = items[items.count - 1].text
+                    if prev.hasSuffix("-"), let first = l.text.first, first.isLowercase {
+                        items[items.count - 1].text = String(prev.dropLast()) + l.text
+                    } else {
+                        items[items.count - 1].text = prev + " " + l.text
+                    }
+                } else {
+                    items.append(ContentBlockItem(marker: nil, text: l.text))
+                }
+            }
+            return ContentBlock(kind: numbered ? .numberedList : .bulletList, items: items, label: nil)
+
+        case .quote:
+            let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
+            return ContentBlock(kind: .quote, items: items, label: nil)
+
+        case .paragraph:
+            if let first = lines.first, let label = boxLabel(first), lines.count > 1 {
+                let items = reflow(Array(lines.dropFirst()), medianLen: medianLen)
+                    .map { ContentBlockItem(marker: nil, text: $0) }
+                return ContentBlock(kind: .box, items: items, label: label)
+            }
+            if isBoxCandidate(lines, bodySize: bodySize) {
+                let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
+                return ContentBlock(kind: .box, items: items, label: nil)
+            }
+            let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
+            return ContentBlock(kind: .paragraph, items: items, label: nil)
+        }
+    }
+
+    /// Groups a section's body lines into typed blocks. Mono lines (or lines
+    /// that merely *look* like code — see `looksLikeCodeLine`) always
+    /// start/continue a code run; marker lines always start/continue a list
+    /// run (a fresh marker is a new item, never a continuation of whatever
+    /// came before); everything else continues the currently open run
+    /// (paragraph/list-item/quote-item wrap) while it isn't yet "closed" —
+    /// same closing heuristic ticket 06 used for paragraph breaks, since
+    /// PDFKit gives no blank-line/geometry signal — otherwise opens a new
+    /// quote (italic) or paragraph run.
+    private static func blockify(_ lines: [ExtractedLine], bodySize: CGFloat, medianLen: Int) -> [ContentBlock] {
+        guard !lines.isEmpty else { return [] }
+        let shortLine = Int(Double(medianLen) * 0.8)
+
+        func closesUnit(_ l: ExtractedLine) -> Bool {
+            let endsSentence = l.text.last.map { ".!?:\u{201D}\")".contains($0) } ?? false
+            return endsSentence && l.text.count < shortLine
+        }
+
+        struct Run {
+            var kind: RunKind
+            var lines: [ExtractedLine]
+            var closed: Bool
+        }
+        var runs: [Run] = []
+
+        func openRun(_ kind: RunKind, _ l: ExtractedLine) {
+            runs.append(Run(kind: kind, lines: [l], closed: closesUnit(l)))
+        }
+        func continueRun(_ l: ExtractedLine) {
+            runs[runs.count - 1].lines.append(l)
+            runs[runs.count - 1].closed = closesUnit(l)
+        }
+        func canContinue(_ run: Run) -> Bool {
+            if run.closed { return false }
+            if case .code = run.kind { return false }   // code only continues via the mono check below
+            return true
+        }
+
+        for l in lines {
+            if l.mono || looksLikeCodeLine(l, bodySize: bodySize) {
+                if case .code? = runs.last?.kind { continueRun(l) } else { openRun(.code, l) }
+                continue
+            }
+            if let marker = listMarker(l.text) {
+                if case .list? = runs.last?.kind { continueRun(l) } else { openRun(.list(numbered: marker.numbered), l) }
+                continue
+            }
+            if let last = runs.last, canContinue(last) {
+                continueRun(l)
+            } else if l.italic {
+                openRun(.quote, l)
+            } else {
+                openRun(.paragraph, l)
+            }
+        }
+
+        return runs.map { block(for: $0.kind, lines: $0.lines, bodySize: bodySize, medianLen: medianLen) }
     }
 }

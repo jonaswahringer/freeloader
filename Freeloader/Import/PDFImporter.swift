@@ -23,7 +23,7 @@ enum PDFImporter {
         for (ci, ch) in structured.chapters.enumerated() {
             let chapter = Chapter(index: ci, title: ch.title)
             chapter.sections = ch.sections.enumerated().map { si, s in
-                BookSection(index: si, title: s.title, text: s.paragraphs.joined(separator: "\n\n"))
+                BookSection(index: si, title: s.title, blocks: s.blocks)
             }
             book.chapters.append(chapter)
         }

@@ -45,17 +45,28 @@ final class Chapter {
 }
 
 // Named BookSection to avoid clashing with SwiftUI.Section.
+//
+// ticket 20 (extraction half): grew from a flat text blob into an ordered
+// sequence of typed content blocks (paragraph/list/box/quote/code, plus
+// placeholder caption/table cases) — see ContentBlock in PDFExtraction.swift
+// for the taxonomy and detection heuristics. `text` stays as a computed,
+// flattened join of `blocks` so existing consumers (ChapterBuilder's bionic
+// paragraph split, ContextAssembler's word-index excerpting, the in-flight
+// reading-view rework) keep compiling and rendering unchanged until the
+// rendering half of ticket 20 lands and switches them to `blocks` directly.
 @Model
 final class BookSection {
     var index: Int
     var title: String?
-    var text: String
+    var blocks: [ContentBlock] = []
     var chapter: Chapter?
 
-    init(index: Int, title: String? = nil, text: String) {
+    var text: String { ContentBlock.flatten(blocks) }
+
+    init(index: Int, title: String? = nil, blocks: [ContentBlock] = []) {
         self.index = index
         self.title = title
-        self.text = text
+        self.blocks = blocks
     }
 }
 
