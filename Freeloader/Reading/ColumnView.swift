@@ -468,12 +468,21 @@ struct ColumnLineView: View, Equatable {
     }
 
     var body: some View {
-        // Heading words are cursor stops only — the title block draws their
-        // text, so they never render a glyph here.
-        ForEach(words) { word in
-            if !word.isHeading {
-                WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
-                    .equatable()
+        // The explicit ZStack matters: a custom view whose body ROOT is a bare
+        // ForEach does not flatten into the enclosing container — its children
+        // get an implicit stack layout that divides the size proposal, and the
+        // glyphs' absolute `.position` coordinates resolve against the wrong
+        // space (symptom: only the first word of each line renders, the rest
+        // land thousands of points down the column). The ZStack takes the full
+        // column proposal from the parent, so positions stay column-absolute.
+        ZStack(alignment: .topLeading) {
+            // Heading words are cursor stops only — the title block draws
+            // their text, so they never render a glyph here.
+            ForEach(words) { word in
+                if !word.isHeading {
+                    WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
+                        .equatable()
+                }
             }
         }
     }
@@ -533,8 +542,13 @@ struct ColumnBlocksView: View, Equatable {
     }
 
     var body: some View {
-        ForEach(blocks) { block in
-            blockView(block)
+        // Explicit ZStack for the same reason as ColumnLineView: a bare
+        // ForEach body root would give the positioned title blocks an implicit
+        // stack layout instead of the column's absolute coordinate space.
+        ZStack(alignment: .topLeading) {
+            ForEach(blocks) { block in
+                blockView(block)
+            }
         }
     }
 

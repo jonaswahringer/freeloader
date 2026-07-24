@@ -73,6 +73,10 @@ The `@State scrollBand` write invalidated **all of `ReadingView.body`** (toolbar
 
 Magnification + push-apart, spatial-tap scrub, heading-tap ignite (incl. commit 2d26ea4's uncommitted-at-the-time work), off-window heading ignite, drag-selection wash/menu, note underlines, ticket-20 decorations, cursor capsule, centering rides (no writes from ColumnView body → no observation feedback loop), `.interacting` grab release, chapter seam/footer, persistence, iPad long-press-drag arbitration, Reduce Motion, z-order.
 
+### Regression caught in the first launch (2026-07-24, fixed same day)
+
+The initial per-line refactor rendered only the **first word of every line** (user screenshot: one word per line at correct line positions, cursor capsule floating over an unrendered word). Cause: `ColumnLineView` and `ColumnBlocksView` had bare `ForEach` body roots — a custom view whose body root is a multi-view does NOT flatten into the enclosing ZStack; its positioned children get an implicit stack layout that divides the size proposal, so every glyph after the first resolved thousands of points down the column, off-screen. Fix: explicit `ZStack(alignment: .topLeading)` inside both sub-views, which takes the parent's full column proposal so `.position` stays column-absolute (documented inline). Grepped the app for other bare-ForEach body roots: none. Lesson recorded for future view splitting: an Equatable sub-view wrapping positioned children must own an explicit full-proposal container.
+
 ### Taste-pass watch list
 
 1. The acceptance bar itself: sustained trackpad fling through a long real chapter at 25pt — hitches gone on band boundaries? (Instruments Time Profiler if not — this fix was never measured, only reasoned.)
