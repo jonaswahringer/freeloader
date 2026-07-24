@@ -12,6 +12,7 @@ struct FreeloaderApp: App {
             DiscussionThread.self,
             ThreadMessage.self,
             Note.self,
+            RetentionResult.self,
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         do {

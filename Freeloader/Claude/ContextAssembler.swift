@@ -14,7 +14,9 @@ import SwiftData
 //      position (default ±350 words within the current section), wrapped in
 //      <excerpt> tags, with the reader's selection (if any) in <selection>.
 //   3. A shared system prompt fixes the role: reading companion for THIS
-//      book, grounded in the excerpt + wiki, concise by default.
+//      book, grounded in the excerpt + wiki, concise by default. Features
+//      that need their own voice (ticket 09's retention grader) pass a
+//      different `role:` — the grounding convention stays identical.
 //   4. Follow-ups reuse the same AssembledContext but pass the stored
 //      `session_id` to ClaudeService.ask(resume:) — the CLI threads state,
 //      so follow-up prompts carry only the new question.
@@ -51,7 +53,8 @@ enum ContextAssembler {
         sectionIndex: Int,
         wordIndex: Int? = nil,
         selection: String? = nil,
-        radiusWords: Int = defaultRadius
+        radiusWords: Int = defaultRadius,
+        role: String = companionRole
     ) -> AssembledContext {
         let chapters = book.chapters.sorted { $0.index < $1.index }
         let chapter = chapters.first { $0.index == chapterIndex }
@@ -100,7 +103,7 @@ enum ContextAssembler {
 
         return AssembledContext(
             workingDirectory: wikiDirectory,
-            systemPrompt: Self.companionRole,
+            systemPrompt: role,
             contextBlock: lines.joined(separator: "\n\n")
         )
     }

@@ -21,6 +21,8 @@ final class Book {
     var threads: [DiscussionThread] = []
     @Relationship(deleteRule: .cascade, inverse: \Note.book)
     var notes: [Note] = []
+    @Relationship(deleteRule: .cascade, inverse: \RetentionResult.book)
+    var retentionResults: [RetentionResult] = []
 
     init(title: String, author: String? = nil, addedAt: Date = .now, sourceFileName: String? = nil) {
         self.title = title
@@ -126,6 +128,43 @@ final class ThreadMessage {
         self.createdAt = createdAt
         self.role = role
         self.text = text
+    }
+}
+
+/// One graded retention check-in (ticket 09): the reader's own words about a
+/// just-finished section, Claude's verdict, and the encouraging feedback that
+/// was shown. Only GRADED submissions are stored — skips leave no trace — and
+/// with `RetentionTunables.promptOncePerSection` a stored result is also what
+/// keeps that (chapter, section) from being asked about again.
+@Model
+final class RetentionResult {
+    var createdAt: Date
+    /// Which section was finished (plain indices, the Note/DiscussionThread
+    /// convention — layout-independent, survives re-imports of the same book).
+    var chapterIndex: Int
+    var sectionIndex: Int
+    /// The reader's answer, verbatim.
+    var answer: String
+    /// "nailed" | "close" | "revisit" — `RetentionVerdict` raw value.
+    var verdict: String
+    /// Claude's 2–4 sentences of feedback as shown on the card.
+    var feedback: String
+    var book: Book?
+
+    init(
+        createdAt: Date = .now,
+        chapterIndex: Int,
+        sectionIndex: Int,
+        answer: String,
+        verdict: String,
+        feedback: String
+    ) {
+        self.createdAt = createdAt
+        self.chapterIndex = chapterIndex
+        self.sectionIndex = sectionIndex
+        self.answer = answer
+        self.verdict = verdict
+        self.feedback = feedback
     }
 }
 

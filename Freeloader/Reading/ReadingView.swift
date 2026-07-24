@@ -262,6 +262,14 @@ struct ReadingView: View {
     /// no-modal, no-banner language).
     @State private var checkpointPulse = false
 
+    // Ticket 09: retention check-in at section/chapter-end HOLDs.
+    /// The open retention check-in modal, when any — created by
+    /// `maybePresentRetention` the instant a qualifying HOLD engages. While
+    /// non-nil the modal owns the pause; `heldBoundary` stays set underneath
+    /// so ANY exit leaves the page one nudge (or "Keep Reading") from
+    /// resuming past the boundary.
+    @State private var retention: RetentionController?
+
     var book: Book?
 
     final class ViewportBox {
@@ -374,6 +382,7 @@ struct ReadingView: View {
         .overlay { discussionOverlay }
         .overlay { noteComposerOverlay }
         .overlay { resumeOverlay }
+        .overlay { retentionOverlay }
         .sensoryFeedback(.success, trigger: noteSaves)
         .preferredColorScheme(.dark)
         .toolbar {
@@ -655,17 +664,20 @@ struct ReadingView: View {
     /// section/chapter end (called the instant a HOLD boundary is reached, before
     /// the plain hold surfaces). The documented hook point:
     ///
-    ///  • Ticket 09 (retention prompts): present the prompt HERE and let it own
-    ///    the pause. Leaving `heldBoundary` set means dismissing the prompt
-    ///    resumes past the boundary exactly like a nudged hold — so the reader
-    ///    gets ONE beat (the prompt), not a dwell + hold + modal stacked on the
-    ///    same boundary. Return early from the plain hold if the prompt handled it.
+    ///  • Ticket 09 (retention prompts, IMPLEMENTED): the check-in modal is
+    ///    presented HERE and owns the pause. `heldBoundary` stays set, so
+    ///    dismissing the prompt resumes past the boundary exactly like a
+    ///    nudged hold — the reader gets ONE beat (the prompt), not a dwell +
+    ///    hold + modal stacked on the same boundary. When the trigger policy
+    ///    declines (see `maybePresentRetention`), the plain hold surfaces
+    ///    exactly as before.
     ///  • Ticket 19 (checkpoints, IMPLEMENTED): a HOLD is a natural pause
     ///    point — "where I stopped" should always be recoverable. `cursor`
     ///    already equals `word.id` here (set before this call), so this
     ///    anchors exactly on the held word.
     private func boundaryReached(_ word: LayoutWord) {
         dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
+        maybePresentRetention(word)
     }
 
     private func advance() {
@@ -949,6 +961,7 @@ struct ReadingView: View {
     /// modal composer needs the keyboard.
     private var plainKeysActive: Bool {
         discussion == nil && noteTarget == nil && resumePrompt == nil
+            && retention == nil
     }
 
     private var bottomBar: some View {
@@ -1690,6 +1703,104 @@ extension ReadingView {
         checkpointPulse = false
         withAnimation(.easeOut(duration: 0.05)) { checkpointPulse = true }
         withAnimation(.easeOut(duration: 0.6).delay(0.05)) { checkpointPulse = false }
+    }
+}
+
+// MARK: - Retention (ticket 09: section-end check-ins, graded by Claude)
+//
+// The state machine + grading call live in `RetentionController.swift`, the
+// card in `RetentionModal.swift`. This extension is the glue: the trigger
+// policy that decides whether a HOLD becomes a check-in at all, and the two
+// exit paths. The one invariant everything here protects: the modal NEVER
+// touches `heldBoundary`, `cursor` or the scroll — playback is already
+// paused when it appears, and `playbackLoop`'s held-boundary step-past is
+// the single mechanism that carries the reader onward afterwards.
+
+extension ReadingView {
+    @ViewBuilder
+    var retentionOverlay: some View {
+        if let retention {
+            RetentionModal(
+                controller: retention,
+                onClose: { closeRetention(resume: false) },
+                onKeepReading: { closeRetention(resume: true) }
+            )
+            .transition(.opacity)
+        }
+    }
+
+    /// Trigger policy, checked the instant a HOLD engages. ALL must pass —
+    /// any miss means the plain hold surfaces exactly as before (no modal,
+    /// no logging, nothing):
+    ///  1. the boundary is a section or chapter end (heading holds and
+    ///     future boundary classes never prompt),
+    ///  2. a real book is open (never the sample chapter),
+    ///  3. Claude is reachable on this platform (iPad / missing CLI → never
+    ///     even ask the question we couldn't grade),
+    ///  4. the finished section is substantial enough to carry a key idea
+    ///     (`RetentionTunables.minSectionWords`),
+    ///  5. this (chapter, section) hasn't already been graded, while
+    ///     `RetentionTunables.promptOncePerSection` holds.
+    private func maybePresentRetention(_ word: LayoutWord) {
+        guard word.pacing.boundary == .sectionEnd
+            || word.pacing.boundary == .chapterEnd else { return }
+        guard let book, ClaudeService.shared.isAvailable else { return }
+        let sectionIndex = word.sectionIndex
+        guard let src = source(at: chapterIndex),
+              src.sections.indices.contains(sectionIndex) else { return }
+        let sectionWords = approxWordCount(src.sections[sectionIndex].text)
+        guard sectionWords >= RetentionTunables.minSectionWords else { return }
+        if RetentionTunables.promptOncePerSection,
+           book.retentionResults.contains(where: {
+               $0.chapterIndex == chapterIndex && $0.sectionIndex == sectionIndex
+           }) {
+            return
+        }
+
+        // Context centered on the section's MIDPOINT (word-index is
+        // section-relative), so the ±radius excerpt covers as much of the
+        // just-finished section as possible; the wiki file inventory carries
+        // the rest. Deliberately NOT gated on the chapter's wiki being
+        // complete — ContextAssembler already tells Claude what grounding
+        // exists, and the grader role says to judge against whatever it has.
+        let context = ContextAssembler.assemble(
+            book: book,
+            chapterIndex: chapterIndex,
+            sectionIndex: sectionIndex,
+            wordIndex: sectionWords / 2,
+            role: RetentionController.graderRole
+        )
+        let controller = RetentionController(
+            book: book,
+            chapterIndex: chapterIndex,
+            sectionIndex: sectionIndex,
+            isChapterEnd: word.pacing.boundary == .chapterEnd,
+            context: context,
+            modelContext: modelContext
+        )
+        withAnimation(reduceMotion ? .default : .smooth(duration: 0.2)) {
+            retention = controller
+        }
+    }
+
+    /// Both exits leave `heldBoundary` set. resume=false (skip / Esc / scrim
+    /// / "Stay here") just closes — paused on the boundary, the next play
+    /// steps past like any nudged hold. resume=true ("Keep Reading") also
+    /// restarts playback, mirroring `togglePlay`'s play branch (re-capture
+    /// centering) so the viewport rides the cursor into the next section in
+    /// one beat.
+    private func closeRetention(resume: Bool) {
+        retention?.cancel()
+        withAnimation(reduceMotion ? .default : .smooth(duration: 0.18)) {
+            retention = nil
+        }
+        guard resume else { return }
+        isPlaying = true
+        isCentering = true
+        lastCenteredY = -1
+        if let column = displayedLayout {
+            centerOnCursor(column, force: true, animated: true)
+        }
     }
 }
 
