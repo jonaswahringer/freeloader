@@ -21,14 +21,18 @@ import SwiftData
 // releases centering and pauses so we never fight their hand; play re-captures.
 // Pacing guides, never forces.
 //
-// Performance model (tickets 12 + 13): bionic AttributedStrings are built
-// off-main by ChapterBuilder (LRU cache + neighbor prefetch);
+// Performance model (tickets 12 + 13 + 21): bionic AttributedStrings are
+// built off-main by ChapterBuilder (LRU cache + neighbor prefetch);
 // ChapterLayoutEngine (also an actor, off-main, CoreText measurement) turns a
 // BuiltChapter into one tall column of absolutely-positioned word frames.
-// Only the words near the viewport are rendered (ColumnView windowing), so
-// 200K-word chapters scroll natively. The playback loop is a single async
-// task sleeping per-word intervals — one small withAnimation per tick, and
-// Equatable word glyphs mean only the few words whose scale changed re-render.
+// Only the words near the viewport are rendered (ColumnView windowing), the
+// quantized scroll band lives in an @Observable ScrollWindowModel read only
+// by ColumnView (so manual scrolling never re-evaluates this body), and the
+// column diffs per layout LINE (Equatable ColumnLineViews), so 200K-word
+// chapters scroll natively. The playback loop is a single async task
+// sleeping per-word intervals — one small withAnimation per tick, and the
+// line/glyph Equatable barriers mean only the one or two lines the cursor
+// touched re-render.
 //
 // Position model (consumed by tickets 14/16/19): the persisted unit is the
 // WORD INDEX within the chapter (ReadingPosition.chapterIndex + .wordIndex) —
@@ -191,9 +195,12 @@ struct ReadingView: View {
     // Scroll state (ticket 13). The scroll offset is view state, not reading
     // state — it is never persisted; the word index is.
     @State private var scrollPosition = ScrollPosition(edge: .top)
-    /// Quantized viewport band driving the render window (coarse on purpose:
-    /// state only changes every `bandQuantum` points of scrolling).
-    @State private var scrollBand: ScrollBand?
+    /// Render-window model (ticket 21): the scroll geometry callback writes
+    /// the quantized band into this @Observable box instead of `@State` here,
+    /// so a band crossing invalidates only ColumnView's body (the sole
+    /// reader) — this body, with its toolbar/bottom bar/overlays, never
+    /// re-evaluates during a manual scroll. See ScrollWindowModel.
+    @State private var windowModel = ScrollWindowModel()
     /// Precise viewport rect, updated every scroll tick WITHOUT touching
     /// SwiftUI state (class box) — read by playback's centering logic.
     @State private var viewport = ViewportBox()
@@ -276,15 +283,6 @@ struct ReadingView: View {
         /// Visible rect in chapter-column coordinates.
         var rect: CGRect = .zero
     }
-
-    private struct ScrollBand: Equatable {
-        let index: Int
-        let viewportHeight: CGFloat
-    }
-
-    private static let bandQuantum: CGFloat = 256
-    /// Extra points rendered above/below the viewport.
-    private static let windowBuffer: CGFloat = 700
 
     private var sortedChapters: [Chapter] {
         (book?.chapters ?? []).sorted { $0.index < $1.index }
@@ -410,7 +408,7 @@ struct ReadingView: View {
             isPlaying = false
             heldBoundary = nil
             cursor = 0
-            scrollBand = nil
+            windowModel.band = nil
             clearSelection()
             persistPosition()
         }
@@ -522,23 +520,6 @@ struct ReadingView: View {
     }
 
     // MARK: Scroll geometry (word index ⇄ column offset)
-
-    /// The word range ColumnView materializes: the current scroll band plus
-    /// a buffer. Coarse band state means scrolling re-evaluates this body
-    /// only every `bandQuantum` points, not every frame.
-    private var renderWindow: Range<Int> {
-        guard let column = displayedLayout else { return 0..<0 }
-        guard let band = scrollBand else {
-            // Before the first scroll callback: render the top of the column.
-            return column.wordRange(
-                intersecting: 0...(max(pageArea.height, 400) + Self.windowBuffer)
-            )
-        }
-        let minY = CGFloat(band.index) * Self.bandQuantum - Self.windowBuffer
-        let maxY = CGFloat(band.index + 1) * Self.bandQuantum
-            + band.viewportHeight + Self.windowBuffer
-        return column.wordRange(intersecting: minY...maxY)
-    }
 
     private var viewportHeight: CGFloat {
         viewport.rect.height > 0 ? viewport.rect.height : pageArea.height
@@ -839,7 +820,8 @@ struct ReadingView: View {
                     VStack(spacing: 0) {
                         ColumnView(
                             layout: column,
-                            window: renderWindow,
+                            windowModel: windowModel,
+                            fallbackViewportHeight: pageArea.height,
                             scheme: scheme,
                             cursor: cursor,
                             magnify: !reduceMotion,
@@ -869,14 +851,14 @@ struct ReadingView: View {
                 }
                 .scrollPosition($scrollPosition)
                 .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: ScrollBand.self) { geo in
-                    ScrollBand(
-                        index: Int((geo.visibleRect.minY / Self.bandQuantum)
-                            .rounded(.down)),
-                        viewportHeight: geo.containerSize.height
-                    )
+                // Quantized render-window band (tickets 13 + 21): Equatable-
+                // gated to one write per `bandQuantum` points, landing on the
+                // @Observable window model — NOT `@State` here — so only
+                // ColumnView re-evaluates on a crossing.
+                .onScrollGeometryChange(for: ScrollWindowModel.Band.self) { geo in
+                    ScrollWindowModel.band(from: geo)
                 } action: { _, band in
-                    scrollBand = band
+                    windowModel.band = band
                 }
                 .onScrollGeometryChange(for: CGRect.self) { geo in
                     geo.visibleRect

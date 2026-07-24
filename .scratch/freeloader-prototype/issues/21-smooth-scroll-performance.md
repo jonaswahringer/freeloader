@@ -1,7 +1,7 @@
 # Task: smooth manual scroll performance
 
 Type: task (AFK)
-Status: open
+Status: done-pending-taste-pass
 Blocked by: 13, 20
 
 ## User evidence (2026-07-24)
@@ -42,3 +42,40 @@ Suspects to investigate (in likely impact order):
 ## Skills
 
 `/prototype`, `/ios-animations`; profile with Instruments (Time Profiler + SwiftUI) before picking an approach.
+
+---
+
+## Resolution (2026-07-24)
+
+Diagnosed by static analysis (per-suspect code audit in place of Instruments — launching the app spends wiki quota, so quantitative validation is deferred to the taste pass), then restructured the invalidation path. Both platforms build clean (macOS + iphonesimulator arm64, re-verified by the orchestrating session).
+
+### Root cause (suspect 1 confirmed, plus an amplifier the ticket didn't list)
+
+The `@State scrollBand` write invalidated **all of `ReadingView.body`** (toolbar, bottom bar, overlays, footer, column) every 256pt — and because `ColumnView` had no Equatable barrier, its entire monolithic ZStack body re-evaluated as one burst: a ~350–400-element word `ForEach` diff plus the decoration/underline/wash/blocks layers, landing exactly on each band boundary. Cursor ticks during playback rode the same mechanism (~400 glyph re-constructions per tick, 4–10×/sec), and the whole-chapter blocks layer read raw `cursor` for its ignite check so even it re-evaluated per tick. Everything else audited clean: per-word `WordGlyph` was already a single `Text` + `.equatable()`; magnifier math early-outs off-window; the second geometry callback writes a non-state class box; phase-change work is once-per-grab (no-op when paused); layout/note caches never invalidate on scroll.
+
+### Fix — three structural changes, no behavior change
+
+1. **`ScrollWindowModel` (new file)** — the quantized band moved out of ReadingView `@State` into an `@Observable` box written by the scroll-geometry callback and read **only** inside `ColumnView.body`. A band crossing now invalidates the column subtree alone; `ReadingView.body` never runs during a manual scroll. Quantization semantics unchanged (Equatable band, one write per 256pt).
+2. **Per-line diffing** — the flat windowed words `ForEach` became `ForEach(lineRange)` of Equatable `ColumnLineView`s (new `ChapterLayout.lineRange(covering:)`, O(log n), exact since windows are line-aligned). A line's equality keys: line index, chapter/spec identity, slice bounds, `cursorID`-if-on-this-line, `magnify`. Magnifier scale/push-apart math moved into the line view (falloff is same-line only, so `cursorID` fully keys it).
+3. **`ColumnBlocksView`** — the whole-chapter title/kicker layer is Equatable and driven by a derived `ignitedHeadingID` instead of raw `cursor`, so cursor ticks skip it entirely (nil→nil compares equal).
+
+### Cost per event (window ≈ 60 lines / ~400 words at 25pt, ~800pt viewport)
+
+- **Band crossing:** was ~400 glyph constructions + full parent body → now ~60 line compares + ~6–7 entering lines (~45 glyphs) materialized.
+- **Cursor tick:** was ~400 glyph constructions + blocks layer → now ~60 line compares, ≤2 line bodies (~14 glyphs), blocks skipped.
+- **Unrelated state (modals, checkpoint pulse):** all lines + blocks compare equal — zero glyph work.
+
+### Tunables
+
+`bandQuantum` 256 and `windowBuffer` 700 unchanged, relocated to `ScrollWindowModel`. Deliberately not widened — entering-line materialization is now the only per-crossing cost; widen there if flings still hitch. No `drawingGroup`/`Canvas` (would rasterize-blur magnified text and force a hit-testing rebuild — noted as a further option only).
+
+### Invariants re-verified at call sites
+
+Magnification + push-apart, spatial-tap scrub, heading-tap ignite (incl. commit 2d26ea4's uncommitted-at-the-time work), off-window heading ignite, drag-selection wash/menu, note underlines, ticket-20 decorations, cursor capsule, centering rides (no writes from ColumnView body → no observation feedback loop), `.interacting` grab release, chapter seam/footer, persistence, iPad long-press-drag arbitration, Reduce Motion, z-order.
+
+### Taste-pass watch list
+
+1. The acceptance bar itself: sustained trackpad fling through a long real chapter at 25pt — hitches gone on band boundaries? (Instruments Time Profiler if not — this fix was never measured, only reasoned.)
+2. Per-tick `ReadingView.body` still re-evals (progress hairline reads `cursor`) — cheap, but it's the next isolation target if playback still feels heavy.
+3. Words layer identity is now per-line: watch for unexpected insert/remove animation on band crossings during animated centering rides.
+4. iPad one-finger pan on the same chapter — same bar.

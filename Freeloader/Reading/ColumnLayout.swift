@@ -350,6 +350,37 @@ struct ChapterLayout: Sendable {
         return lines[first].wordRange.lowerBound..<lines[lo - 1].wordRange.upperBound
     }
 
+    /// The line indices whose word ranges intersect `window` — the unit the
+    /// renderer diffs at (ticket 21: one Equatable ColumnLineView per line
+    /// instead of one view per word). Windows produced by
+    /// `wordRange(intersecting:)` are always line-aligned, so this is an
+    /// exact cover, not an approximation. O(log lines).
+    func lineRange(covering window: Range<Int>) -> Range<Int> {
+        guard !lines.isEmpty, !window.isEmpty else { return 0..<0 }
+        // First line whose word range reaches the window.
+        var lo = 0, hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].wordRange.upperBound <= window.lowerBound {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        let first = lo
+        // One past the last line whose word range starts inside the window.
+        hi = lines.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if lines[mid].wordRange.lowerBound < window.upperBound {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return first..<lo
+    }
+
     /// First word of the line at (or nearest below) a y offset — maps a
     /// scroll position back to a layout-independent word index. This is the
     /// primitive auto-scroll (14), resume (16) and checkpoints (19) build on.

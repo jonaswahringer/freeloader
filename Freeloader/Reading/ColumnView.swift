@@ -5,9 +5,33 @@ import SwiftUI
 //
 // The view owns the chapter's full coordinate space (a frame as tall as the
 // whole column) but only materializes the words inside `window` — the range
-// the reading view computed from the scroll viewport plus a buffer. Everything
-// else is empty space, so a 200K-word chapter renders a few hundred Texts at
-// a time while scrolling stays native.
+// derived HERE from the observable scroll-window model (viewport band plus a
+// buffer). Everything else is empty space, so a 200K-word chapter renders a
+// few hundred Texts at a time while scrolling stays native.
+//
+// Invalidation architecture (ticket 21 — smooth manual scroll). What each
+// kind of change re-evaluates:
+//
+//   • Scroll band crossing (every ScrollWindowModel.bandQuantum points):
+//     `windowModel.band` is an @Observable property read only inside THIS
+//     body, so a crossing invalidates ColumnView alone — ReadingView.body
+//     (toolbar, bottom bar, overlays, footer) never runs during a manual
+//     scroll. Inside, the words ForEach diffs ~a-viewport-of ColumnLineViews
+//     by line index; only the lines entering/leaving the window materialize
+//     or tear down. See ScrollWindowModel for the before/after.
+//
+//   • Cursor tick (playback, 4–10×/sec): the rendering granularity is the
+//     layout LINE, not the word. Dock magnification and push-apart are
+//     same-line effects, so `cursorID`-if-on-this-line is the only cursor
+//     input a line has — a tick re-evaluates at most the two lines the
+//     cursor left/entered (each an `.equatable()` ColumnLineView), and the
+//     whole-chapter title-blocks layer (ColumnBlocksView) skips entirely
+//     because it depends on the derived `ignitedHeadingID`, not the raw
+//     cursor (nil for every body word).
+//
+//   • Unrelated ReadingView state (modals, checkpoint pulses…): this body
+//     re-runs, but every line and the blocks layer compare equal — no glyph
+//     work happens.
 //
 // Every rendered word is its own Text positioned at its layout frame, so the
 // Dock-style magnifier is pure visual scale: the word under the amber cursor
@@ -24,8 +48,11 @@ import SwiftUI
 
 struct ColumnView: View {
     let layout: ChapterLayout
-    /// Global word range to actually render (viewport + buffer).
-    let window: Range<Int>
+    /// Observable scroll window (ticket 21). Its `band` is read only in this
+    /// view's body — a band crossing invalidates ColumnView, nothing above it.
+    let windowModel: ScrollWindowModel
+    /// Viewport height to window by before the first scroll callback lands.
+    let fallbackViewportHeight: CGFloat
     let scheme: ColorScheme
     /// Global word index of the cursor (may be outside the window).
     let cursor: Int
@@ -53,6 +80,15 @@ struct ColumnView: View {
     @State private var lastTap: (word: Int, at: Date)?
     private static let doubleTapWindow: TimeInterval = 0.35
 
+    /// Global word range to actually render (viewport + buffer), derived from
+    /// the observable band. Reading it during body evaluation is what makes
+    /// this view the one a band crossing invalidates.
+    private var window: Range<Int> {
+        windowModel.renderWindow(
+            in: layout, fallbackViewportHeight: fallbackViewportHeight
+        )
+    }
+
     private var windowWords: ArraySlice<LayoutWord> {
         layout.words[window.clamped(to: 0..<layout.wordCount)]
     }
@@ -72,6 +108,17 @@ struct ColumnView: View {
             return nil
         }
         return layout.words[cursor]
+    }
+
+    /// The heading word the cursor rests on, or nil for every body word — the
+    /// ONLY cursor-derived value the title-blocks layer needs (ticket 21), so
+    /// ordinary playback ticks never re-evaluate it. Deliberately NOT window-
+    /// clamped: a title stays ignited even when scrolled out of the window,
+    /// exactly as it did when blockView read the raw cursor.
+    private var ignitedHeadingID: Int? {
+        guard layout.words.indices.contains(cursor),
+              layout.words[cursor].isHeading else { return nil }
+        return cursor
     }
 
     var body: some View {
@@ -120,18 +167,34 @@ struct ColumnView: View {
                     .position(x: current.frame.midX, y: current.frame.midY + 1)
             }
 
-            // Headers are few per chapter — always rendered.
-            ForEach(layout.blocks) { block in
-                blockView(block)
-            }
+            // Headers are few per chapter — always rendered. Equatable on the
+            // derived ignite id (not the raw cursor), so playback ticks
+            // through body words never re-evaluate the titles.
+            ColumnBlocksView(
+                chapterID: layout.chapterID,
+                spec: layout.spec,
+                blocks: layout.blocks,
+                scheme: scheme,
+                ignitedHeadingID: ignitedHeadingID
+            )
+            .equatable()
 
-            // Heading words are cursor stops only — the title block draws their
-            // text, so they never render a glyph here.
-            ForEach(windowWords) { word in
-                if !word.isHeading {
-                    WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
-                        .equatable()
-                }
+            // The window's words, one Equatable sub-view per layout LINE
+            // (ticket 21): a band crossing diffs line views by index and only
+            // entering lines materialize; a cursor tick re-evaluates at most
+            // the two lines it left/entered. Heading words are cursor stops
+            // only — the title block draws their text, so their lines render
+            // no glyph.
+            ForEach(layout.lineRange(covering: window), id: \.self) { line in
+                ColumnLineView(
+                    chapterID: layout.chapterID,
+                    spec: layout.spec,
+                    lineIndex: line,
+                    words: layout.words[layout.lines[line].wordRange],
+                    cursorID: currentWord?.line == line ? cursor : nil,
+                    magnify: magnify
+                )
+                .equatable()
             }
 
             if menuVisible, let position = menuPosition {
@@ -295,41 +358,6 @@ struct ColumnView: View {
         return CGPoint(x: x, y: y)
     }
 
-    /// Dock falloff: only the cursor's own line swells, by word distance.
-    /// Code lines and headings never magnify (ticket 20 — swelling a whole
-    /// verbatim line is noise).
-    private func scale(for word: LayoutWord) -> CGFloat {
-        guard magnify, word.magnifies,
-              let current = currentWord, current.magnifies,
-              word.line == current.line
-        else { return 1 }
-        return MagnifierTunables.scale(distance: Double(abs(word.id - current.id)))
-    }
-
-    /// Dock push-apart: neighbors on the cursor's line shift outward so the
-    /// swollen words never overlap. A word moves by half the cursor word's
-    /// extra width, the full extra width of every swollen word between them
-    /// (ids on one line are contiguous), and half its own — the spacing each
-    /// pair needs to keep its original gap.
-    private func xOffset(for word: LayoutWord) -> CGFloat {
-        guard magnify,
-              let current = currentWord,
-              word.id != current.id,
-              word.line == current.line
-        else { return 0 }
-        var shift = (extraWidth(of: current) + extraWidth(of: word)) / 2
-        for id in (min(word.id, current.id) + 1)..<max(word.id, current.id) {
-            shift += extraWidth(of: layout.words[id])
-        }
-        let direction: CGFloat = word.id > current.id ? 1 : -1
-        return direction * shift * MagnifierTunables.pushApart
-    }
-
-    /// Width a word gains from magnification (0 when outside the falloff).
-    private func extraWidth(of word: LayoutWord) -> CGFloat {
-        word.frame.width * (scale(for: word) - 1)
-    }
-
     /// Synthetic heading word for a tap inside a chapter/section title block.
     private func nearestHeading(at point: CGPoint) -> Int? {
         for block in layout.blocks {
@@ -400,13 +428,123 @@ struct ColumnView: View {
         }
     }
 
+}
+
+/// One layout line of the render window (ticket 21) — the diffing unit
+/// between the whole column and the per-word glyphs. Equatable on the cheap
+/// keys that actually change what it draws: its slice bounds (stable per
+/// layout), the layout's identity (chapterID + spec — frames are a pure
+/// function of those), whether the cursor sits on THIS line (magnification
+/// and push-apart are same-line effects; `cursorID` is nil from every other
+/// line's point of view), and the magnify flag. Selection and notes never
+/// touch glyphs (their washes are separate layers), so they are not inputs.
+struct ColumnLineView: View, Equatable {
+    let chapterID: String
+    let spec: ColumnLayoutSpec
+    /// Global line index (== identity in the enclosing ForEach).
+    let lineIndex: Int
+    /// This line's words, sliced from `ChapterLayout.words` — slice indices
+    /// are GLOBAL word ids (word.id == its index), which the push-apart walk
+    /// relies on. Not compared directly (the keys above pin it down).
+    let words: ArraySlice<LayoutWord>
+    /// Global id of the pacing cursor IF it rests on this line, else nil.
+    let cursorID: Int?
+    let magnify: Bool
+
+    static func == (lhs: ColumnLineView, rhs: ColumnLineView) -> Bool {
+        lhs.lineIndex == rhs.lineIndex
+            && lhs.cursorID == rhs.cursorID
+            && lhs.magnify == rhs.magnify
+            && lhs.words.startIndex == rhs.words.startIndex
+            && lhs.words.endIndex == rhs.words.endIndex
+            && lhs.chapterID == rhs.chapterID
+            && lhs.spec == rhs.spec
+    }
+
+    /// The cursor's word when it is on this line (always inside the slice).
+    private var current: LayoutWord? {
+        guard let cursorID, words.indices.contains(cursorID) else { return nil }
+        return words[cursorID]
+    }
+
+    var body: some View {
+        // Heading words are cursor stops only — the title block draws their
+        // text, so they never render a glyph here.
+        ForEach(words) { word in
+            if !word.isHeading {
+                WordGlyph(word: word, scale: scale(for: word), xOffset: xOffset(for: word))
+                    .equatable()
+            }
+        }
+    }
+
+    /// Dock falloff: only the cursor's own line swells, by word distance —
+    /// and `current` is non-nil only on that line. Code lines and headings
+    /// never magnify (ticket 20 — swelling a whole verbatim line is noise).
+    private func scale(for word: LayoutWord) -> CGFloat {
+        guard magnify, word.magnifies, let current, current.magnifies else {
+            return 1
+        }
+        return MagnifierTunables.scale(distance: Double(abs(word.id - current.id)))
+    }
+
+    /// Dock push-apart: neighbors on the cursor's line shift outward so the
+    /// swollen words never overlap. A word moves by half the cursor word's
+    /// extra width, the full extra width of every swollen word between them
+    /// (ids on one line are contiguous, so they all live in this slice), and
+    /// half its own — the spacing each pair needs to keep its original gap.
+    private func xOffset(for word: LayoutWord) -> CGFloat {
+        guard magnify, let current, word.id != current.id else { return 0 }
+        var shift = (extraWidth(of: current) + extraWidth(of: word)) / 2
+        for id in (min(word.id, current.id) + 1)..<max(word.id, current.id) {
+            shift += extraWidth(of: words[id])
+        }
+        let direction: CGFloat = word.id > current.id ? 1 : -1
+        return direction * shift * MagnifierTunables.pushApart
+    }
+
+    /// Width a word gains from magnification (0 when outside the falloff).
+    private func extraWidth(of word: LayoutWord) -> CGFloat {
+        word.frame.width * (scale(for: word) - 1)
+    }
+}
+
+/// The whole-chapter title blocks (kicker, chapter title, section titles) —
+/// isolated behind an Equatable barrier (ticket 21) so cursor ticks through
+/// body words never re-evaluate them: the only cursor-derived input is
+/// `ignitedHeadingID`, which stays nil during an ordinary sweep and changes
+/// exactly when a heading ignites/extinguishes (preserving ticket 17's
+/// animated treatment — the id change happens inside the caller's cursor
+/// animation transaction).
+struct ColumnBlocksView: View, Equatable {
+    let chapterID: String
+    let spec: ColumnLayoutSpec
+    /// Not compared — pinned down by chapterID + spec like a line's words.
+    let blocks: [LayoutBlock]
+    let scheme: ColorScheme
+    /// `LayoutBlock.headingWordID` of the ignited title, or nil.
+    let ignitedHeadingID: Int?
+
+    static func == (lhs: ColumnBlocksView, rhs: ColumnBlocksView) -> Bool {
+        lhs.ignitedHeadingID == rhs.ignitedHeadingID
+            && lhs.scheme == rhs.scheme
+            && lhs.chapterID == rhs.chapterID
+            && lhs.spec == rhs.spec
+    }
+
+    var body: some View {
+        ForEach(blocks) { block in
+            blockView(block)
+        }
+    }
+
     @ViewBuilder
     private func blockView(_ block: LayoutBlock) -> some View {
         // Ticket 17 "ignite": when the cursor stops on this heading, the title
         // itself lights amber (the reader's-focus language) with a soft glow and
         // an underline that sweeps in — distinct from the word-sweep capsule so a
         // structural boundary reads as a boundary, not another highlighted word.
-        let ignited = block.headingWordID != nil && block.headingWordID == cursor
+        let ignited = block.headingWordID != nil && block.headingWordID == ignitedHeadingID
         Group {
             switch block.kind {
             case .kicker(let text):
@@ -415,10 +553,10 @@ struct ColumnView: View {
                     .tracking(3.2)
                     .foregroundStyle(ReadingPalette.brand(scheme))
             case .chapterTitle(let text):
-                headingTitle(text, size: layout.spec.fontSize * 1.9,
+                headingTitle(text, size: spec.fontSize * 1.9,
                              weight: .bold, ignited: ignited)
             case .sectionTitle(let text):
-                headingTitle(text, size: layout.spec.fontSize * 1.25,
+                headingTitle(text, size: spec.fontSize * 1.25,
                              weight: .semibold, ignited: ignited)
             }
         }
