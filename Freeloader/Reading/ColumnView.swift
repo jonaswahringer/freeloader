@@ -123,6 +123,43 @@ struct ColumnView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
+            // Everything drawn, collapsed to ONE accessibility element (22).
+            contentLayers
+
+            // The input plane (ticket 22). Both gestures attach HERE — to a
+            // childless transparent view filling the column — instead of to the
+            // content ZStack. A `.gesture` modifier makes SwiftUI attach
+            // accessibility activation info to every node beneath it, and it
+            // re-derives those attachments on each view-graph output update; with
+            // the ~400 windowed glyphs underneath, a 20s scroll trace spent 81%
+            // of main-thread CPU inside AccessibilityGestureModifier attachment
+            // merging. An empty subtree makes that work O(1). Sits ABOVE the
+            // content (identical hit area, same column coordinates) but BELOW the
+            // selection menu, so the menu's own buttons still take their taps.
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(selectionGesture)
+                .gesture(spatialTapGesture)
+                .accessibilityHidden(true)
+
+            if menuVisible, let position = menuPosition {
+                SelectionMenu(scheme: scheme, canNote: canNote, onAction: onSelectionAction)
+                    .position(position)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .frame(
+            width: layout.spec.columnWidth, height: layout.totalHeight,
+            alignment: .topLeading
+        )
+    }
+
+    /// The drawn column. An explicit ZStack (not a Group — a Group would apply
+    /// the accessibility modifiers to each layer separately) so it takes the
+    /// parent's full proposal and the children's `.position` stays
+    /// column-absolute, per ticket 21's lesson.
+    private var contentLayers: some View {
+        ZStack(alignment: .topLeading) {
             // Content-block chrome (ticket 20): box cards, quote rules, code
             // panels, list markers — drawn behind everything else so selection
             // washes and the cursor capsule read on top. Windowed like the words
@@ -196,51 +233,59 @@ struct ColumnView: View {
                 )
                 .equatable()
             }
+        }
+        // One element for the whole column instead of one per glyph (22). The
+        // per-word tree was never usable anyway — VoiceOver read a few hundred
+        // disconnected fragments — and materializing it was the scroll's
+        // dominant cost. Real spoken-reading support is a separate piece of work
+        // (see the map's "Not yet specified").
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(accessibilityLabel))
+    }
 
-            if menuVisible, let position = menuPosition {
-                SelectionMenu(scheme: scheme, canNote: canNote, onAction: onSelectionAction)
-                    .position(position)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+    /// Spatial tap: jump the cursor to the tapped word, ignite a tapped title,
+    /// or (double tap) select the word and open the menu. Lives on the input
+    /// plane above the content.
+    private var spatialTapGesture: some Gesture {
+        SpatialTapGesture().onEnded { tap in
+            // Title blocks draw the heading text; the synthetic heading word
+            // is hit-tested here so a tap ignites the structural stop.
+            if let headingID = nearestHeading(at: tap.location) {
+                lastTap = nil
+                if selection != nil {
+                    onSelectionAction(.dismiss)
+                } else {
+                    onTapWord(headingID)
+                }
+                return
+            }
+            guard let hit = nearestWord(to: tap.location) else {
+                if selection != nil { onSelectionAction(.dismiss) }
+                return
+            }
+            if let last = lastTap, last.word == hit.id,
+               Date().timeIntervalSince(last.at) < Self.doubleTapWindow {
+                lastTap = nil
+                onSelectionChanged(hit.id..<(hit.id + 1))
+                onSelectionEnded()
+            } else {
+                lastTap = (hit.id, Date())
+                if selection != nil {
+                    onSelectionAction(.dismiss)
+                } else {
+                    onTapWord(hit.id)
+                }
             }
         }
-        .frame(
-            width: layout.spec.columnWidth, height: layout.totalHeight,
-            alignment: .topLeading
-        )
-        .contentShape(Rectangle())
-        .gesture(selectionGesture)
-        .gesture(
-            SpatialTapGesture().onEnded { tap in
-                // Title blocks draw the heading text; the synthetic heading word
-                // is hit-tested here so a tap ignites the structural stop.
-                if let headingID = nearestHeading(at: tap.location) {
-                    lastTap = nil
-                    if selection != nil {
-                        onSelectionAction(.dismiss)
-                    } else {
-                        onTapWord(headingID)
-                    }
-                    return
-                }
-                guard let hit = nearestWord(to: tap.location) else {
-                    if selection != nil { onSelectionAction(.dismiss) }
-                    return
-                }
-                if let last = lastTap, last.word == hit.id,
-                   Date().timeIntervalSince(last.at) < Self.doubleTapWindow {
-                    lastTap = nil
-                    onSelectionChanged(hit.id..<(hit.id + 1))
-                    onSelectionEnded()
-                } else {
-                    lastTap = (hit.id, Date())
-                    if selection != nil {
-                        onSelectionAction(.dismiss)
-                    } else {
-                        onTapWord(hit.id)
-                    }
-                }
-            }
-        )
+    }
+
+    /// The column's single accessibility label (ticket 22) — the chapter title
+    /// when the layout carries one, so the element is at least identifiable.
+    private var accessibilityLabel: String {
+        for block in layout.blocks {
+            if case .chapterTitle(let text) = block.kind { return text }
+        }
+        return "Reading column"
     }
 
     // MARK: Selection drag
