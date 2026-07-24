@@ -57,7 +57,8 @@ Reading-flow refinements after the first walkthrough; all sit on the infinite-sc
 
 ## Open tickets
 
-*(none — the walkthrough below is the remaining step)*
+- [Final walkthrough](issues/11-prototype-walkthrough.md) — HITL, prepared, the remaining step to the destination.
+- [Idea: push scrolling past "good enough"](issues/23-scroll-polish-idea.md) — **idea, not a task**: loosely specified headroom, no known defect, and its measured baseline goes stale the moment anything else lands. Re-measure before picking it up; close it as not-worth-it if the fresh trace says so.
 
 ## Not yet specified
 
