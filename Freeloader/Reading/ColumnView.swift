@@ -13,8 +13,8 @@ import SwiftUI
 // Dock-style magnifier is pure visual scale: the word under the amber cursor
 // grows to MagnifierTunables.maxScale, same-line neighbors swell with a
 // raised-cosine falloff, and nothing ever reflows. A single amber capsule
-// slides under the current word, and a spatial tap anywhere jumps the cursor
-// to the nearest word.
+// slides under the current word, and a spatial tap jumps the cursor to the
+// nearest body word — or to a chapter/section title when the tap lands on one.
 //
 // Selection (ticket 08): a drag that starts on a word sweeps out a word range
 // (per-line amber wash), releasing surfaces the Define/Explain/Note menu. On
@@ -148,6 +148,17 @@ struct ColumnView: View {
         .gesture(selectionGesture)
         .gesture(
             SpatialTapGesture().onEnded { tap in
+                // Title blocks draw the heading text; the synthetic heading word
+                // is hit-tested here so a tap ignites the structural stop.
+                if let headingID = nearestHeading(at: tap.location) {
+                    lastTap = nil
+                    if selection != nil {
+                        onSelectionAction(.dismiss)
+                    } else {
+                        onTapWord(headingID)
+                    }
+                    return
+                }
                 guard let hit = nearestWord(to: tap.location) else {
                     if selection != nil { onSelectionAction(.dismiss) }
                     return
@@ -319,11 +330,21 @@ struct ColumnView: View {
         word.frame.width * (scale(for: word) - 1)
     }
 
+    /// Synthetic heading word for a tap inside a chapter/section title block.
+    private func nearestHeading(at point: CGPoint) -> Int? {
+        for block in layout.blocks {
+            guard let id = block.headingWordID else { continue }
+            let frame = block.frame.insetBy(dx: -6, dy: -6)
+            if frame.contains(point) { return id }
+        }
+        return nil
+    }
+
     /// Word whose (slightly inflated) frame contains or is nearest the point.
     private func nearestWord(to point: CGPoint) -> LayoutWord? {
         var best: (word: LayoutWord, distance: CGFloat)?
         for word in windowWords {
-            if word.isHeading { continue }  // taps land on body words, not headings
+            if word.isHeading { continue }
             let f = word.frame.insetBy(dx: -6, dy: -4)
             if f.contains(point) { return word }
             // Same line band only — no jumping across lines on a miss.
