@@ -1,8 +1,8 @@
 # Prototype: phrase-level salience — emphasise the word that carries the sentence
 
 Type: **prototype** (HITL)
-Status: open, unclaimed
-Blocked by: 25
+Status: **claimed** 2026-07-26 — in progress
+Blocked by: 25 (done 2026-07-26, commit d2acb39)
 
 ## Question
 
