@@ -187,8 +187,8 @@ final class RetentionController {
                 let reply = try await ClaudeService.shared.ask(
                     question,
                     context: context,
+                    lane: .judgement,
                     jsonSchema: Self.gradeSchema,
-                    model: "sonnet",
                     maxTurns: 12
                 )
                 guard let self, !Task.isCancelled else { return }

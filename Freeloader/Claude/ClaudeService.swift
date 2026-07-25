@@ -66,22 +66,29 @@ struct ClaudeReply: Sendable {
     }
 }
 
-/// Parameters for one headless call. Defaults follow the research recommendation.
+/// Parameters for one headless call. Model, effort, gate priority and session
+/// persistence come from the lane (see ClaudeRouting.swift); the rest are
+/// per-call knobs.
 struct ClaudeRequest: Sendable {
+    var lane: ClaudeLane
     var prompt: String
+    /// Replaces Claude Code's coding preamble outright (`--system-prompt`,
+    /// not `--append-system-prompt`) — none of our tasks are coding work.
     var systemPrompt: String?
     /// Working directory — set to the book's wiki directory so relative `Read`s
     /// hit wiki files and session storage is scoped per book.
     var workingDirectory: URL?
     var allowedTools: [String] = ["Read"]
     var maxTurns: Int = 12
-    var model: String? = "sonnet"
     var resumeSessionID: String?
     /// JSON schema string; when set the reply carries `structuredOutput`.
     var jsonSchema: String?
     var timeout: TimeInterval = 300
 
-    init(prompt: String) { self.prompt = prompt }
+    init(lane: ClaudeLane, prompt: String) {
+        self.lane = lane
+        self.prompt = prompt
+    }
 }
 
 final class ClaudeService: Sendable {
@@ -97,9 +104,10 @@ final class ClaudeService: Sendable {
         NSHomeDirectory() + "/.claude/local/claude",
     ]
 
-    /// Global cap: wiki generation runs 1-at-a-time through its own queue and
-    /// interactive calls slot into the second lane, so neither starves the other.
-    private let gate = AsyncGate(capacity: 2)
+    /// Global cap: 2 concurrent CLI processes. Background lanes (wiki, subject
+    /// classification) share at most 1 slot between them and interactive lanes
+    /// jump the queue, so a reader's Define never waits behind an import batch.
+    private let gate = AsyncGate(capacity: 2, backgroundCap: 1)
 
     // MARK: Availability
 
@@ -130,9 +138,18 @@ final class ClaudeService: Sendable {
         guard case .available(let binary) = availability else {
             throw ClaudeError.unavailable(availability)
         }
-        await gate.acquire()
-        defer { Task { await gate.release() } }
-        return try await Self.spawn(binary: binary, request: request)
+        let priority = request.lane.priority
+        await gate.acquire(priority)
+        defer { Task { [gate] in await gate.release(priority) } }
+        do {
+            let reply = try await Self.spawn(binary: binary, request: request)
+            await ClaudeMetrics.shared.record(lane: request.lane, reply: reply)
+            return reply
+        } catch {
+            await ClaudeMetrics.shared.record(
+                lane: request.lane, reply: nil, error: String(describing: error))
+            throw error
+        }
         #else
         throw ClaudeError.unavailable(.unavailableOnPlatform)
         #endif
@@ -143,17 +160,18 @@ final class ClaudeService: Sendable {
     func ask(
         _ question: String,
         context: AssembledContext,
+        lane: ClaudeLane = .companion,
         resume sessionID: String? = nil,
         jsonSchema: String? = nil,
-        model: String? = "sonnet",
         maxTurns: Int = 12
     ) async throws -> ClaudeReply {
-        var request = ClaudeRequest(prompt: context.prompt(question: question, isFollowUp: sessionID != nil))
+        var request = ClaudeRequest(
+            lane: lane,
+            prompt: context.prompt(question: question, isFollowUp: sessionID != nil))
         request.systemPrompt = context.systemPrompt
         request.workingDirectory = context.workingDirectory
         request.resumeSessionID = sessionID
         request.jsonSchema = jsonSchema
-        request.model = model
         request.maxTurns = maxTurns
         return try await run(request)
     }
@@ -163,8 +181,17 @@ final class ClaudeService: Sendable {
         var args = ["-p", "--output-format", "json", "--permission-mode", "dontAsk"]
         args += ["--allowedTools", request.allowedTools.joined(separator: ",")]
         args += ["--max-turns", String(request.maxTurns)]
-        if let model = request.model { args += ["--model", model] }
-        if let system = request.systemPrompt { args += ["--append-system-prompt", system] }
+        args += ["--model", request.lane.model]
+        args += ["--effort", request.lane.effort]
+        // The user's personal Claude Code config (skills, hooks, model
+        // overrides) was never written with this app in mind — load none of it.
+        // `project` is effectively empty: the cwd is under Application Support.
+        args += ["--setting-sources", "project"]
+        if !request.lane.persistsSession {
+            args += ["--no-session-persistence"]
+        }
+        // Replace the coding preamble; our role IS the system prompt.
+        if let system = request.systemPrompt { args += ["--system-prompt", system] }
         if let resume = request.resumeSessionID { args += ["--resume", resume] }
         if let schema = request.jsonSchema { args += ["--json-schema", schema] }
 
@@ -272,25 +299,49 @@ final class ClaudeService: Sendable {
     #endif
 }
 
-/// Minimal async counting semaphore (FIFO-ish, sufficient for a 2-lane cap).
+/// Two-priority counting semaphore. Interactive acquisitions may use every
+/// slot and always outrank waiting background work; background acquisitions
+/// (wiki, subject classification) are additionally capped so at least one slot
+/// stays reachable for the reader at all times.
 actor AsyncGate {
+    enum Priority: Sendable { case interactive, background }
+
     private let capacity: Int
+    private let backgroundCap: Int
     private var inUse = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var backgroundInUse = 0
+    private var interactiveWaiters: [CheckedContinuation<Void, Never>] = []
+    private var backgroundWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(capacity: Int) { self.capacity = capacity }
-
-    func acquire() async {
-        if inUse < capacity { inUse += 1; return }
-        // Suspend; the releasing task hands its slot to us directly.
-        await withCheckedContinuation { waiters.append($0) }
+    init(capacity: Int, backgroundCap: Int) {
+        self.capacity = capacity
+        self.backgroundCap = backgroundCap
     }
 
-    func release() {
-        if waiters.isEmpty {
-            inUse -= 1
+    func acquire(_ priority: Priority) async {
+        switch priority {
+        case .interactive:
+            if inUse < capacity { inUse += 1; return }
+            await withCheckedContinuation { interactiveWaiters.append($0) }
+        case .background:
+            if inUse < capacity && backgroundInUse < backgroundCap {
+                inUse += 1
+                backgroundInUse += 1
+                return
+            }
+            await withCheckedContinuation { backgroundWaiters.append($0) }
+        }
+    }
+
+    func release(_ priority: Priority) {
+        if priority == .background { backgroundInUse -= 1 }
+        if !interactiveWaiters.isEmpty {
+            interactiveWaiters.removeFirst().resume() // slot handed off, inUse unchanged
+        } else if !backgroundWaiters.isEmpty, backgroundInUse < backgroundCap {
+            backgroundInUse += 1
+            backgroundWaiters.removeFirst().resume() // slot handed off
         } else {
-            waiters.removeFirst().resume() // slot handed off, inUse unchanged
+            inUse -= 1
         }
     }
 }

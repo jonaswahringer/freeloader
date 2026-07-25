@@ -37,7 +37,6 @@ enum WikiTuning {
     static let maxPromptWords = 9000
     /// Skip near-empty chapters (blank pages, part dividers).
     static let minChapterWords = 120
-    static let model = "sonnet"
 }
 
 @MainActor
@@ -179,7 +178,7 @@ final class WikiGenerator {
         report: @escaping @Sendable (GenerationUpdate) async -> Void
     ) async {
         var manifest = BookWiki.loadManifest(wikiID: work.wikiID)
-            ?? BookWiki.Manifest(bookTitle: work.bookTitle, model: WikiTuning.model)
+            ?? BookWiki.Manifest(bookTitle: work.bookTitle, model: ClaudeLane.wiki.routingTag)
         var failures = 0
 
         for item in work.pending {
@@ -221,7 +220,7 @@ final class WikiGenerator {
 
     private nonisolated static func generateChapter(_ item: ChapterWorkSet.Item, work: ChapterWorkSet) async throws {
         let bounded = boundedText(item.text, maxWords: WikiTuning.maxPromptWords)
-        var request = ClaudeRequest(prompt: """
+        var request = ClaudeRequest(lane: .wiki, prompt: """
         Here is chapter \(item.index + 1), “\(item.title)”, of the book “\(work.bookTitle)”:
 
         <chapter>
@@ -243,7 +242,6 @@ final class WikiGenerator {
         request.workingDirectory = BookWiki.directory(for: work.wikiID)
         request.allowedTools = [] // pure generation, no tools needed
         request.maxTurns = 8
-        request.model = WikiTuning.model
         request.jsonSchema = payloadSchema
         request.timeout = 600
 

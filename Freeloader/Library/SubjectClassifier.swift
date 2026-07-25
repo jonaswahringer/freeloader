@@ -111,7 +111,7 @@ final class SubjectClassifier {
             .map { "- \($0)" }
             .joined(separator: "\n")
 
-        var request = ClaudeRequest(prompt: """
+        var request = ClaudeRequest(lane: .classification, prompt: """
         Book: “\(title)”\(author.map { " by \($0)" } ?? "")
 
         Chapters:
@@ -129,7 +129,6 @@ final class SubjectClassifier {
         request.systemPrompt = role
         request.workingDirectory = BookWiki.directory(for: wikiID)
         request.allowedTools = ["Read"]
-        request.model = "haiku"
         request.maxTurns = 6
         request.timeout = 120
         request.jsonSchema = schema

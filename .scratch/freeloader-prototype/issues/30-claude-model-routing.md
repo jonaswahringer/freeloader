@@ -1,8 +1,12 @@
 # Model, effort & system prompt routing for Freeloader's Claude calls
 
 Type: **grilling** (HITL) — the user has strong opinions here that differ from mine
-Status: open, unclaimed
+Status: **closed** 2026-07-25 — resolved and implemented (execution per this map's override)
 Blocked by: (none)
+
+> Renumbered from 29 → 30 on close: a concurrent session filed
+> [29-reading-modes-switcher](29-reading-modes-switcher.md) first and the map
+> ruled the collision in its favour.
 
 ## Question
 
@@ -149,4 +153,105 @@ make the delta explicit in the first five minutes.
 
 ## Resolution
 
-_(pending)_
+Grilled 2026-07-25 (one round — the user then delegated the remaining calls),
+implemented same day. The whole table lives in `Freeloader/Claude/ClaudeRouting.swift`;
+`ClaudeRequest` now takes a `lane` and the three scattered defaults
+(`ClaudeRequest.model`, `ask(model:)`, `WikiTuning.model`) are gone.
+
+### The one decision the user made, and what it exposed
+
+The user reframed the wiki lane: generation starts at import (already true),
+the reader starts reading anyway, and Define/Explain must work mid-build. That
+premise broke the ticket's "nobody is waiting on the wiki" assumption — and
+surfaced a fact the ticket missed entirely: **one global `AsyncGate(capacity: 2)`
+sits in front of every Claude call.** A Define tap could wait behind a wiki
+chapter *and* a subject classification, both in flight at import time. Routing
+therefore carries a fourth axis the ticket never listed: **gate priority**.
+
+### 1. The whitelist
+
+`haiku` and `sonnet` aliases only, at efforts low/medium/high. **`opus` is not
+whitelisted** — no lane's stakes justify its quota draw on a subscription.
+**Aliases deliberately float**, not pinned IDs: on a subscription binary we
+don't control, pinning would fight the CLI's own upgrade cadence. The wiki
+manifest now records a `routingTag` ("sonnet@medium") so floats are at least
+visible in what a wiki was generated with.
+
+### 2. The lanes (who is waiting × what a bad answer costs)
+
+| Lane | Sites | Routing | Priority | Sessions |
+|---|---|---|---|---|
+| **wiki** | WikiGenerator | `sonnet@medium` | background | discarded |
+| **companion** | Define, Explain, follow-ups | `haiku@low` | interactive | persisted (threads) |
+| **judgement** | retention grading | `sonnet@high` | interactive | discarded |
+| **classification** | cover subject | `haiku@low` | background | discarded |
+
+- Define and Explain share a lane *by construction*: they share a `--resume`
+  thread, so splitting them (the ticket's prior) makes the follow-up model
+  ambiguous. The prior's Define→haiku instinct won instead at the lane level.
+- Judgement is the only *raised* lane — raised via **effort, not model tier**,
+  because it's the one output with authority over the reader.
+- Wiki stays at `medium`, not `low`: the map's one schema-valid junk generation
+  happened at default effort, so `low` is not yet a plausible setting.
+
+### 3. Where routing lives
+
+`ClaudeLane` enum in `ClaudeRouting.swift` — model, effort, priority, session
+persistence, routingTag per lane. Call sites name a lane and nothing else.
+
+### 4. System prompt: replace, and shut the door
+
+- `--system-prompt` (replace) everywhere — Claude Code's coding preamble is
+  gone from all six sites; each lane's existing role IS the system prompt.
+- `--setting-sources project` — the user's personal skills/hooks/config no
+  longer leak into app calls (`project` is empty under Application Support).
+- `--no-session-persistence` on every non-companion lane — wiki/grading/subject
+  sessions were unresumable dead weight on disk.
+- `--exclude-dynamic-system-prompt-sections` investigated and dropped: ignored
+  when `--system-prompt` is used.
+
+### 5. Resumed threads
+
+Solved by construction: companion is the only resuming lane and every call in a
+thread passes the same lane flags, so the follow-up model always matches. Mid-
+thread escalation is ruled out (would need per-thread routing state for a
+speculative win).
+
+### 6. Evidence (the discarded measurement hook, now kept)
+
+New `ClaudeMetrics` actor appends `{ts, lane, routing, durationMs, costUSD,
+error}` per call to `AppSupport/Freeloader/claude-metrics.jsonl` — the basis
+for escalate-on-evidence. Live verification performed on this machine:
+
+- flag matrix (replace-prompt + schema + effort + setting-sources +
+  no-session-persistence, on both models): all accepted, structured output valid.
+- `--effort` parses fine with haiku (the "effort may error on Haiku" worry was
+  API-level lore; the CLI takes it).
+- companion `haiku@low` end-to-end against a real book wiki: with a **vague**
+  prompt it asked a clarifying question instead of Reading notes; with the
+  faithful `ContextAssembler` shape (file inventory + inlined excerpt) it Read
+  the notes across 4 turns and answered well (18s, $0.013). Lesson recorded:
+  **the ContextAssembler prompt convention is load-bearing at low effort** —
+  don't loosen it without re-testing haiku.
+
+### 7. Migration
+
+Existing wiki manifests record history; **no regeneration** — the wiki model
+didn't change (sonnet), only its effort, and no quality complaint exists. New
+manifests record the routing tag.
+
+### Gate change (the surfaced fourth axis)
+
+`AsyncGate` grew two priorities: interactive acquisitions may use both slots
+and always outrank waiting background work; background lanes (wiki + subject)
+are capped at **one slot between them**, so a reader's Define never waits
+behind an import batch.
+
+### Out of this ticket, filed elsewhere
+
+- The user's ask for a "wiki still building" warning at Define/Explain time →
+  new [ticket 31](31-wiki-incomplete-warning.md).
+- Build note: full app build was not green at close — a concurrent session's
+  in-flight ticket-27 work (`PreparationStage`). This change typechecks green
+  against HEAD + these edits alone (verified via `swiftc -typecheck` on an
+  overlaid snapshot).
