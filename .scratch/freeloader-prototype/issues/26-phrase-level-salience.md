@@ -1,7 +1,7 @@
 # Prototype: phrase-level salience — emphasise the word that carries the sentence
 
 Type: **prototype** (HITL)
-Status: **claimed** 2026-07-26 — in progress
+Status: **closed** 2026-07-26 — done pending taste pass
 Blocked by: 25 (done 2026-07-26, commit d2acb39)
 
 ## Question
@@ -77,3 +77,170 @@ Read a chapter that opens with filler ("First we start with…"). The reader sho
 to skim the paragraph on the bold alone and get the gist. If they instead have to *fight*
 the emphasis to read normally, this strategy is wrong and the honest outcome is to record
 that and keep ticket 25's per-word rule as the ceiling.
+
+---
+
+## Resolution (2026-07-26, commit afe7bb9) — done pending taste pass
+
+Built and shipping, on by default. But the ticket's premise needed correcting, and the
+correction is the most useful thing here.
+
+### The headline finding: most of this already existed
+
+The ask was that a clause put its ink on one word. Measured over the same 94,335 real
+body tokens ticket 25 used (*The Pragmatic Programmer*, extracted from the live store),
+**ticket 25's per-word rule already gave the clause winner 2.97× the mean loser's ink**,
+purely by scoring rarity. Rare words are usually the ones carrying a clause, so scoring
+each word alone gets you most of the way to a phrase rule for free.
+
+The clause rule takes that to 3.40×. It *sharpens* an effect that already existed; it
+does not create one. Anyone reading this later and expecting a dramatic before/after
+should calibrate on that number and not be disappointed.
+
+### What actually caps the effect — and it is not this ticket's curve
+
+Sweeping `phraseContrast` over the corpus:
+
+| contrast | bold ink | ink-weighted | at floor | winner/loser ink |
+|---|---|---|---|---|
+| 0.00 (off) | 32.3% | 28.3% | 47.7% | 2.97× |
+| 0.50 | 30.7% | 26.2% | 52.9% | 3.40× |
+| 0.75 | 30.2% | 25.6% | 57.1% | 3.56× |
+| 1.00 | 29.8% | 25.2% | 61.4% | 3.66× |
+| 2.00 | 29.3% | 24.5% | 72.0% | 3.85× |
+
+Past 0.5 the ratio crawls while the floor crowds. The reason is not the attenuation
+curve: **the mean loser already sits at ~1.0 bold letters**, so `minimumBoldLetters = 1`
+and `minimumHeadInk = 0.72` absorb whatever the curve takes away. Ticket 25 set both
+deliberately and left them "for the taste pass" — they are now the actual lever. If the
+taste pass wants losers quieter, it should drop `minimumBoldLetters` to 0, not raise
+`phraseContrast`. Default is the measured knee, **0.5**.
+
+(The sweep skips the private syllable `snapped()` nudge, so its c=0 row reads 32.3%
+against 33.7% measured through the real path — a ≤1-letter-per-word difference, and the
+comparison between rows is unaffected.)
+
+### The decisions
+
+1. **Unit: clause**, from the existing `PacingClassifier.punctuation(of:)` — no new
+   parser. Capped at `phraseMaxWords = 12` so a long unpunctuated sentence gets more
+   than one anchor. Measured: mean clause 7.17 words, 19.8% hit the cap, so punctuation
+   is doing most of the segmentation and the cap is a backstop, not the mechanism.
+2. **Budget: winner-take-most by attenuation, never normalisation.** `salience =
+   max(floor, u × (u/peak)^contrast)`. Normalising each clause to a fixed ink budget was
+   rejected: it makes a filler clause *louder*, which is the "possibly maddening" outcome
+   the ticket flagged. Attenuation gives a strong invariant instead — **salience can only
+   ever remove ink, never add it** (`rel ≤ 1`, so `rel^c ≤ 1`). Verified over all 94,335
+   tokens: **zero** words gained bold length or head ink. So the worst case is a page too
+   quiet, never a page shoutier than the 32.2% ticket 25 measured.
+3. **"Ignore me" reuses ticket 25's two channels** (bold length + head ink) rather than
+   adding opacity or size. This is why the ticket's stated risk — anything touching
+   opacity must survive the cursor magnifier and the amber sweep — never materialised:
+   `headInk` is baked into the `AttributedString` at build time and already composed
+   correctly before this ticket. An attenuated word renders exactly like the function
+   words ticket 25 already quietened. No new visual channel, nothing new on the render
+   path.
+4. **Wiki boost: not built, and the evidence says don't.** See below.
+5. **Salience feeds pacing — wired, still off.** `WordPacingContext.salience` carries the
+   exact number the ink was spent from, and `DifficultyScorer` prefers it over the
+   isolated curve. Behaviour is unchanged (`PacingTunables.difficultyStrength = 0`);
+   turning it on is now a one-number change and gets clause-aware pacing for free. Left
+   off deliberately: enabling it in the same ticket would mean the taste pass could not
+   attribute what it disliked to emphasis or to timing.
+6. **Less emphasis on a re-read:** not cheap (needs per-chapter read counts and a cache
+   key that changes under the reader). Recorded as fog, not built.
+
+### Why the wiki boost is not just deferred but wrong as specified
+
+Charting decided the wiki glossary would be an *upgrade* to the deterministic base. The
+real glossaries on disk say a word-level boost would be actively harmful:
+
+- **86.1% of the 361 real glossary entries are multi-word** ("Design by Contract", "Good-
+  Enough Software"). Their head words are ordinary English — `the` (Zipf 7.35), `be`
+  (6.37), `use` (5.85), `make` (5.60), `software` (5.56), `good` (5.55), `design` (5.41).
+  65.4% of head words are Zipf ≥ 4.5.
+- Decomposing one chapter's glossary into a word set gives **312 word hits against 53
+  true contiguous phrase occurrences — a 5.9× overcount, 83% false positives.** `what`
+  alone contributes 43 hits, dragged in solely by the term "Critically Analyze What You
+  Read and Hear".
+- The 13.9% that *are* single words (`Orthogonality`, `Heisenbug`, `Metaprogramming`) are
+  45/50 **out-of-vocabulary in our 6k table — so they already score maximally rare and
+  already get maximum emphasis.** Where the boost is safe it is redundant; where it is
+  not redundant it is noise.
+
+So the honest answer is not "later" but "not this way": the only sound version is
+contiguous-phrase matching against literal term text, and even that misses terms the
+body only paraphrases (observed: "Provide Options, Don't Make Lame Excuses" appears
+verbatim zero times in its chapter). Graduated to fog on that basis. **If it is ever
+built, the timing policy is decided: apply only at chapter open**, never to a chapter
+the reader has already started — text that re-emphasises itself mid-page reads as a bug.
+
+### Shape of the change, and a hazard found on the way
+
+Emphasis is no longer a pure function of a token, which invalidated the exact property
+ticket 25 relied on. Two consequences, both handled:
+
+- The layout engine's `widthCache` was keyed on the bare word string. The same word now
+  bolds differently in different clauses, so that key would hand the second "the" on a
+  page the first one's width and drift every glyph after it. **The measurer no longer
+  re-derives emphasis at all** — the settled split travels in `BuiltParagraph.emphases`
+  and the cache keys on `(word, boldCount)`. There is now exactly one place that decides
+  bold length, which is a stronger guarantee than the old two-sites-must-agree rule.
+- Carrying the split as a `String.Index` looked natural and is a trap: an index is only
+  valid for the string that produced it. The renderer slices a *different* `String`
+  instance with the same contents (works by luck), and a `Substring` of a larger string
+  carries offsets into that larger string (traps outright — it did, in the driver, with
+  `Range requires lowerBound <= upperBound`). `WordEmphasis` carries a plain character
+  offset instead, converted back to an index only against the string being sliced.
+
+### Verification
+
+- macOS build green. Emphasis is exercised through the **real** code path, not a
+  reimplementation: all 35 app sources compiled into a CLI driver against `Bionic
+  .wordEmphases`. The baseline needs no toggle — a one-word clause is its own peak, so
+  `wordEmphases(for: [word])` *is* ticket 25's isolated score, which is how A/B was taken
+  from one binary.
+- `First we start with BACKPROPagation` renders as the ticket asked: the four filler
+  words at the floor (1 bold letter, 0.72 ink), the winner at 8/15 letters and full ink.
+- **Not verified visually** — an agent cannot screenshot this app (no Screen Recording
+  permission). Whether the page *reads* better is the human's acceptance test, and the
+  ticket's own stated honest outcome still stands: if the emphasis has to be fought to
+  read normally, set `phraseContrast = 0` and keep ticket 25's per-word rule as the
+  ceiling. That switch is one number and is already the "Classic"/"Meaning" seam ticket
+  29 needs.
+
+### Independently corroborated
+
+The numbers above come from the real code path. A second, independently written harness
+(different corpus extraction, different clause bookkeeping, only the small
+`EmphasisTunables`/`snapped` pieces ported) was run against the same store and agrees:
+
+| | this driver | independent harness |
+|---|---|---|
+| invariant violations | 0 / 94,335 tokens | 0 / 93,005 tokens × 6 contrasts |
+| at floor, off → c=1.0 | 47.7% → 61.4% | 48.05% → 61.62% |
+| winner/loser ink, off → c=1.0 | 2.97× → 3.66× | 2.84× → 3.40× |
+| contrast 0 reproduces ticket 25 | by construction | asserted exactly, PASS |
+
+The ratio and clause-length columns differ slightly because the two count clause
+membership differently (significant-letter tokens only vs all tokens); the invariant and
+the floor-crowding — the two numbers the decisions rest on — match closely.
+
+Two things it surfaced that are worth keeping:
+
+- Its own first draft let **punctuation-only tokens set the clause peak** (a stray `.`
+  scored ~0.92 and crushed every real word in its clause). Ours cannot: `clauseSaliences`
+  filters to `letters > 0` before taking the peak *and* before attenuating. Worth stating
+  because it is the single most damaging way to get this rule wrong, and it is invisible
+  in a spot check — it only shows up on paragraphs containing inline code fragments.
+- Pre-existing quirk, found not fixed: `PacingClassifier.punctuation(of:)` strips trailing
+  `)` as a closing bracket *before* classifying, while `)` is also in its clause-ending
+  set — so a bare `)` can never register as a clause end. It costs us a few clause splits
+  and belongs to ticket 18, not here.
+
+### Assets
+
+Measurement driver is throwaway (`/tmp/salcheck/`, second harness `/tmp/salience/`); every
+number that matters is recorded
+above and in the `EmphasisTunables.phraseContrast` doc comment, where the next person
+tempted to raise it will read it.
