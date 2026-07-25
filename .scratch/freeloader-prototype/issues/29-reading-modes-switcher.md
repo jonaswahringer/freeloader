@@ -1,7 +1,7 @@
 # Prototype: reading-modes switcher & the first persisted reading preferences
 
 Type: **prototype** (HITL)
-Status: open, unclaimed
+Status: **claimed** 2026-07-26 — in progress
 Blocked by: 25
 
 ## Question
