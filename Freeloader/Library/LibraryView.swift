@@ -29,7 +29,6 @@ struct LibraryView: View {
     @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
 
     @State private var showImporter = false
-    @State private var importingName: String?
     @State private var importError: String?
     @State private var pendingDeletion: Book?
     @State private var hovered: PersistentIdentifier?
@@ -53,7 +52,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if books.isEmpty && importingName == nil {
+                if books.isEmpty && BookPreparer.shared.active.isEmpty {
                     emptyShelf
                 } else {
                     shelf
@@ -124,10 +123,18 @@ struct LibraryView: View {
                 .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 10, trailing: 20))
                 .plainShelfRow()
 
-            if let name = importingName {
-                importingCard(name)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
-                    .plainShelfRow()
+            // Ticket 28: driven by BookPreparer's real staged signal, not by
+            // a filename set and cleared around the import call. That matters
+            // beyond tidiness — `importAndPrepare` returns at *persist*, so the
+            // old card vanished while typesetting was still running, which is
+            // precisely the stretch the reader is waiting through.
+            ForEach(BookPreparer.shared.active) { preparation in
+                PreparationCard(preparation: preparation) {
+                    BookPreparer.shared.dismiss(id: preparation.id)
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
+                .plainShelfRow()
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             if let hero {
@@ -185,7 +192,7 @@ struct LibraryView: View {
             }
             .buttonStyle(.bordered)
             .tint(LibraryPalette.accent(scheme))
-            .disabled(importingName != nil)
+            .disabled(BookPreparer.shared.active.contains { $0.progress.phase == .preparing })
         }
     }
 
@@ -458,32 +465,6 @@ struct LibraryView: View {
 
     // MARK: Importing
 
-    private func importingCard(_ name: String) -> some View {
-        HStack(spacing: 14) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(LibraryPalette.hairline(scheme))
-                .frame(width: BookCoverView.aspect * 56, height: 56)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(name)
-                    .font(.system(.callout, design: .serif).weight(.medium))
-                    .foregroundStyle(LibraryPalette.ink(scheme))
-                    .lineLimit(1)
-                Text("Reading the PDF and finding its chapters…")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LibraryPalette.inkQuiet(scheme))
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(LibraryPalette.accent(scheme))
-                    .frame(maxWidth: 200)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LibraryPalette.card(scheme).opacity(0.6))
-        }
-    }
 
     // MARK: Empty
 
@@ -560,9 +541,7 @@ struct LibraryView: View {
     }
 
     private func importBook(at url: URL) {
-        importingName = url.deletingPathExtension().lastPathComponent
         Task {
-            defer { importingName = nil }
             // Ticket 27: `importAndPrepare` returns once the book is persisted
             // and keeps typesetting chapter 1 in the background, so wiki
             // generation — a separate, minutes-long, non-blocking lane — is

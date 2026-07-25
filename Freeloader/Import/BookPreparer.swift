@@ -53,6 +53,34 @@ enum PreparationStage: String, CaseIterable, Sendable {
         case .typesetting: 0.30
         }
     }
+
+    /// What the reader is told is happening (ticket 28).
+    ///
+    /// Present participle, one line per stage, naming the *real* work. The
+    /// register is deliberately neither Claude Code's rotating verbs nor Notion
+    /// AI's single calm line: the stages here are genuinely distinct and
+    /// naming them honestly is most of the win. Nothing rotates on a timer,
+    /// because a verb that changes while the work does not is the same lie as a
+    /// fake progress bar, just prettier.
+    var caption: String {
+        switch self {
+        case .reading: "Reading the pages"
+        case .structuring: "Finding the chapters"
+        case .cover: "Looking at the cover"
+        case .saving: "Putting it on the shelf"
+        case .typesetting: "Setting the type"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .reading: "doc.text"
+        case .structuring: "list.bullet.indent"
+        case .cover: "photo"
+        case .saving: "tray.and.arrow.down"
+        case .typesetting: "textformat"
+        }
+    }
 }
 
 /// Progress for one book being prepared.
@@ -165,11 +193,16 @@ final class BookPreparer {
         url: URL, into context: ModelContext
     ) async -> Result<Book, Error> {
         let id = UUID()
-        active.append(Preparation(
+        // Animated so the card's insert/remove transitions have a context —
+        // without one it pops in and out, which undercuts a surface whose
+        // whole job is to make a wait feel considered.
+        withAnimation(.smooth(duration: 0.35)) {
+            active.append(Preparation(
             id: id,
             title: url.deletingPathExtension().lastPathComponent,
             progress: PreparationProgress(stage: .reading, phase: .preparing, fraction: 0)
-        ))
+            ))
+        }
         startedAt[id] = .now
         stageStartedAt[id] = .now
         measured[id] = [:]
@@ -211,6 +244,16 @@ final class BookPreparer {
 
     func progress(for book: Book) -> PreparationProgress? {
         active.first { $0.bookID == book.persistentModelID }?.progress
+    }
+
+    /// Clear a finished-but-still-shown card. Only failures need this — a
+    /// successful preparation retires itself after `readyHold`.
+    func dismiss(id: UUID) {
+        tasks[id]?.cancel()
+        tasks[id] = nil
+        withAnimation(.smooth(duration: 0.3)) {
+            active.removeAll { $0.id == id }
+        }
     }
 
     // MARK: Warming
@@ -366,12 +409,31 @@ final class BookPreparer {
         startedAt[id] = nil
         stageStartedAt[id] = nil
         measured[id] = nil
-        // Ticket 28 owns how the finished state reads and for how long; until
-        // then a finished preparation simply stops being active.
+        // Ticket 28: a finished preparation HOLDS for a beat instead of
+        // vanishing. The map already recorded the complaint this answers — a
+        // progress indicator that disappears silently reads as something going
+        // wrong, not as something completing. The card spends `readyHold`
+        // saying "Ready to read" with the book fully warm, which is the whole
+        // "ready moment"; the shelf row it becomes is the payoff.
+        //
+        // Failures do NOT auto-clear: the reader has to see why, and the card
+        // carries a Dismiss.
         if phase == .ready {
-            active.removeAll { $0.id == id }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(Self.readyHold))
+                withAnimation(.smooth(duration: 0.4)) {
+                    self?.active.removeAll { $0.id == id }
+                }
+            }
         }
     }
+
+    /// How long the finished card lingers on "Ready to read".
+    ///
+    /// Long enough to register as an event, short enough that nobody waits on
+    /// it — and it costs the reader nothing, because the book is already
+    /// openable underneath.
+    static let readyHold: TimeInterval = 1.1
 
     private func update(_ id: UUID, _ mutate: (inout Preparation) -> Void) {
         guard let index = active.firstIndex(where: { $0.id == id }) else { return }
