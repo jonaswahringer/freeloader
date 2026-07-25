@@ -9,8 +9,9 @@ import SwiftUI
 //   Chapter (SwiftData, main) → ChapterSource (value snapshot)
 //        → ChapterBuilder.shared (actor, background) → BuiltChapter (cached)
 //
-// Cache key: (stable chapter id, font size, color scheme). Neighbor chapters
-// are prefetched so chapter switches hit the cache and feel instant.
+// Cache key: (stable chapter id, font size, color scheme, reading mode).
+// Neighbor chapters are prefetched so chapter switches hit the cache and feel
+// instant.
 //
 // NOTE for ticket 05 (pagination): BuiltParagraph carries `wordRanges`
 // (character offsets into `text`) so a page/cursor model can highlight a
@@ -45,7 +46,8 @@ enum Bionic {
         _ paragraph: String,
         size: CGFloat,
         scheme: ColorScheme,
-        emphasis: Emphasis = .body
+        emphasis: Emphasis = .body,
+        mode: ReadingMode = .fallback
     ) -> BuiltParagraph {
         // Quotes read quieter: the bold anchor uses the faded ink, the tail a
         // further-softened ink, and the whole run is italic serif.
@@ -60,7 +62,7 @@ enum Bionic {
         let words = paragraph.split(separator: " ", omittingEmptySubsequences: false)
         // Ticket 26: settled for the paragraph in one pass, because a word's
         // bold length depends on the clause it sits in.
-        let emphases = wordEmphases(for: words)
+        let emphases = wordEmphases(for: words, mode: mode)
         wordRanges.reserveCapacity(words.count)
         for (i, word) in words.enumerated() {
             if i > 0 {
@@ -157,8 +159,18 @@ enum Bionic {
     /// Paragraph-at-a-time rather than word-at-a-time because ticket 26's
     /// clause peak is not knowable until every word in the clause has been
     /// scored — a word's emphasis is no longer a property of the word alone.
-    static func wordEmphases(for words: [Substring]) -> [WordEmphasis] {
-        guard EmphasisTunables.meaningWeighted else {
+    static func wordEmphases(
+        for words: [Substring], mode: ReadingMode = .fallback
+    ) -> [WordEmphasis] {
+        guard mode.bolds else {
+            // Plain: no anchor anywhere. Because the settled split is what the
+            // measurer now consumes (ticket 26), zeroing it here is the whole
+            // implementation — nothing downstream can put a bold run back.
+            return words.map {
+                settle(word: String($0), boldLetters: 0, headInk: 1, salience: 1)
+            }
+        }
+        guard mode.isMeaningWeighted else {
             // Ticket 04's flat table: no features, no clause, no attenuation.
             return words.map { word in
                 let text = String(word)
@@ -297,7 +309,12 @@ enum Bionic {
 
         var tail = AttributedString(String(word[split...]))
         tail.font = italicized(.system(size: size, weight: .regular, design: .serif), italic)
-        tail.foregroundColor = faded
+        // The tail is faded because it sits *next to* a bold anchor — that
+        // contrast is the whole ticket 04 effect. With no anchor (Plain mode,
+        // or a token with no letters at all) fading it has nothing to
+        // contrast against and would just dim the page uniformly, which is
+        // not what "no emphasis" should look like.
+        tail.foregroundColor = emphasis.boldCount > 0 ? faded : ink
 
         return head + tail
     }
@@ -432,18 +449,31 @@ actor ChapterBuilder {
         let chapterID: String
         let size: CGFloat
         let dark: Bool
+        /// Ticket 29: a mode change rewrites every bold run, so a build cached
+        /// without it would serve Classic text to a Meaning reader.
+        let mode: ReadingMode
     }
 
     private var cache: [Key: BuiltChapter] = [:]
     private var lru: [Key] = []
     // Holds a full slider sweep (13 sizes) of one chapter plus neighbors.
+    // Ticket 29 added mode to the key, so the space is nominally 3× larger —
+    // deliberately NOT compensated for. Flipping modes to compare them (the
+    // A/B rig) costs 3 entries at one size, which fits with room to spare; only
+    // sweeping the type slider *within* each mode would thrash, and that is not
+    // a thing anyone does. Raising this trades real memory (a built chapter is
+    // an AttributedString over tens of thousands of words) against a case that
+    // does not occur.
     private let capacity = 24
     private var inFlight: [Key: Task<BuiltChapter, Never>] = [:]
 
     func built(
-        for source: ChapterSource, size: CGFloat, scheme: ColorScheme
+        for source: ChapterSource, size: CGFloat, scheme: ColorScheme,
+        mode: ReadingMode = .fallback
     ) async -> BuiltChapter {
-        let key = Key(chapterID: source.id, size: size, dark: scheme == .dark)
+        let key = Key(
+            chapterID: source.id, size: size, dark: scheme == .dark, mode: mode
+        )
         if let hit = cache[key] {
             touch(key)
             return hit
@@ -452,7 +482,7 @@ actor ChapterBuilder {
             return await task.value
         }
         let task = Task.detached(priority: .userInitiated) {
-            Self.build(source: source, size: size, scheme: scheme)
+            Self.build(source: source, size: size, scheme: scheme, mode: mode)
         }
         inFlight[key] = task
         let result = await task.value
@@ -462,8 +492,11 @@ actor ChapterBuilder {
     }
 
     /// Warm the cache (e.g. adjacent chapters) without blocking anyone.
-    func prefetch(_ source: ChapterSource, size: CGFloat, scheme: ColorScheme) async {
-        _ = await built(for: source, size: size, scheme: scheme)
+    func prefetch(
+        _ source: ChapterSource, size: CGFloat, scheme: ColorScheme,
+        mode: ReadingMode = .fallback
+    ) async {
+        _ = await built(for: source, size: size, scheme: scheme, mode: mode)
     }
 
     private func store(_ chapter: BuiltChapter, at key: Key) {
@@ -482,12 +515,15 @@ actor ChapterBuilder {
 
     // Pure build; runs on a background executor via Task.detached.
     private static func build(
-        source: ChapterSource, size: CGFloat, scheme: ColorScheme
+        source: ChapterSource, size: CGFloat, scheme: ColorScheme,
+        mode: ReadingMode
     ) -> BuiltChapter {
         let sections = source.sections.map { section in
             BuiltSection(
                 title: section.title,
-                blocks: builtBlocks(for: section, size: size, scheme: scheme)
+                blocks: builtBlocks(
+                    for: section, size: size, scheme: scheme, mode: mode
+                )
             )
         }
         return BuiltChapter(
@@ -508,7 +544,8 @@ actor ChapterBuilder {
     /// books; a legacy store whose `text` no longer survives migration simply
     /// renders empty, never crashes.)
     private static func builtBlocks(
-        for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme
+        for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme,
+        mode: ReadingMode
     ) -> [BuiltBlock] {
         guard !section.blocks.isEmpty else {
             let paragraphs = section.legacyText
@@ -516,7 +553,7 @@ actor ChapterBuilder {
                 .filter { !$0.isEmpty }
                 .map { BuiltItem(
                     marker: nil,
-                    paragraph: Bionic.buildParagraph($0, size: size, scheme: scheme)
+                    paragraph: Bionic.buildParagraph($0, size: size, scheme: scheme, mode: mode)
                 ) }
             return paragraphs.isEmpty
                 ? []
@@ -540,7 +577,8 @@ actor ChapterBuilder {
                     BuiltItem(
                         marker: nil,
                         paragraph: Bionic.buildParagraph(
-                            item.text, size: size, scheme: scheme, emphasis: .quote
+                            item.text, size: size, scheme: scheme,
+                            emphasis: .quote, mode: mode
                         )
                     )
                 }
@@ -548,7 +586,7 @@ actor ChapterBuilder {
                 items = block.items.map { item in
                     BuiltItem(
                         marker: item.marker,
-                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme)
+                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme, mode: mode)
                     )
                 }
             case .paragraph, .box, .caption, .table:
@@ -559,7 +597,7 @@ actor ChapterBuilder {
                 items = block.items.map { item in
                     BuiltItem(
                         marker: nil,
-                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme)
+                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme, mode: mode)
                     )
                 }
             }

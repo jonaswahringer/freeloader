@@ -186,6 +186,17 @@ enum ReadingTypeTunables {
         let size = saved ?? defaultSize
         return min(max(size, range.lowerBound), range.upperBound)
     }
+
+    /// The emphasis mode this book opens in (ticket 29). Same shape as
+    /// `size(for:)` and for the same reason: `BookPreparer` pre-warms through
+    /// this exact call, so a warm and the read that follows cannot disagree
+    /// about what was built. An unrecognised stored value degrades to the
+    /// default rather than failing.
+    @MainActor
+    static func mode(for book: Book?) -> ReadingMode {
+        book?.readingPosition?.readingMode
+            .flatMap(ReadingMode.init(rawValue:)) ?? .fallback
+    }
 }
 
 // MARK: - Reading view
@@ -197,6 +208,9 @@ struct ReadingView: View {
 
     /// Seeded per book in `init` — see the note there.
     @State private var fontSize: CGFloat
+    /// Seeded per book in `init`, for the same pre-warm reason as `fontSize`
+    /// (ticket 29).
+    @State private var readingMode: ReadingMode
     @State private var showTypeControls = false
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
@@ -312,6 +326,7 @@ struct ReadingView: View {
         self.book = book
         self.resumeAnswered = resumeAnswered
         _fontSize = State(initialValue: ReadingTypeTunables.size(for: book))
+        _readingMode = State(initialValue: ReadingTypeTunables.mode(for: book))
     }
 
     /// Ticket 24: the shelf's hero card already asked "continue?" and the
@@ -368,7 +383,8 @@ struct ReadingView: View {
     private var layoutSpec: ColumnLayoutSpec? {
         guard pageArea.width > 60, pageArea.height > 120 else { return nil }
         return ColumnLayoutSpec(
-            fontSize: fontSize, pageWidth: pageArea.width, dark: scheme == .dark
+            fontSize: fontSize, pageWidth: pageArea.width, dark: scheme == .dark,
+            mode: readingMode
         )
     }
 
@@ -453,6 +469,9 @@ struct ReadingView: View {
         .onChange(of: fontSize) {
             book?.readingPosition?.fontSize = Double(fontSize)
         }
+        .onChange(of: readingMode) {
+            book?.readingPosition?.readingMode = readingMode.rawValue
+        }
         .task(id: pipelineRequest) { await runPipeline() }
         .task(id: isPlaying) { await playbackLoop() }
         .task(id: noteAnchorKey) { recomputeNoteRanges() }
@@ -475,11 +494,14 @@ struct ReadingView: View {
         }
         let chapterScheme: ColorScheme = request.spec.dark ? .dark : .light
         let result = await ChapterBuilder.shared.built(
-            for: src, size: request.spec.fontSize, scheme: chapterScheme
+            for: src, size: request.spec.fontSize, scheme: chapterScheme,
+            mode: request.spec.mode
         )
         guard !Task.isCancelled else { return }
         built = result
-        prefetchNeighbors(of: chapterIndex, size: request.spec.fontSize)
+        prefetchNeighbors(
+            of: chapterIndex, size: request.spec.fontSize, mode: request.spec.mode
+        )
 
         let column = await ChapterLayoutEngine.shared.layout(result, spec: request.spec)
         guard !Task.isCancelled else { return }
@@ -547,12 +569,16 @@ struct ReadingView: View {
 
     /// Warm the cache for the chapters the reader is most likely to open
     /// next, so switching is a cache hit (instant).
-    private func prefetchNeighbors(of index: Int, size: CGFloat) {
+    private func prefetchNeighbors(
+        of index: Int, size: CGFloat, mode: ReadingMode
+    ) {
         let currentScheme = scheme
         for neighbor in [index + 1, index - 1] {
             guard let src = source(at: neighbor) else { continue }
             Task.detached(priority: .utility) {
-                await ChapterBuilder.shared.prefetch(src, size: size, scheme: currentScheme)
+                    await ChapterBuilder.shared.prefetch(
+                    src, size: size, scheme: currentScheme, mode: mode
+                )
             }
         }
     }
@@ -1173,15 +1199,41 @@ struct ReadingView: View {
         .buttonStyle(.plain)
         .padding(24)
         .popover(isPresented: $showTypeControls, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Text Size")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    Text("Aa").font(.system(size: 12, design: .serif))
-                    Slider(value: $fontSize, in: ReadingTypeTunables.range, step: 1)
-                        .frame(width: 180)
-                    Text("Aa").font(.system(size: 22, design: .serif))
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Text Size")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        Text("Aa").font(.system(size: 12, design: .serif))
+                        Slider(value: $fontSize, in: ReadingTypeTunables.range, step: 1)
+                            .frame(width: 180)
+                        Text("Aa").font(.system(size: 22, design: .serif))
+                    }
+                }
+                Divider()
+                // Ticket 29. Lives with type size rather than in its own
+                // toolbar item: it IS a typography setting, and the reading
+                // surface has stayed deliberately quiet.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Emphasis")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("Emphasis", selection: $readingMode) {
+                        ForEach(ReadingMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
+                    Text(readingMode.help)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        // Reserve both lines so switching modes doesn't resize
+                        // the popover under the pointer mid-comparison.
+                        .frame(height: 26, alignment: .top)
+                        .frame(width: 240, alignment: .leading)
                 }
             }
             .padding(16)

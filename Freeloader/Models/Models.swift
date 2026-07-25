@@ -114,15 +114,26 @@ final class ReadingPosition {
     /// Per-book, following the `wordsPerMinute` precedent. Optional so
     /// existing stores migrate; nil means "never chosen" → 25.
     var fontSize: Double?
+    /// How this book emphasises words — `ReadingMode.rawValue` (ticket 29).
+    ///
+    /// Per-book for the same reason as `fontSize`: it is a property of how the
+    /// reader reads *this* book, and a dense textbook and a novel plausibly
+    /// want different answers. It is also what makes the switcher a usable A/B
+    /// rig — comparing modes is only meaningful within one book's prose.
+    /// Stored raw rather than as the enum so an unknown future value degrades
+    /// to the default instead of failing to decode. Optional so existing
+    /// stores migrate; nil means "never chosen" → `ReadingMode.fallback`.
+    var readingMode: String?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = 250, fontSize: Double? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = 250, fontSize: Double? = nil, readingMode: String? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
         self.wordsPerMinute = wordsPerMinute
         self.fontSize = fontSize
+        self.readingMode = readingMode
         self.updatedAt = updatedAt
     }
 }

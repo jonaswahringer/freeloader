@@ -249,7 +249,8 @@ final class BookPreparer {
         // nothing. The *build* is still the expensive half, so do that.
         guard let spec = Self.canonicalSpec(for: book) else {
             _ = await ChapterBuilder.shared.built(
-                for: first, size: Self.fontSize(for: book), scheme: .dark
+                for: first, size: Self.fontSize(for: book), scheme: .dark,
+                mode: Self.mode(for: book)
             )
             if let id { finish(id, phase: .ready) }
             return
@@ -257,7 +258,7 @@ final class BookPreparer {
         let scheme: ColorScheme = spec.dark ? .dark : .light
 
         let built = await ChapterBuilder.shared.built(
-            for: first, size: spec.fontSize, scheme: scheme
+            for: first, size: spec.fontSize, scheme: scheme, mode: spec.mode
         )
         guard !Task.isCancelled else { return }
 
@@ -270,13 +271,13 @@ final class BookPreparer {
         async let neighbor: Void = {
             guard let second else { return }
             await ChapterBuilder.shared.prefetch(
-                second, size: spec.fontSize, scheme: scheme
+                second, size: spec.fontSize, scheme: scheme, mode: spec.mode
             )
         }()
         async let frontMatter: Void = {
             guard let front else { return }
             await ChapterBuilder.shared.prefetch(
-                front, size: spec.fontSize, scheme: scheme
+                front, size: spec.fontSize, scheme: scheme, mode: spec.mode
             )
         }()
         _ = await (layout, neighbor, frontMatter)
@@ -311,6 +312,13 @@ final class BookPreparer {
         ReadingTypeTunables.size(for: book)
     }
 
+    /// The emphasis mode `ReadingView` will open this book in — same reasoning
+    /// as `fontSize(for:)`, and now load-bearing in the same way: mode is part
+    /// of both cache keys (ticket 29), so warming the wrong one warms nothing.
+    static func mode(for book: Book) -> ReadingMode {
+        ReadingTypeTunables.mode(for: book)
+    }
+
     /// The spec the reading view is going to ask for — or nil when we cannot
     /// know it yet.
     ///
@@ -322,7 +330,8 @@ final class BookPreparer {
     static func canonicalSpec(for book: Book) -> ColumnLayoutSpec? {
         guard let pageWidth = ReadingViewportMemory.pageWidth else { return nil }
         return ColumnLayoutSpec(
-            fontSize: fontSize(for: book), pageWidth: pageWidth, dark: true
+            fontSize: fontSize(for: book), pageWidth: pageWidth, dark: true,
+            mode: mode(for: book)
         )
     }
 

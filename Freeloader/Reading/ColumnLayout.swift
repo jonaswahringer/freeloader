@@ -67,10 +67,6 @@ enum MagnifierTunables {
 /// numbers, and the backoffs in `WordFrequencyTable.lookup` are why (see the
 /// `Resolution` doc there for the miss-rate measurement).
 enum EmphasisTunables {
-    /// Set false to restore ticket 04's flat character-count table exactly.
-    /// This is the "Classic" arm of ticket 29's Plain/Classic/Meaning switcher.
-    static let meaningWeighted = true
-
     /// Fraction of a word that would be bolded at maximum importance. Ticket
     /// 15 §5's coefficient: an importance-1.0 word gets half its letters bold,
     /// which is a shade more than ticket 04's 40% tail rule gave long words.
@@ -522,6 +518,12 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var fontSize: CGFloat
     var columnWidth: CGFloat
     var dark: Bool
+    /// Ticket 29. The layout engine keys its cache on `(chapterID, spec)`, and
+    /// a chapter id says nothing about emphasis — so without this a Meaning
+    /// build would be handed the widths measured for the Classic one, and
+    /// every glyph after the first bold run would sit wrong. Mode changes
+    /// glyph widths, so it belongs in the layout identity, not beside it.
+    var mode: ReadingMode = .fallback
 
     var lineSpacing: CGFloat { fontSize * 0.58 }
     var paragraphSpacing: CGFloat { lineSpacing * 1.6 }
@@ -559,11 +561,15 @@ extension ColumnLayoutSpec {
     /// and a warm keyed on even a slightly different width is worse than no
     /// warm at all — the reader waits for a layout that then misses the cache.
     /// One function, both callers.
-    init(fontSize: CGFloat, pageWidth: CGFloat, dark: Bool) {
+    init(
+        fontSize: CGFloat, pageWidth: CGFloat, dark: Bool,
+        mode: ReadingMode = .fallback
+    ) {
         self.init(
             fontSize: fontSize,
             columnWidth: min(fontSize * 34, Self.maxColumnWidth, pageWidth).rounded(),
-            dark: dark
+            dark: dark,
+            mode: mode
         )
     }
 }
