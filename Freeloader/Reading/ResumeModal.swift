@@ -12,9 +12,11 @@ import SwiftUI
 
 enum ResumeTunables {
     /// Below this many BODY words (synthetic heading stops excluded — see
-    /// `LayoutWord.isHeading`) into chapter 0, a saved position counts as
-    /// "the very start of the book" — skip the prompt, just land there
-    /// silently. Also reused as the "have they actually started reading
+    /// `LayoutWord.isHeading`) into its chapter, a saved position counts as
+    /// "not actually started" — skip the prompt, just land there silently.
+    /// Applies in every chapter, not only chapter 0: quitting right after a
+    /// chapter switch leaves a position at the top of chapter N, and asking
+    /// "continue?" about it is a non-question too. Also reused as the "have they actually started reading
     /// again" line for the decline gate in `ReadingView.persistPosition()`
     /// — the same number answers both "is this basically nothing" and "has
     /// real reading resumed", which keeps the behavior legible.
@@ -107,8 +109,18 @@ struct ResumeModal: View {
 
     @State private var appeared = false
 
-    private var percentText: String {
-        "\(Int((prompt.percent * 100).rounded()))%"
+    /// Never renders a rounded "0%" or "100%": either one contradicts the
+    /// question being asked ("nothing to continue" / "nothing left"), and
+    /// both are reachable by rounding alone — 60 words into a 20,000-word
+    /// chapter is 0.3%. The genuinely trivial and genuinely finished cases
+    /// never reach the modal at all; see `ResumeTunables` and
+    /// `ReadingView.restore()`.
+    private var hint: String {
+        switch Int((prompt.percent * 100).rounded()) {
+        case ..<1: "You were just starting this chapter."
+        case 100...: "You were at the very end of this chapter."
+        case let percent: "You were \(percent)% through this chapter."
+        }
     }
 
     var body: some View {
@@ -145,7 +157,7 @@ struct ResumeModal: View {
                     .italic()
                     .foregroundStyle(ReadingPalette.ink(scheme))
                     .lineLimit(2)
-                Text("You were \(percentText) through this chapter.")
+                Text(hint)
                     .font(.system(size: 12.5, design: .serif))
                     .foregroundStyle(ReadingPalette.inkFaded(scheme))
             }

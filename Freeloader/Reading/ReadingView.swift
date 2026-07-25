@@ -777,8 +777,9 @@ struct ReadingView: View {
     // survives any window size or font size. Scroll offset is never stored.
 
     /// Ticket 16: decides whether the saved position is trivial (land
-    /// directly, silently — `chapterIndex`/`cursor` stay at their defaults,
-    /// which already point at the book's true beginning), the book is
+    /// directly, silently — at the top of the saved chapter, or, when that's
+    /// chapter 0, by leaving `chapterIndex`/`cursor` at their defaults, which
+    /// already point at the book's true beginning), the book is
     /// finished (land directly, same as always — "continue?" is a
     /// non-question once there's nothing left), or genuinely worth asking
     /// about (leave the book open at the top and show the resume prompt).
@@ -796,10 +797,19 @@ struct ReadingView: View {
         let bodyTotal = approxTotalBodyWords(src.sections)
         let bodyBefore = approxBodyWordsBefore(pos.wordIndex, in: src.sections)
 
-        if pos.chapterIndex == 0, bodyBefore < ResumeTunables.trivialWordThreshold {
-            // Essentially the very start of the book already — nothing to
-            // choose. `present(_:)` restores the exact word once chapter 0
-            // lands (`resumeGate` stays at its default `true`).
+        if bodyBefore < ResumeTunables.trivialWordThreshold {
+            // Barely into the saved chapter — there is nothing to continue,
+            // so don't ask (the hint would read "0%", which is a
+            // non-question). Chapter 0 needs no landing at all: it's where
+            // the book opens, and `present(_:)` restores the exact word once
+            // it lands (`resumeGate` stays at its default `true`). Any other
+            // chapter is still the reader's place — land there silently
+            // rather than dropping them back to the start of the book.
+            if pos.chapterIndex > 0 {
+                landResume(PendingResumeLanding(
+                    chapterIndex: pos.chapterIndex, wordIndex: pos.wordIndex
+                ))
+            }
             return
         }
 
