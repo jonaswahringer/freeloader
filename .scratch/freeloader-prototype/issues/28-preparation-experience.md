@@ -2,7 +2,7 @@
 
 Type: **prototype** (HITL)
 Status: open, unclaimed
-Blocked by: 27
+Blocked by: 27 (done 2026-07-26, commit 110d1a8) — unblocked
 
 ## Question
 
