@@ -279,6 +279,12 @@ struct ReadingView: View {
 
     var book: Book?
 
+    /// Ticket 24: the shelf's hero card already asked "continue?" and the
+    /// reader already said yes, so asking again here would be the same
+    /// question twice in three seconds. When true, `restore()` lands the saved
+    /// position directly instead of raising ticket 16's resume prompt.
+    var resumeAnswered: Bool = false
+
     final class ViewportBox {
         /// Visible rect in chapter-column coordinates.
         var rect: CGRect = .zero
@@ -766,6 +772,14 @@ struct ReadingView: View {
         }
 
         let isLastChapter = pos.chapterIndex == sortedChapters.count - 1
+        if resumeAnswered {
+            // Arrived from the shelf's Continue (ticket 24) — the decision was
+            // made there, so land it the same way an accepted prompt does.
+            landResume(PendingResumeLanding(
+                chapterIndex: pos.chapterIndex, wordIndex: pos.wordIndex
+            ))
+            return
+        }
         if isLastChapter, bodyTotal - bodyBefore <= ResumeTunables.finishedTailThreshold {
             landResume(PendingResumeLanding(
                 chapterIndex: pos.chapterIndex, wordIndex: pos.wordIndex

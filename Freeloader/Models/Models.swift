@@ -13,6 +13,20 @@ final class Book {
     /// Stable key for the book's on-disk wiki directory (assigned lazily so
     /// books imported before this field existed migrate cleanly).
     var wikiID: UUID?
+    /// Ticket 24: PNG of the book's real cover, captured at import *only* when
+    /// page 1 is confidently a designed cover (see `CoverExtraction`). Nil is
+    /// the common case and not a failure — the shelf draws a subject cover
+    /// instead. Import-time or never: the source PDF is unreachable afterwards
+    /// (only `sourceFileName` is kept), so books imported before this field
+    /// existed can never be back-filled without a re-import.
+    @Attribute(.externalStorage) var coverImageData: Data?
+    /// Ticket 24: `BookSubject.rawValue` — which icon the generated cover
+    /// wears. Kept as a string so an unknown value from a future build
+    /// degrades to `.general` instead of failing to decode.
+    var subjectRaw: String?
+    /// How `subjectRaw` was decided — see `SubjectClassifier`. `wiki` means
+    /// Claude read the book's notes and it is never asked again.
+    var subjectSource: String?
     @Relationship(deleteRule: .cascade, inverse: \Chapter.book)
     var chapters: [Chapter] = []
     @Relationship(deleteRule: .cascade, inverse: \ReadingPosition.book)
@@ -24,11 +38,24 @@ final class Book {
     @Relationship(deleteRule: .cascade, inverse: \RetentionResult.book)
     var retentionResults: [RetentionResult] = []
 
-    init(title: String, author: String? = nil, addedAt: Date = .now, sourceFileName: String? = nil) {
+    /// Never nil at the call site — an unrecognised stored value reads as
+    /// `.general`, whose plain book glyph is the honest answer anyway.
+    var subject: BookSubject {
+        subjectRaw.flatMap(BookSubject.init(rawValue:)) ?? .general
+    }
+
+    init(
+        title: String,
+        author: String? = nil,
+        addedAt: Date = .now,
+        sourceFileName: String? = nil,
+        coverImageData: Data? = nil
+    ) {
         self.title = title
         self.author = author
         self.addedAt = addedAt
         self.sourceFileName = sourceFileName
+        self.coverImageData = coverImageData
     }
 }
 

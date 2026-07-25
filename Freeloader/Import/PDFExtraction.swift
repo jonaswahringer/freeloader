@@ -680,6 +680,40 @@ enum PDFExtraction {
             }
         }
 
-        return runs.map { block(for: $0.kind, lines: $0.lines, bodySize: bodySize, medianLen: medianLen) }
+        return coalesce(
+            runs.map { block(for: $0.kind, lines: $0.lines, bodySize: bodySize, medianLen: medianLen) }
+        )
+    }
+
+    /// Folds consecutive blocks that draw the SAME chrome into one block, so a
+    /// continuous flow renders as a single card instead of a stack of them.
+    ///
+    /// `blockify` closes a run at every paragraph end (`closesUnit`) — it has to,
+    /// since PDFKit gives no blank-line signal — and then opens a fresh run for
+    /// the next paragraph. For plain prose that is exactly right. For the
+    /// decorated kinds it is not: a six-paragraph story set apart from the body
+    /// (verified on *The Pragmatic Programmer*'s "Stone Soup" — one italic
+    /// passage in the source) came out as six separate one-paragraph box cards
+    /// stacked down the page, each with its own border and entry beat.
+    ///
+    /// Only `box` and `quote` fold. Code and list runs already coalesce while
+    /// runs are built, and the undecorated kinds draw no chrome, so one block
+    /// per paragraph is the correct shape for them.
+    ///
+    /// A LABELLED block always starts a new group — a fresh "TIP 53" means the
+    /// previous callout ended — but it absorbs the unlabelled blocks that follow
+    /// it, which are that same callout's later paragraphs.
+    private static func coalesce(_ blocks: [ContentBlock]) -> [ContentBlock] {
+        var out: [ContentBlock] = []
+        for block in blocks {
+            let foldable = block.kind == .box || block.kind == .quote
+            if foldable, block.label == nil,
+               let last = out.last, last.kind == block.kind {
+                out[out.count - 1].items += block.items
+                continue
+            }
+            out.append(block)
+        }
+        return out
     }
 }

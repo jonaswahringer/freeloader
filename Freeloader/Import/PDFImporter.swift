@@ -9,15 +9,22 @@ enum PDFImporter {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let structured = try await Task.detached(priority: .userInitiated) {
+        let imported = try await Task.detached(priority: .userInitiated) {
             let doc = try PDFExtraction.extract(url: url)
-            return PDFExtraction.structure(doc, fallbackTitle: fallbackTitle)
+            let structured = PDFExtraction.structure(doc, fallbackTitle: fallbackTitle)
+            // Ticket 24: the only moment the source PDF is reachable — the
+            // security scope closes when this function returns and only the
+            // file's *name* is stored. Nil is the ordinary outcome (page 1
+            // isn't a designed cover); the shelf draws a subject cover then.
+            return (structured, CoverExtraction.coverPNG(url: url))
         }.value
+        let structured = imported.0
 
         let book = Book(
             title: structured.title,
             author: structured.author,
-            sourceFileName: url.lastPathComponent
+            sourceFileName: url.lastPathComponent,
+            coverImageData: imported.1
         )
         context.insert(book)
         for (ci, ch) in structured.chapters.enumerated() {
