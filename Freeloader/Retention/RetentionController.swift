@@ -90,6 +90,10 @@ final class RetentionController {
     /// plain "Reading it back…").
     var hasWiki: Bool { book.wikiID != nil }
 
+    /// Ticket 31: how much of the wiki existed when this answer was sent for
+    /// grading. Non-nil only when the verdict deserves a caveat.
+    private(set) var wikiReadiness: WikiReadiness?
+
     init(
         book: Book,
         chapterIndex: Int,
@@ -180,6 +184,10 @@ final class RetentionController {
 
     private func grade(_ answer: String) {
         phase = .grading
+        // Ticket 31: frozen at the moment the grade is asked for — the
+        // verdict is judged against the notes that existed *then*. A retry
+        // re-snapshots, because it is genuinely a second grading.
+        wikiReadiness = WikiReadiness.snapshot(for: book)
         let context = self.context
         let question = Self.gradingQuestion(answer: answer, isChapterEnd: isChapterEnd)
         task = Task { [weak self] in

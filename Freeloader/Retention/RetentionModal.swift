@@ -233,6 +233,13 @@ struct RetentionModal: View {
                     .foregroundStyle(ReadingPalette.ink(scheme))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                // Ticket 31: with the verdict, not with the question — this
+                // is where an undeserved "revisit" lands, and a caveat at
+                // compose time would only be an excuse to skip.
+                if let readiness = controller.wikiReadiness {
+                    WikiReadinessCaption(readiness: readiness, role: .grading)
+                        .padding(.top, 2)
+                }
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)

@@ -29,6 +29,10 @@ struct DiscussionModal: View {
     /// Messages saved to notes during THIS presentation (already-saved ones
     /// are detected against the book's notes by content).
     @State private var savedInSession: Set<PersistentIdentifier> = []
+    /// Ticket 31: how much of the book's wiki existed when this panel opened.
+    /// Captured once — the caption describes this answer's grounding, so it
+    /// must not tick upward while the reader is reading the answer.
+    @State private var wikiReadiness: WikiReadiness?
     @FocusState private var composerFocused: Bool
 
     private var thread: DiscussionThread { controller.thread }
@@ -47,6 +51,7 @@ struct DiscussionModal: View {
                 .opacity(appeared ? 1 : 0)
         }
         .onAppear {
+            wikiReadiness = WikiReadiness.snapshot(for: thread.book)
             withAnimation(reduceMotion ? .default : .smooth(duration: 0.28)) {
                 appeared = true
             }
@@ -104,6 +109,13 @@ struct DiscussionModal: View {
                     .italic()
                     .foregroundStyle(ReadingPalette.ink(scheme))
                     .lineLimit(3)
+                // Ticket 31: lives in the header, above the hairline, so it
+                // reads as a property of the panel rather than a message in
+                // the conversation — and a follow-up doesn't repeat it.
+                if let wikiReadiness {
+                    WikiReadinessCaption(readiness: wikiReadiness)
+                        .padding(.top, 1)
+                }
             }
             Spacer(minLength: 12)
             Button(action: onClose) {

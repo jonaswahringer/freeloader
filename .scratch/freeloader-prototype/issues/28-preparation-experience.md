@@ -65,6 +65,21 @@ advances, and tells the reader nothing about what's happening or how long it'll 
 - The preparation surface is the reader's first impression of a book they just chose. It
   should feel like the app is *reading ahead for them*, which is literally what it's doing.
 
+### Vocabulary already fixed by ticket 31 (added 2026-07-26)
+
+[Ticket 31](31-wiki-incomplete-warning.md) settled how the *reading* surface talks about
+an unfinished wiki, and this ticket has to decide how "ready to read" and "still writing
+notes" read side by side — so start from its answers rather than re-litigating them:
+
+- The unit is **chapters, counted** ("12 of 31 chapters"), never a percentage.
+- The wiki is described as the book's **notes**, and its unfinished state as "still being
+  written" — with a *separate* line once the build has stalled, because "still being
+  written" promises improvement that a `.failed` build won't deliver.
+- The reading-surface caption is deliberately confined to the two modals. If the
+  preparation scene also carries a wiki line, that's the *third* place it appears; decide
+  whether the two signals merge into one "still reading ahead" story or stay distinct
+  (readiness is seconds and blocking-ish, the wiki is minutes and never blocks).
+
 ### Acceptance
 
 The user imports a book and doesn't mind the wait — ideally notices what the app is doing
