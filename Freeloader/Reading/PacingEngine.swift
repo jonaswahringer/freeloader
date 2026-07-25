@@ -140,13 +140,11 @@ struct DifficultyScorer: PacingScorer {
         )
     }
 
-    /// 0 (effortless) … 1 (costly). Function words floor low; otherwise a
-    /// linear ramp over the Zipf range (rare → 1). Matches ticket 15 §5.
+    /// 0 (effortless) … 1 (costly). The curve itself lives on `WordFeatures`
+    /// (ticket 25) so pacing and bold length can never drift apart; only the
+    /// floor is ours to tune.
     static func importance(of f: WordFeatures) -> Double {
-        if f.isFunctionWord { return PacingTunables.functionWordFloor }
-        let z = Double(f.zipfFrequency)
-        let raw = (7.0 - z) / 6.0
-        return min(max(raw, PacingTunables.functionWordFloor), 1.0)
+        f.importance(floor: PacingTunables.functionWordFloor)
     }
 }
 

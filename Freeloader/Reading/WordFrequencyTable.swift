@@ -33,6 +33,136 @@ enum WordFrequencyTable {
         table[word] ?? defaultZipf
     }
 
+    // MARK: - Backoff resolution (ticket 25)
+
+    /// How a word's Zipf was arrived at. Ticket 25 measured the raw miss rate
+    /// against a real book (The Pragmatic Programmer, 93k tokens): **15.8% of
+    /// running tokens were out-of-table**, and the misses were led not by hard
+    /// words but by `don’t` (189), `it’s` (143), `you’ll` (108) — contractions
+    /// the table stores only in expanded form, plus inflections (`programmers`)
+    /// and bare numerals. Under a frequency-weighted emphasis rule every one of
+    /// those would have read as maximally rare, i.e. the *commonest* words on
+    /// the page would have shouted loudest.
+    ///
+    /// These four backoffs take the miss rate to **8.8%**, and what survives is
+    /// the book's actual vocabulary — pragmatic, orthogonality, refactoring,
+    /// metadata, Demeter — which is precisely what emphasis should point at. So
+    /// the compact 6k table stays (ticket 25 closed the "upgrade to 30–50k
+    /// SUBTLEX" question with a measurement, not a hunch); the upgrade path in
+    /// the header remains open if a future book proves otherwise.
+    enum Resolution: Sendable, Equatable, Hashable {
+        /// Present in the table verbatim.
+        case direct
+        /// A contraction of a closed-class stem (`don’t`, `it’s`, `you’ll`).
+        /// Function words by construction, so the caller treats them as such.
+        case contraction
+        /// Hyphenated/apostrophised compound whose every part is known
+        /// (`e-mail`); scored by its *rarest* part — a compound is as costly to
+        /// read as its hardest half.
+        case compound
+        /// Recovered by stripping a regular English suffix (`excuses` → excuse).
+        case morphological
+        /// Contains a digit (page cross-references, figure numbers, versions).
+        /// Not vocabulary; emphasising them wastes ink on the page's furniture.
+        case numeric
+        /// Genuinely absent — treated as rare, which is the whole point.
+        case unknown
+    }
+
+    struct Lookup: Sendable {
+        let zipf: Float
+        let resolution: Resolution
+        /// True when the resolution itself proves the word is closed-class,
+        /// regardless of what `FunctionWords` knows about the surface form.
+        var impliesFunctionWord: Bool {
+            resolution == .contraction || resolution == .numeric
+        }
+    }
+
+    /// Zipf for `word` (already normalized/lowercased) with the ticket 25
+    /// backoff chain applied. Pure and cheap enough to run once per word *type*
+    /// behind `WordFeatureStore`'s cache — never on the render path.
+    static func lookup(_ word: String) -> Lookup {
+        if let z = table[word] { return Lookup(zipf: z, resolution: .direct) }
+
+        if let stem = contractionStem(of: word),
+           FunctionWords.contains(stem) || table[stem] != nil {
+            // A contracted auxiliary/pronoun is as effortless as its expansion;
+            // score it at the top of the scale rather than by the stem, since
+            // the stem ("do" in "don’t") understates the whole form.
+            return Lookup(zipf: contractionZipf, resolution: .contraction)
+        }
+
+        if word.contains(where: { $0 == "-" || $0 == "'" || $0 == "’" }) {
+            let parts = word.split(whereSeparator: { $0 == "-" || $0 == "'" || $0 == "’" })
+            let scores = parts.compactMap { table[String($0)] }
+            if !parts.isEmpty, scores.count == parts.count, let rarest = scores.min() {
+                return Lookup(zipf: rarest, resolution: .compound)
+            }
+        }
+
+        for stem in morphologicalStems(of: word) {
+            if let z = table[stem] {
+                // An inflected form is slightly rarer than its lemma; nudging
+                // down keeps "excuses" from reading as common as "excuse".
+                return Lookup(zipf: z - inflectionPenalty, resolution: .morphological)
+            }
+        }
+
+        if word.contains(where: \.isNumber) {
+            return Lookup(zipf: numeralZipf, resolution: .numeric)
+        }
+
+        return Lookup(zipf: defaultZipf, resolution: .unknown)
+    }
+
+    /// Zipf assigned to a resolved contraction — deliberately near the top of
+    /// the scale, matching the auxiliaries and pronouns these expand to.
+    private static let contractionZipf: Float = 6.0
+    /// Zipf assigned to numerals so they recede rather than shout.
+    private static let numeralZipf: Float = 6.0
+    /// Zipf subtracted from a lemma when reached through a suffix strip.
+    private static let inflectionPenalty: Float = 0.2
+
+    /// Contracted suffixes, longest first so `n’t` wins over `t`.
+    private static let contractionSuffixes = [
+        "n't", "n’t", "'re", "’re", "'ll", "’ll", "'ve", "’ve",
+        "'s", "’s", "'d", "’d", "'m", "’m",
+    ]
+
+    private static func contractionStem(of word: String) -> String? {
+        for suffix in contractionSuffixes where word.hasSuffix(suffix) {
+            let stem = String(word.dropLast(suffix.count))
+            if !stem.isEmpty { return stem }
+        }
+        return nil
+    }
+
+    /// Regular English suffix strips, as (suffix, replacement) pairs. Ordered
+    /// longest-first; the caller takes the first candidate that hits the table.
+    private static let suffixRules: [(String, String)] = [
+        ("ies", "y"), ("ment", ""), ("ness", ""), ("ing", ""), ("ing", "e"),
+        ("est", ""), ("ed", ""), ("ed", "e"), ("es", ""), ("er", ""),
+        ("ly", ""), ("s", ""),
+    ]
+
+    private static func morphologicalStems(of word: String) -> [String] {
+        var stems: [String] = []
+        for (suffix, replacement) in suffixRules where word.hasSuffix(suffix) {
+            let base = word.dropLast(suffix.count)
+            // Keep stems substantial: "es" off "yes" is noise, not morphology.
+            guard base.count >= 3 else { continue }
+            stems.append(base + replacement)
+            // Undouble a final consonant: "stopped" → "stopp" → "stop".
+            if replacement.isEmpty, base.count >= 4,
+               let last = base.last, let prior = base.dropLast().last,
+               last == prior, !"aeiou".contains(last) {
+                stems.append(String(base.dropLast()))
+            }
+        }
+        return stems
+    }
+
     private static let table: [String: Float] = {
         var dict = [String: Float](minimumCapacity: 6200)
         for line in rawData.split(separator: "\n") {

@@ -30,12 +30,33 @@ struct WordFeatures: Sendable, Equatable {
     /// Significant-letter count (letters + digits), the length signal both
     /// surfaces already used.
     let length: Int
+    /// Positions (in significant-letter counts from the word's start) where the
+    /// system hyphenation API permits a break — ticket 25's emphasis snapping
+    /// needs the break *locations*, not just how many there are. Empty when the
+    /// locale has no hyphenation data, which degrades snapping to a no-op.
+    let syllableBreaks: [Int]
+    /// How `zipfFrequency` was arrived at (ticket 25). Surfaces read this to
+    /// distinguish "rare word" from "word we simply could not look up".
+    let resolution: WordFrequencyTable.Resolution
 
     /// Neutral features for an empty/punctuation-only token.
     static let neutral = WordFeatures(
         zipfFrequency: WordFrequencyTable.defaultZipf,
-        isFunctionWord: false, syllableCount: 1, length: 0
+        isFunctionWord: false, syllableCount: 1, length: 0,
+        syllableBreaks: [], resolution: .unknown
     )
+
+    /// How much this word is worth looking at: 0 (effortless glue) … 1 (costly,
+    /// information-dense). Word frequency *is* self-information — a rare word is
+    /// a surprising word — so the same curve drives both surfaces that care how
+    /// hard a word is: ticket 25's bold length and ticket 18's dwell time. Each
+    /// passes its own `floor` because each has its own taste to tune; the shape
+    /// stays shared so the two can never drift apart.
+    func importance(floor: Double) -> Double {
+        if isFunctionWord { return floor }
+        let raw = (7.0 - Double(zipfFrequency)) / 6.0
+        return min(max(raw, floor), 1.0)
+    }
 }
 
 // MARK: - Closed-class function words (embedded, English)
@@ -83,18 +104,23 @@ enum FunctionWords {
 // MARK: - Syllable counting (system hyphenation, heuristic fallback)
 
 enum Syllables {
-    /// Approximate syllable count = hyphenation break count + 1. Falls back to
-    /// a vowel-group heuristic where the locale has no hyphenation data (the
-    /// call returns kCFNotFound), so it is never worse than a rough guess.
-    static func count(of word: String, locale: CFLocale) -> Int {
+    /// Positions inside the letters-only form of `word` at which the system
+    /// hyphenation API permits a break, ascending. A position of `n` means "a
+    /// break may fall after the nth letter".
+    ///
+    /// Ticket 15 asked only for a syllable *count*; ticket 25's boundary
+    /// snapping needs the locations, and the count falls out of them for free
+    /// (breaks + 1), so one backwards walk now serves both. Returns empty where
+    /// the locale carries no hyphenation data — callers degrade, never break.
+    static func breaks(of word: String, locale: CFLocale) -> [Int] {
         let letters = word.lowercased().filter { $0.isLetter }
-        guard letters.count > 1 else { return 1 }
+        guard letters.count > 1 else { return [] }
 
         let cf = letters as CFString
         let length = CFStringGetLength(cf)
-        guard length > 1 else { return 1 }
+        guard length > 1 else { return [] }
 
-        var breaks = 0
+        var positions: [Int] = []
         var index = length
         // Walk backwards asking for the break allowed before `index`.
         while index > 1 {
@@ -102,10 +128,18 @@ enum Syllables {
                 cf, index, CFRange(location: 0, length: length), 0, locale, nil
             )
             guard loc != kCFNotFound, loc > 0, loc < index else { break }
-            breaks += 1
+            positions.append(loc)
             index = loc
         }
-        if breaks > 0 { return breaks + 1 }
+        return positions.reversed()
+    }
+
+    /// Approximate syllable count = hyphenation break count + 1, with a
+    /// vowel-group heuristic fallback where the locale has no hyphenation data.
+    static func count(of word: String, breaks: [Int]) -> Int {
+        if !breaks.isEmpty { return breaks.count + 1 }
+        let letters = word.lowercased().filter { $0.isLetter }
+        guard letters.count > 1 else { return 1 }
         return vowelGroupCount(of: letters)
     }
 
@@ -151,13 +185,20 @@ final class WordFeatureStore: @unchecked Sendable {
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()
 
+        let lookup = WordFrequencyTable.lookup(key)
+        let breaks = Syllables.breaks(of: key, locale: locale)
         let features = WordFeatures(
-            zipfFrequency: WordFrequencyTable.zipfOrDefault(for: key),
-            isFunctionWord: FunctionWords.contains(key),
-            syllableCount: Syllables.count(of: key, locale: locale),
+            zipfFrequency: lookup.zipf,
+            // A contraction ("don’t") or a numeral is closed-class by
+            // construction even though neither surface form is in the
+            // hand-curated list — see WordFrequencyTable.Resolution.
+            isFunctionWord: FunctionWords.contains(key) || lookup.impliesFunctionWord,
+            syllableCount: Syllables.count(of: key, breaks: breaks),
             length: key.unicodeScalars.filter {
                 CharacterSet.alphanumerics.contains($0)
-            }.count
+            }.count,
+            syllableBreaks: breaks,
+            resolution: lookup.resolution
         )
         lock.lock()
         cache[key] = features

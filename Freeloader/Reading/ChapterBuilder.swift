@@ -96,32 +96,98 @@ enum Bionic {
         return BuiltParagraph(text: attr, wordRanges: [0..<text.count])
     }
 
-    /// Index just past the bold prefix of `word` (shared by the renderer and
-    /// the pagination measurer so widths always match what is drawn).
-    static func boldPrefixEnd(of word: String) -> String.Index {
+    /// Where a word's bold anchor ends and how strongly it is inked.
+    ///
+    /// The renderer and the CoreText measurer in `ChapterLayoutEngine.build`
+    /// MUST agree on `boldEnd` or drawn glyphs drift out of their measured
+    /// frames, so both go through this one function. It is a pure function of
+    /// the token — `WordFeatures` is cached per word *type* — which is what
+    /// keeps the layout engine's raw-string `widthCache` key valid.
+    ///
+    /// `headInk` is renderer-only: ink does not change glyph widths, so it is
+    /// free to vary without the measurer knowing.
+    struct WordEmphasis {
+        let boldEnd: String.Index
+        let headInk: Double
+    }
+
+    static func emphasis(of word: String) -> WordEmphasis {
+        // Counted off the RAW token (not the normalized form) so the walk below
+        // and the layout engine's cache key describe the same string.
         let letters = word.unicodeScalars.filter {
             CharacterSet.alphanumerics.contains($0)
         }.count
-        let k = prefixCount(letters: letters)
+        guard letters > 0 else {
+            return WordEmphasis(boldEnd: word.startIndex, headInk: 1)
+        }
+
+        let k: Int
+        let headInk: Double
+        if EmphasisTunables.meaningWeighted {
+            let features = WordFeatureStore.shared.features(for: word)
+            let importance = features.importance(floor: EmphasisTunables.importanceFloor)
+            k = snapped(
+                EmphasisTunables.boldLetters(letters: letters, importance: importance),
+                letters: letters, breaks: features.syllableBreaks, word: word
+            )
+            headInk = EmphasisTunables.headInk(importance: importance)
+        } else {
+            k = prefixCount(letters: letters)
+            headInk = 1
+        }
+
         var boldEnd = word.startIndex
         var seen = 0
         for idx in word.indices {
             if word[idx].isLetter || word[idx].isNumber { seen += 1 }
             if seen == k { boldEnd = word.index(after: idx); break }
         }
-        return boldEnd
+        return WordEmphasis(boldEnd: boldEnd, headInk: headInk)
+    }
+
+    /// Nudges the bold boundary onto the nearest permitted hyphenation break so
+    /// the anchor ends where the reader's own syllable segmentation does. Only
+    /// applies to all-letter words: break positions are indices into the
+    /// letters-only form, so digits would put them out of register.
+    private static func snapped(
+        _ k: Int, letters: Int, breaks: [Int], word: String
+    ) -> Int {
+        guard EmphasisTunables.snapToSyllables, !breaks.isEmpty,
+              word.allSatisfy({ $0.isLetter }) else { return k }
+        var best = k
+        var bestDistance = EmphasisTunables.snapDistance + 1
+        for position in breaks where position < letters {
+            let distance = abs(position - k)
+            // Ties go to the shorter prefix: snapping should spend less ink,
+            // not more.
+            if distance < bestDistance || (distance == bestDistance && position < best) {
+                best = position
+                bestDistance = distance
+            }
+        }
+        guard bestDistance <= EmphasisTunables.snapDistance else { return k }
+        return min(max(best, EmphasisTunables.minimumBoldLetters), letters)
+    }
+
+    /// Index just past the bold prefix of `word` — the measurer's entry point.
+    static func boldPrefixEnd(of word: String) -> String.Index {
+        emphasis(of: word).boldEnd
     }
 
     private static func bionicWord(
         _ word: String, size: CGFloat, ink: Color, faded: Color, italic: Bool = false
     ) -> AttributedString {
-        let boldEnd = boldPrefixEnd(of: word)
+        let emphasis = emphasis(of: word)
 
-        var head = AttributedString(String(word[word.startIndex..<boldEnd]))
+        var head = AttributedString(String(word[word.startIndex..<emphasis.boldEnd]))
         head.font = italicized(.system(size: size, weight: .bold, design: .serif), italic)
-        head.foregroundColor = ink
+        // Low-meaning words give up ink as well as length: a 1-of-2-letter bold
+        // prefix on "of" is still half the word, so length alone can never make
+        // the glue recede (ticket 25 decision 1).
+        head.foregroundColor = emphasis.headInk >= 1
+            ? ink : ink.opacity(emphasis.headInk)
 
-        var tail = AttributedString(String(word[boldEnd...]))
+        var tail = AttributedString(String(word[emphasis.boldEnd...]))
         tail.font = italicized(.system(size: size, weight: .regular, design: .serif), italic)
         tail.foregroundColor = faded
 

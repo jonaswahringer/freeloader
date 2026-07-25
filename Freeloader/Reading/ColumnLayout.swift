@@ -54,6 +54,69 @@ enum MagnifierTunables {
     }
 }
 
+/// Tunables for meaning-weighted bionic emphasis (ticket 25, implementing
+/// ticket 15's research). Ticket 04 sized the bold prefix off character count
+/// alone, so "the" and "heteroscedasticity" shouted equally and the emphasis
+/// carried no information. Here bold length tracks how much a word *means*,
+/// via the shared `WordFeatures.importance(floor:)` curve.
+///
+/// Measured on The Pragmatic Programmer (93k tokens) when this landed: mean
+/// bold ink across the book fell from **43.7% → 32.2%**. The ticket's stated
+/// fear — that a frequency rule would make the page *shoutier*, because
+/// unknown words read as maximally rare — did not survive contact with the
+/// numbers, and the backoffs in `WordFrequencyTable.lookup` are why (see the
+/// `Resolution` doc there for the miss-rate measurement).
+enum EmphasisTunables {
+    /// Set false to restore ticket 04's flat character-count table exactly.
+    /// This is the "Classic" arm of ticket 29's Plain/Classic/Meaning switcher.
+    static let meaningWeighted = true
+
+    /// Fraction of a word that would be bolded at maximum importance. Ticket
+    /// 15 §5's coefficient: an importance-1.0 word gets half its letters bold,
+    /// which is a shade more than ticket 04's 40% tail rule gave long words.
+    static let maxBoldFraction = 0.5
+    /// Importance floor — function words, numerals, and the commonest words.
+    /// Not zero: ticket 04's wide-kern rhythm reads as stepping stones, and a
+    /// word with no bold anchor at all punches a hole in that texture.
+    static let importanceFloor = 0.15
+    /// Letters that always stay bold. 0 permits fully unemphasised words —
+    /// a bigger visual change than it sounds, since it removes the word's
+    /// anchor entirely (ticket 25 decision 2; left at 1 for the taste pass).
+    static let minimumBoldLetters = 1
+
+    /// Snap the computed boundary to a syllable break where the hyphenation
+    /// API offers one within `snapDistance` letters (ticket 15's rank-2 win:
+    /// bold that ends mid-syllable fights the reader's own segmentation).
+    static let snapToSyllables = true
+    /// How far the boundary may move to reach a break. 1 keeps the snap
+    /// honest — it nudges, it does not redraw the emphasis.
+    static let snapDistance = 1
+
+    /// Ink of the bold head at the importance floor, as a fraction of full
+    /// ink. Length alone cannot make "of" or "the" recede — a 1-of-2-letter
+    /// bold prefix is still half the word — so the lowest-meaning words also
+    /// give up some ink. 1.0 disables the effect, restoring uniform head ink.
+    static let minimumHeadInk = 0.72
+    /// Importance at/above which the head is drawn at full ink.
+    static let fullInkImportance = 0.45
+
+    /// Bold-prefix length in significant letters for a word with `letters`
+    /// significant characters and the given importance.
+    static func boldLetters(letters: Int, importance: Double) -> Int {
+        guard letters > 0 else { return 0 }
+        let raw = Int((Double(letters) * maxBoldFraction * importance).rounded(.up))
+        return min(max(raw, minimumBoldLetters), letters)
+    }
+
+    /// Head ink multiplier: full ink for words that carry meaning, easing to
+    /// `minimumHeadInk` at the floor.
+    static func headInk(importance: Double) -> Double {
+        guard fullInkImportance > importanceFloor else { return 1 }
+        let t = (importance - importanceFloor) / (fullInkImportance - importanceFloor)
+        return minimumHeadInk + (1 - minimumHeadInk) * min(max(t, 0), 1)
+    }
+}
+
 /// Tunables for the composable pacing engine (ticket 18; see PacingEngine).
 /// The interval for a word is (60 / WPM) × weight; the engine folds the weight
 /// from a pipeline of scorers over precomputed features. Every scorer's
