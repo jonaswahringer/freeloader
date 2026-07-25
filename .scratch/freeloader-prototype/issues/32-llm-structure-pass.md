@@ -1,7 +1,7 @@
 # Prototype: the LLM structure pass — type the blocks the font metadata can't see
 
 Type: prototype (HITL)
-Status: open — frontier
+Status: **claimed** 2026-07-26 — in progress
 Blocked by: —
 
 ## Question
