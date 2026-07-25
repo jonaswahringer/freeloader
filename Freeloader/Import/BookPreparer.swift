@@ -30,7 +30,7 @@ import SwiftUI
 ///
 /// The charted scope listed a separate `WordFeatureStore` warm before
 /// typesetting. It is not here, and deliberately: ticket 25 landed
-/// meaning-weighted emphasis, so `Bionic.emphasis` now pulls per-word features
+/// meaning-weighted emphasis, so `Bionic.wordEmphases` now pulls per-word features
 /// during the bionic build itself. A preceding warm pass would walk every
 /// token of the chapter a second time to fill a cache the very next stage
 /// fills anyway — a stage that exists only to pad the bar. `typesetting`

@@ -78,6 +78,11 @@ struct WordPacingContext: Sendable {
     /// listing (ticket 20). 0 for ordinary words. Wall-clock, not weight, so it
     /// survives high WPM exactly like the heading dwell.
     var blockEntryDwell: Double = 0
+    /// Ticket 26's clause-attenuated importance — the exact number the word's
+    /// bold ink was spent from. 0 for words that never went through the
+    /// emphasis pass (synthetic headings, code lines), which is why
+    /// `DifficultyScorer` falls back rather than trusting it blindly.
+    var salience: Double = 0
 
     /// A word that carries no reading cost and no boundary — a candidate for
     /// grouping into a quick sweep ("of the", "in a").
@@ -134,15 +139,23 @@ struct DifficultyScorer: PacingScorer {
     let name = "difficulty"
     func contribution(for ctx: WordPacingContext) -> PacingContribution {
         guard PacingTunables.difficultyStrength > 0 else { return .none }
-        let importance = Self.importance(of: ctx.features)
         return PacingContribution(
-            addedWeight: PacingTunables.difficultyStrength * importance
+            addedWeight: PacingTunables.difficultyStrength * Self.importance(of: ctx)
         )
     }
 
-    /// 0 (effortless) … 1 (costly). The curve itself lives on `WordFeatures`
-    /// (ticket 25) so pacing and bold length can never drift apart; only the
-    /// floor is ours to tune.
+    /// 0 (effortless) … 1 (costly).
+    ///
+    /// Prefers the salience the emphasis pass already settled (ticket 26), so a
+    /// word the page tells the reader to skim is also *paced* as skimmable —
+    /// one importance source, two signals. Words that never went through that
+    /// pass carry 0 and fall back to the isolated per-word curve.
+    static func importance(of ctx: WordPacingContext) -> Double {
+        ctx.salience > 0 ? ctx.salience : importance(of: ctx.features)
+    }
+
+    /// The isolated curve, which lives on `WordFeatures` (ticket 25) so pacing
+    /// and bold length can never drift apart; only the floor is ours to tune.
     static func importance(of f: WordFeatures) -> Double {
         f.importance(floor: PacingTunables.functionWordFloor)
     }

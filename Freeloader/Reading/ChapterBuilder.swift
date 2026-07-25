@@ -58,6 +58,9 @@ enum Bionic {
         var wordRanges: [Range<Int>] = []
         var offset = 0
         let words = paragraph.split(separator: " ", omittingEmptySubsequences: false)
+        // Ticket 26: settled for the paragraph in one pass, because a word's
+        // bold length depends on the clause it sits in.
+        let emphases = wordEmphases(for: words)
         wordRanges.reserveCapacity(words.count)
         for (i, word) in words.enumerated() {
             if i > 0 {
@@ -70,11 +73,12 @@ enum Bionic {
             let count = word.count
             wordRanges.append(offset..<(offset + count))
             result += bionicWord(
-                String(word), size: size, ink: ink, faded: faded, italic: italic
+                String(word), emphasis: emphases[i],
+                size: size, ink: ink, faded: faded, italic: italic
             )
             offset += count
         }
-        return BuiltParagraph(text: result, wordRanges: wordRanges)
+        return BuiltParagraph(text: result, wordRanges: wordRanges, emphases: emphases)
     }
 
     /// Builds one verbatim code line as a SINGLE monospaced word (ticket 20):
@@ -93,56 +97,165 @@ enum Bionic {
         var attr = AttributedString(text)
         attr.font = .system(size: size * 0.92, design: .monospaced)
         attr.foregroundColor = faded
-        return BuiltParagraph(text: attr, wordRanges: [0..<text.count])
+        // No bold anchor at all, so the measurer must not put one back.
+        return BuiltParagraph(
+            text: attr, wordRanges: [0..<text.count],
+            emphases: [WordEmphasis(boldCount: 0, headInk: 1, salience: 0)]
+        )
     }
 
     /// Where a word's bold anchor ends and how strongly it is inked.
     ///
     /// The renderer and the CoreText measurer in `ChapterLayoutEngine.build`
     /// MUST agree on `boldEnd` or drawn glyphs drift out of their measured
-    /// frames, so both go through this one function. It is a pure function of
-    /// the token — `WordFeatures` is cached per word *type* — which is what
-    /// keeps the layout engine's raw-string `widthCache` key valid.
+    /// frames. Until ticket 26 that was guaranteed by emphasis being a pure
+    /// function of the token, which let the measurer re-derive it from the
+    /// bare word and cache widths under a raw-string key.
+    ///
+    /// Phrase salience broke that: the same word now bolds differently
+    /// depending on the clause around it, so a raw-string width cache would
+    /// hand the second "the" on a page the first one's width. The fix is to
+    /// stop re-deriving — `boldCount` travels with the word in
+    /// `BuiltParagraph.emphases`, and the measurer keys its cache on
+    /// `(word, boldCount)`. There is now exactly one place that decides bold
+    /// length, which is a stronger guarantee than the old two-sites-agree rule.
     ///
     /// `headInk` is renderer-only: ink does not change glyph widths, so it is
     /// free to vary without the measurer knowing.
-    struct WordEmphasis {
-        let boldEnd: String.Index
+    struct WordEmphasis: Sendable {
+        /// Characters in the bold head.
+        ///
+        /// Deliberately an offset and not a `String.Index`: this value is
+        /// settled against one String and then used to slice *other* String
+        /// instances holding the same word (the renderer's, the measurer's).
+        /// Swift indices are only valid for the collection that produced them
+        /// — equal contents happen to make them interchangeable today, but a
+        /// `Substring` of a larger string carries offsets into that larger
+        /// string and would slice at wildly wrong positions, or trap.
+        let boldCount: Int
         let headInk: Double
+        /// The importance actually spent on this word, after clause
+        /// attenuation. Carried so pacing can read the same number the ink
+        /// does (ticket 26 decision 5) rather than recomputing an isolated one.
+        let salience: Double
     }
 
-    static func emphasis(of word: String) -> WordEmphasis {
-        // Counted off the RAW token (not the normalized form) so the walk below
-        // and the layout engine's cache key describe the same string.
-        let letters = word.unicodeScalars.filter {
-            CharacterSet.alphanumerics.contains($0)
-        }.count
-        guard letters > 0 else {
-            return WordEmphasis(boldEnd: word.startIndex, headInk: 1)
-        }
+    /// Everything the emphasis curve needs about one word, gathered once so a
+    /// paragraph's two passes (score, then settle) share a single feature
+    /// lookup per word.
+    private struct WordInk {
+        let word: String
+        let letters: Int
+        let features: WordFeatures
+        /// Ticket 25's score for the word in isolation, before its clause has
+        /// a say.
+        let isolated: Double
+    }
 
-        let k: Int
-        let headInk: Double
-        if EmphasisTunables.meaningWeighted {
-            let features = WordFeatureStore.shared.features(for: word)
-            let importance = features.importance(floor: EmphasisTunables.importanceFloor)
-            k = snapped(
-                EmphasisTunables.boldLetters(letters: letters, importance: importance),
-                letters: letters, breaks: features.syllableBreaks, word: word
+    /// Resolves the bold anchor of every word in one paragraph.
+    ///
+    /// Paragraph-at-a-time rather than word-at-a-time because ticket 26's
+    /// clause peak is not knowable until every word in the clause has been
+    /// scored — a word's emphasis is no longer a property of the word alone.
+    static func wordEmphases(for words: [Substring]) -> [WordEmphasis] {
+        guard EmphasisTunables.meaningWeighted else {
+            // Ticket 04's flat table: no features, no clause, no attenuation.
+            return words.map { word in
+                let text = String(word)
+                let letters = significantLetters(in: text)
+                return settle(
+                    word: text, boldLetters: prefixCount(letters: letters),
+                    headInk: 1, salience: 1
+                )
+            }
+        }
+        let inks = words.map { word -> WordInk in
+            let text = String(word)
+            let features = WordFeatureStore.shared.features(for: text)
+            return WordInk(
+                word: text,
+                letters: significantLetters(in: text),
+                features: features,
+                isolated: features.importance(floor: EmphasisTunables.importanceFloor)
             )
-            headInk = EmphasisTunables.headInk(importance: importance)
-        } else {
-            k = prefixCount(letters: letters)
-            headInk = 1
         }
+        let saliences = clauseSaliences(of: inks)
+        return zip(inks, saliences).map { ink, salience in
+            guard ink.letters > 0 else {
+                return settle(word: ink.word, boldLetters: 0, headInk: 1, salience: salience)
+            }
+            return settle(
+                word: ink.word,
+                boldLetters: snapped(
+                    EmphasisTunables.boldLetters(letters: ink.letters, importance: salience),
+                    letters: ink.letters, breaks: ink.features.syllableBreaks, word: ink.word
+                ),
+                headInk: EmphasisTunables.headInk(importance: salience),
+                salience: salience
+            )
+        }
+    }
 
-        var boldEnd = word.startIndex
-        var seen = 0
-        for idx in word.indices {
-            if word[idx].isLetter || word[idx].isNumber { seen += 1 }
-            if seen == k { boldEnd = word.index(after: idx); break }
+    /// Ticket 26: attenuate each word by how far it falls short of the best
+    /// word in its own clause, so filler recedes and the word carrying the
+    /// clause keeps the ink ticket 25 gave it.
+    ///
+    /// Clauses end on punctuation, at the paragraph's end, or after
+    /// `phraseMaxWords`. The cap matters: without it a long unpunctuated
+    /// sentence collapses onto one anchor and reads starved.
+    private static func clauseSaliences(of inks: [WordInk]) -> [Double] {
+        var result = inks.map(\.isolated)
+        guard EmphasisTunables.phraseSalience, !inks.isEmpty else { return result }
+        var start = 0
+        for i in inks.indices {
+            let clauseLength = i - start + 1
+            let ends = i == inks.count - 1
+                || PacingClassifier.punctuation(of: inks[i].word) != .none
+                || clauseLength >= EmphasisTunables.phraseMaxWords
+            guard ends else { continue }
+            // Wordless tokens (a stray dash, a lone bracket) neither win a
+            // clause nor get attenuated — they have no ink to spend either way.
+            let scored = (start...i).filter { inks[$0].letters > 0 }
+            if let peak = scored.map({ inks[$0].isolated }).max() {
+                for j in scored {
+                    result[j] = EmphasisTunables.salience(
+                        importance: inks[j].isolated, peak: peak
+                    )
+                }
+            }
+            start = i + 1
         }
-        return WordEmphasis(boldEnd: boldEnd, headInk: headInk)
+        return result
+    }
+
+    /// Significant characters, counted off the RAW token (not the normalized
+    /// form) so the walk in `settle` describes the same string.
+    private static func significantLetters(in word: String) -> Int {
+        word.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+    }
+
+    /// Walks `boldLetters` significant characters into the word to find how
+    /// many characters the bold run covers.
+    private static func settle(
+        word: String, boldLetters k: Int, headInk: Double, salience: Double
+    ) -> WordEmphasis {
+        var boldCount = 0
+        if k > 0 {
+            var seen = 0
+            for (offset, character) in word.enumerated() {
+                if character.isLetter || character.isNumber { seen += 1 }
+                if seen == k { boldCount = offset + 1; break }
+            }
+        }
+        return WordEmphasis(boldCount: boldCount, headInk: headInk, salience: salience)
+    }
+
+    /// Where the bold head ends inside `word`. The one place an offset is
+    /// turned back into an index, always against the string being sliced.
+    static func boldEnd(of word: String, emphasis: WordEmphasis) -> String.Index {
+        word.index(
+            word.startIndex, offsetBy: emphasis.boldCount, limitedBy: word.endIndex
+        ) ?? word.endIndex
     }
 
     /// Nudges the bold boundary onto the nearest permitted hyphenation break so
@@ -169,17 +282,12 @@ enum Bionic {
         return min(max(best, EmphasisTunables.minimumBoldLetters), letters)
     }
 
-    /// Index just past the bold prefix of `word` — the measurer's entry point.
-    static func boldPrefixEnd(of word: String) -> String.Index {
-        emphasis(of: word).boldEnd
-    }
-
     private static func bionicWord(
-        _ word: String, size: CGFloat, ink: Color, faded: Color, italic: Bool = false
+        _ word: String, emphasis: WordEmphasis,
+        size: CGFloat, ink: Color, faded: Color, italic: Bool = false
     ) -> AttributedString {
-        let emphasis = emphasis(of: word)
-
-        var head = AttributedString(String(word[word.startIndex..<emphasis.boldEnd]))
+        let split = boldEnd(of: word, emphasis: emphasis)
+        var head = AttributedString(String(word[word.startIndex..<split]))
         head.font = italicized(.system(size: size, weight: .bold, design: .serif), italic)
         // Low-meaning words give up ink as well as length: a 1-of-2-letter bold
         // prefix on "of" is still half the word, so length alone can never make
@@ -187,7 +295,7 @@ enum Bionic {
         head.foregroundColor = emphasis.headInk >= 1
             ? ink : ink.opacity(emphasis.headInk)
 
-        var tail = AttributedString(String(word[emphasis.boldEnd...]))
+        var tail = AttributedString(String(word[split...]))
         tail.font = italicized(.system(size: size, weight: .regular, design: .serif), italic)
         tail.foregroundColor = faded
 
@@ -262,6 +370,13 @@ struct BuiltParagraph: Sendable, Identifiable {
     /// Character offsets of each word inside `text` (gaps are 1 char).
     /// Used by the pacing cursor (ticket 05) to highlight without rebuilding.
     let wordRanges: [Range<Int>]
+    /// The settled bold anchor of each word, parallel to `wordRanges`.
+    ///
+    /// Ticket 26 made emphasis depend on the surrounding clause, so it can no
+    /// longer be re-derived from a word in isolation. It is decided once here
+    /// and carried, which is what lets `ChapterLayoutEngine` measure the exact
+    /// split that was drawn — see `Bionic.WordEmphasis`.
+    let emphases: [Bionic.WordEmphasis]
 
     /// Returns `text` with one word's background set — the amber cursor.
     func highlighting(wordIndex: Int, color: Color) -> AttributedString {

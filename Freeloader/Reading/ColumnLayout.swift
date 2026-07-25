@@ -115,6 +115,63 @@ enum EmphasisTunables {
         let t = (importance - importanceFloor) / (fullInkImportance - importanceFloor)
         return minimumHeadInk + (1 - minimumHeadInk) * min(max(t, 0), 1)
     }
+
+    // MARK: Phrase-level salience (ticket 26)
+
+    /// Ticket 25 scores each word in isolation, so a clause of middling words
+    /// all bold middlingly and the reader gets no help picking the one that
+    /// carries it. This attenuates each word by how far it falls short of the
+    /// *best* word in its own clause, which is the reader's actual ask: "First
+    /// we start with backpropagation" should spend its ink on one word.
+    ///
+    /// The rule only ever REMOVES ink — a word's salience can never exceed the
+    /// importance ticket 25 already gave it (`rel <= 1`, so `pow(rel, c) <= 1`
+    /// for `c >= 0`). That is deliberate and load-bearing: it means the page
+    /// can only get calmer than the 32.2% ticket 25 measured, never shoutier,
+    /// and it is why no new visual channel is needed — an attenuated word is
+    /// rendered exactly like the function words ticket 25 already quietened,
+    /// through the same `boldLetters`/`headInk` curves. Nothing composes on
+    /// top of the magnifier or the amber sweep that did not already. Verified
+    /// over 94,335 real tokens: zero words gained bold length or ink.
+    ///
+    /// Measured caveat worth knowing before tuning this: ticket 25 ALREADY
+    /// gave the clause winner ~2.97× the mean loser's ink, simply by scoring
+    /// rarity. The clause rule takes that to 3.40×. It sharpens an effect that
+    /// mostly already existed rather than creating one, and what caps it is
+    /// not this curve but `minimumBoldLetters`/`minimumHeadInk` — a loser
+    /// already sits at ~1.0 bold letters, so there is nowhere further down to
+    /// go. Those two floors are the lever if the taste pass wants more.
+    static let phraseSalience = true
+    /// How hard a clause's losers recede. 0 disables the rule and reproduces
+    /// ticket 25 exactly (`pow(x, 0) == 1`) — which is what makes this safe to
+    /// hand ticket 29's switcher as a third arm. 1.0 attenuates a word in
+    /// linear proportion to its shortfall from the clause peak; higher values
+    /// approach winner-take-all.
+    ///
+    /// 0.5 is the measured knee, not a taste guess. Swept over the same 94,335
+    /// real tokens ticket 25 used, winner-to-loser ink and the share of tokens
+    /// pinned at the floor go:
+    ///
+    ///     contrast   0.0    0.5    0.75   1.0    2.0
+    ///     ratio      2.97×  3.40×  3.56×  3.66×  3.85×
+    ///     at floor   47.7%  52.9%  57.1%  61.4%  72.0%
+    ///
+    /// Past 0.5 the ratio crawls while the floor crowds, which is the whole
+    /// case for stopping here: a page where three quarters of the words are
+    /// pinned at the same minimum has stopped ranking anything.
+    static let phraseContrast = 0.5
+    /// Longest run of words treated as one clause when punctuation does not
+    /// arrive. Without a cap a 30-word sentence gets a single winner and reads
+    /// starved; the cap gives long sentences more than one anchor.
+    static let phraseMaxWords = 12
+
+    /// Attenuates one word's importance toward the floor by its shortfall from
+    /// `peak`, the highest importance in its clause.
+    static func salience(importance: Double, peak: Double) -> Double {
+        guard phraseSalience, phraseContrast > 0, peak > 0 else { return importance }
+        let relative = min(importance / peak, 1)
+        return max(importanceFloor, importance * pow(relative, phraseContrast))
+    }
 }
 
 /// Tunables for the composable pacing engine (ticket 18; see PacingEngine).
@@ -631,20 +688,35 @@ actor ChapterLayoutEngine {
         ))
         let gap = spaceWidth + spec.extraKern
 
-        var widthCache: [String: CGFloat] = [:]
-        func measure(_ word: String) -> CGFloat {
-            if let w = widthCache[word] { return w }
+        // Keyed on the bold split as well as the word: ticket 26 lets the same
+        // word bold differently in different clauses, so a bare-string key
+        // would hand the second "the" on a page the first one's width and
+        // drift every glyph after it out of its frame.
+        struct WidthKey: Hashable {
+            let word: String
+            let boldCount: Int
+        }
+        var widthCache: [WidthKey: CGFloat] = [:]
+        func measure(_ word: String, boldCount: Int) -> CGFloat {
+            let key = WidthKey(word: word, boldCount: boldCount)
+            if let w = widthCache[key] { return w }
             let attr = NSMutableAttributedString(
                 string: word,
                 attributes: [.font: regular]
             )
-            let boldEnd = Bionic.boldPrefixEnd(of: word)
-            let boldRange = NSRange(word.startIndex..<boldEnd, in: word)
-            if boldRange.length > 0 {
-                attr.addAttribute(.font, value: bold, range: boldRange)
+            // The split the renderer actually drew, carried from the build pass
+            // rather than re-derived — see `Bionic.WordEmphasis`.
+            if boldCount > 0,
+               let boldEnd = word.index(
+                   word.startIndex, offsetBy: boldCount, limitedBy: word.endIndex
+               ) {
+                let boldRange = NSRange(word.startIndex..<boldEnd, in: word)
+                if boldRange.length > 0 {
+                    attr.addAttribute(.font, value: bold, range: boldRange)
+                }
             }
             let w = lineWidth(attr)
-            widthCache[word] = w
+            widthCache[key] = w
             return w
         }
 
@@ -668,9 +740,13 @@ actor ChapterLayoutEngine {
         // (grouping needs neighbor context, boundaries need lookahead).
         // `headingLevel` is non-nil for the synthetic heading words (ticket 17);
         // `entryDwell` is the wall-clock block-entry beat (ticket 20).
+        // `salience` is ticket 26's clause-attenuated importance — the same
+        // number the bold ink was spent from, so pacing and emphasis cannot
+        // disagree about which word carries a clause (ticket 26 decision 5).
+        // Nothing reads it while `PacingTunables.difficultyStrength` is 0.
         var pacingInputs: [(
             features: WordFeatures, punct: PunctuationClass,
-            paraEnd: Bool, headingLevel: Int?, entryDwell: Double
+            paraEnd: Bool, headingLevel: Int?, entryDwell: Double, salience: Double
         )] = []
         var blocks: [LayoutBlock] = []
         var decorations: [LayoutDecoration] = []
@@ -697,7 +773,7 @@ actor ChapterLayoutEngine {
             ))
             pacingInputs.append((
                 features: .neutral, punct: .none, paraEnd: false,
-                headingLevel: level, entryDwell: 0
+                headingLevel: level, entryDwell: 0, salience: 0
             ))
             lines.append(LayoutLine(
                 minY: frame.minY, maxY: frame.maxY, wordRange: idx..<(idx + 1)
@@ -722,7 +798,7 @@ actor ChapterLayoutEngine {
             var lineStartWord = words.count
             var firstWord = true
             for (i, slice) in slices.enumerated() {
-                let w = measure(slice.plain)
+                let w = measure(slice.plain, boldCount: slice.boldCount)
                 if x > 0, x + w > width {
                     lines.append(LayoutLine(
                         minY: y, maxY: y + lineHeight,
@@ -743,7 +819,8 @@ actor ChapterLayoutEngine {
                     punct: PacingClassifier.punctuation(of: slice.plain),
                     paraEnd: unitEnd && i == slices.count - 1,
                     headingLevel: nil,
-                    entryDwell: firstWord ? entryDwell : 0
+                    entryDwell: firstWord ? entryDwell : 0,
+                    salience: slice.salience
                 ))
                 firstWord = false
                 x += w + gap
@@ -779,7 +856,8 @@ actor ChapterLayoutEngine {
                     features: .neutral, punct: .none,
                     paraEnd: i == block.items.count - 1,
                     headingLevel: nil,
-                    entryDwell: i == 0 ? PacingTunables.codeEntryDwell : 0
+                    entryDwell: i == 0 ? PacingTunables.codeEntryDwell : 0,
+                    salience: 0
                 ))
                 lines.append(LayoutLine(
                     minY: y, maxY: y + spec.codeLineHeight,
@@ -976,7 +1054,8 @@ actor ChapterLayoutEngine {
                     boundary: boundary,
                     punctuation: input.punct,
                     isParagraphEnd: input.paraEnd,
-                    blockEntryDwell: input.entryDwell
+                    blockEntryDwell: input.entryDwell,
+                    salience: input.salience
                 )
             }
             let pacings = PacingEngine.standard.resolveChapter(contexts)
@@ -996,15 +1075,24 @@ actor ChapterLayoutEngine {
 
     /// Splits a built paragraph into (attributed, plain) word pairs using the
     /// word ranges ticket 12 recorded — no re-attribution, just slicing.
-    private static func wordSlices(
-        of paragraph: BuiltParagraph
-    ) -> [(text: AttributedString, plain: String)] {
-        var result: [(AttributedString, String)] = []
+    /// One laid-out word: its drawn text, its plain form, and the bold split
+    /// `ChapterBuilder` already settled on. `boldCount` and `salience` ride
+    /// along (ticket 26) because neither can be recovered from `plain` alone
+    /// once emphasis depends on the clause.
+    private struct WordSlice {
+        let text: AttributedString
+        let plain: String
+        let boldCount: Int
+        let salience: Double
+    }
+
+    private static func wordSlices(of paragraph: BuiltParagraph) -> [WordSlice] {
+        var result: [WordSlice] = []
         result.reserveCapacity(paragraph.wordRanges.count)
         let chars = paragraph.text.characters
         var cursor = chars.startIndex
         var cursorOffset = 0
-        for range in paragraph.wordRanges {
+        for (i, range) in paragraph.wordRanges.enumerated() {
             guard range.count > 0 else { continue }
             guard let start = chars.index(
                 cursor, offsetBy: range.lowerBound - cursorOffset, limitedBy: chars.endIndex
@@ -1014,7 +1102,16 @@ actor ChapterLayoutEngine {
             cursor = start
             cursorOffset = range.lowerBound
             let sub = AttributedString(paragraph.text[start..<end])
-            result.append((sub, String(chars[start..<end])))
+            // `emphases` is built parallel to `wordRanges`, so it is indexed by
+            // the range's position, NOT by how many slices have been emitted —
+            // empty ranges are skipped above.
+            let emphasis = paragraph.emphases.indices.contains(i)
+                ? paragraph.emphases[i] : nil
+            result.append(WordSlice(
+                text: sub, plain: String(chars[start..<end]),
+                boldCount: emphasis?.boldCount ?? 0,
+                salience: emphasis?.salience ?? 0
+            ))
         }
         return result
     }
