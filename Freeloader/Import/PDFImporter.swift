@@ -3,15 +3,32 @@ import SwiftData
 
 enum PDFImporter {
     /// Extract + structure off the main actor, then populate SwiftData models.
+    ///
+    /// Ticket 27 broke the single opaque `Task.detached` into named stages and
+    /// gave it a `report` hook. The phases were always distinct — they just had
+    /// no way to say so, which is why import could only ever be a spinner with
+    /// no idea how far along it was. `report` is called from a background
+    /// thread; `BookPreparer` is responsible for hopping to the main actor.
     @MainActor
-    static func importPDF(at url: URL, into context: ModelContext) async throws -> Book {
+    static func importPDF(
+        at url: URL,
+        into context: ModelContext,
+        report: @escaping @Sendable (PreparationStage) -> Void = { _ in }
+    ) async throws -> Book {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
         let imported = try await Task.detached(priority: .userInitiated) {
+            report(.reading)
             let doc = try PDFExtraction.extract(url: url)
+            try Task.checkCancellation()
+
+            report(.structuring)
             let structured = PDFExtraction.structure(doc, fallbackTitle: fallbackTitle)
+            try Task.checkCancellation()
+
+            report(.cover)
             // Ticket 24: the only moment the source PDF is reachable — the
             // security scope closes when this function returns and only the
             // file's *name* is stored. Nil is the ordinary outcome (page 1
@@ -19,6 +36,9 @@ enum PDFImporter {
             return (structured, CoverExtraction.coverPNG(url: url))
         }.value
         let structured = imported.0
+
+        try Task.checkCancellation()
+        report(.saving)
 
         let book = Book(
             title: structured.title,

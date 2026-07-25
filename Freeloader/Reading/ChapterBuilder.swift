@@ -141,18 +141,44 @@ struct ChapterSource: Sendable, Equatable {
     struct Section: Sendable, Equatable {
         let title: String?
         /// Typed content blocks (ticket 20). The reading path builds from these
-        /// directly. `text` is retained as the flattened fallback (see below).
+        /// directly.
         let blocks: [ContentBlock]
-        /// Flat-text fallback: used by the LLM context path (ContextAssembler,
-        /// which intentionally still wants prose) and by ChapterBuilder ONLY as
-        /// a defensive fallback when `blocks` is empty — a section from a
-        /// pre-blocks (legacy) import whose typed structure was never extracted.
-        let text: String
+        /// Flat-text fallback, populated ONLY when `blocks` is empty — a
+        /// section from a pre-blocks (legacy) import whose typed structure was
+        /// never extracted. `ChapterBuilder.builtBlocks` is its only reader.
+        ///
+        /// Ticket 27: this used to be filled unconditionally from
+        /// `BookSection.text`, so opening any chapter flattened every one of
+        /// its sections into a fresh string that a modern book then never
+        /// read. The word count that the *other* callers actually wanted now
+        /// comes from `wordCount` instead, counted in place.
+        let legacyText: String
+        /// Body words in this section, matching what `flatten` would yield.
+        /// Cheap enough to take on the main thread at snapshot time.
+        let wordCount: Int
 
-        init(title: String?, blocks: [ContentBlock], text: String) {
+        init(title: String?, blocks: [ContentBlock], legacyText: String = "", wordCount: Int) {
             self.title = title
             self.blocks = blocks
-            self.text = text
+            self.legacyText = legacyText
+            self.wordCount = wordCount
+        }
+
+        /// Snapshot of a stored section: typed blocks when it has them,
+        /// otherwise the flat legacy text (and its count) as a fallback.
+        init(title: String?, blocks: [ContentBlock], legacyTextIfNeeded: @autoclosure () -> String) {
+            if blocks.isEmpty {
+                let text = legacyTextIfNeeded()
+                self.init(
+                    title: title, blocks: blocks, legacyText: text,
+                    wordCount: approxWordCount(text)
+                )
+            } else {
+                self.init(
+                    title: title, blocks: blocks,
+                    wordCount: ContentBlock.approxWordCount(blocks)
+                )
+            }
         }
     }
 
@@ -304,7 +330,7 @@ actor ChapterBuilder {
         for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme
     ) -> [BuiltBlock] {
         guard !section.blocks.isEmpty else {
-            let paragraphs = section.text
+            let paragraphs = section.legacyText
                 .components(separatedBy: "\n\n")
                 .filter { !$0.isEmpty }
                 .map { BuiltItem(

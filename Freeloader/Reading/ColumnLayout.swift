@@ -427,6 +427,57 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var codeLineHeight: CGFloat { (fontSize * 0.92) * 1.5 }
 }
 
+extension ColumnLayoutSpec {
+    /// Widest the column ever gets, however large the window.
+    static let maxColumnWidth: CGFloat = 720
+
+    /// THE derivation of a spec from the three things that vary (ticket 27).
+    ///
+    /// This used to live inline in `ReadingView.layoutSpec`, which was fine
+    /// while the reading view was the only thing that laid a chapter out. It
+    /// no longer is: `BookPreparer` warms a chapter *before* any view exists,
+    /// and a warm keyed on even a slightly different width is worse than no
+    /// warm at all — the reader waits for a layout that then misses the cache.
+    /// One function, both callers.
+    init(fontSize: CGFloat, pageWidth: CGFloat, dark: Bool) {
+        self.init(
+            fontSize: fontSize,
+            columnWidth: min(fontSize * 34, Self.maxColumnWidth, pageWidth).rounded(),
+            dark: dark
+        )
+    }
+}
+
+/// The last width the reading surface was measured at, remembered across
+/// launches (ticket 27).
+///
+/// This is a **cache hint, not a preference**: nothing shows it, nothing lets
+/// you set it, and being wrong costs exactly one cache miss (the reader gets
+/// today's fade-in). It lives in `UserDefaults` beside `ClaudeBinaryPath`
+/// rather than in the store, precisely because it is not a setting and not
+/// per-book — it describes the window, which the reader may resize between
+/// any two sessions. Type size, which *is* a per-book preference, went the
+/// other way onto `ReadingPosition` next to `wordsPerMinute`.
+enum ReadingViewportMemory {
+    private static let widthKey = "ReadingViewportWidth"
+
+    /// nil until the reader has opened a book once on this machine — the
+    /// first import of a fresh install therefore can't pre-warm the layout
+    /// (it still pre-warms the build, which is the expensive half).
+    static var pageWidth: CGFloat? {
+        let stored = UserDefaults.standard.double(forKey: widthKey)
+        return stored > 60 ? CGFloat(stored) : nil
+    }
+
+    static func remember(pageWidth: CGFloat) {
+        guard pageWidth > 60 else { return }
+        // Only rewrite on a real change; this is called from a geometry
+        // callback that fires on every live resize frame.
+        if let current = Self.pageWidth, abs(current - pageWidth) < 1 { return }
+        UserDefaults.standard.set(Double(pageWidth), forKey: widthKey)
+    }
+}
+
 // MARK: - Layout engine actor
 
 actor ChapterLayoutEngine {

@@ -105,14 +105,24 @@ final class ReadingPosition {
     var sectionIndex: Int
     var wordIndex: Int
     var wordsPerMinute: Int
+    /// Type size the reader last used in this book (ticket 27).
+    ///
+    /// Was `@State ... = 25` in `ReadingView` and therefore silently reset on
+    /// every open — a plain bug, and also what made pre-warming impossible:
+    /// `ColumnLayoutSpec` is keyed on font size, so nothing can lay a chapter
+    /// out before the view exists unless the size is knowable ahead of it.
+    /// Per-book, following the `wordsPerMinute` precedent. Optional so
+    /// existing stores migrate; nil means "never chosen" → 25.
+    var fontSize: Double?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = 250, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = 250, fontSize: Double? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
         self.wordsPerMinute = wordsPerMinute
+        self.fontSize = fontSize
         self.updatedAt = updatedAt
     }
 }

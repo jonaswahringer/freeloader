@@ -76,6 +76,13 @@ struct LibraryView: View {
                 // feature existed (or left incomplete by a quit mid-generation).
                 WikiGenerator.shared.scan(books: books)
                 classifySubjects()
+                // Ticket 27: the build/layout caches are empty at launch, so
+                // the one book the reader is overwhelmingly likely to open
+                // would otherwise pay the full cold cost. Warming it while
+                // they look at the shelf is the relaunch half of "prepare
+                // before the reading view opens" — and it needs no persisted
+                // cache, only the head start.
+                if let hero { BookPreparer.shared.warmHero(hero) }
             }
             .onChange(of: wikiTick) {
                 // A book's notes just grew — that may be the first moment
@@ -544,6 +551,8 @@ struct LibraryView: View {
     }
 
     private func delete(_ book: Book) {
+        // Stop any in-flight preparation before the models go away.
+        BookPreparer.shared.cancel(bookID: book.persistentModelID)
         if let wikiID = book.wikiID { BookWiki.remove(wikiID: wikiID) }
         CoverImageCache.shared.forget(book)
         context.delete(book)
@@ -554,11 +563,17 @@ struct LibraryView: View {
         importingName = url.deletingPathExtension().lastPathComponent
         Task {
             defer { importingName = nil }
-            do {
-                let book = try await PDFImporter.importPDF(at: url, into: context)
+            // Ticket 27: `importAndPrepare` returns once the book is persisted
+            // and keeps typesetting chapter 1 in the background, so wiki
+            // generation — a separate, minutes-long, non-blocking lane — is
+            // kicked off here rather than waiting behind the readiness bar.
+            switch await BookPreparer.shared.importAndPrepare(url: url, into: context) {
+            case .success(let book):
                 WikiGenerator.shared.ensureWiki(for: book)
                 SubjectClassifier.shared.ensureSubject(for: book)
-            } catch {
+            case .failure(is CancellationError):
+                break
+            case .failure(let error):
                 importError = error.localizedDescription
             }
         }

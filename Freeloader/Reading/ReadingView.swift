@@ -161,10 +161,31 @@ enum SampleChapter {
         title: "The Shape of Attention",
         sections: [
             ChapterSource.Section(
-                title: nil, blocks: blocks, text: ContentBlock.flatten(blocks)
+                title: nil, blocks: blocks,
+                wordCount: ContentBlock.approxWordCount(blocks)
             )
         ]
     )
+}
+
+/// Type size, which is per-book state rather than a global preference
+/// (ticket 27 — it follows `wordsPerMinute` onto `ReadingPosition`).
+enum ReadingTypeTunables {
+    static let range: ClosedRange<CGFloat> = 15...27
+    /// Used when a book has never had a size chosen — ticket 04's approved
+    /// default.
+    static let defaultSize: CGFloat = 25
+
+    /// The size the reading view will open `book` at. `BookPreparer` calls
+    /// this too, so the size a chapter is warmed at is by construction the
+    /// size the view then asks for. Clamped so a stale stored value can't
+    /// produce an unrenderable column.
+    @MainActor
+    static func size(for book: Book?) -> CGFloat {
+        let saved = book?.readingPosition?.fontSize.map { CGFloat($0) }
+        let size = saved ?? defaultSize
+        return min(max(size, range.lowerBound), range.upperBound)
+    }
 }
 
 // MARK: - Reading view
@@ -174,7 +195,8 @@ struct ReadingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
 
-    @State private var fontSize: CGFloat = 25
+    /// Seeded per book in `init` — see the note there.
+    @State private var fontSize: CGFloat
     @State private var showTypeControls = false
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
@@ -279,6 +301,19 @@ struct ReadingView: View {
 
     var book: Book?
 
+    /// Ticket 27: the type size is seeded HERE rather than in `restore()`,
+    /// and that timing is the whole point. `layoutSpec` is keyed on font
+    /// size, so a view that starts at 25 and corrects itself in `.onAppear`
+    /// would fire its first layout request at the wrong size — building and
+    /// laying out the chapter once at 25, throwing it away, and missing the
+    /// chapter `BookPreparer` warmed. Seeding at construction means the first
+    /// request is already the right one.
+    init(book: Book? = nil, resumeAnswered: Bool = false) {
+        self.book = book
+        self.resumeAnswered = resumeAnswered
+        _fontSize = State(initialValue: ReadingTypeTunables.size(for: book))
+    }
+
     /// Ticket 24: the shelf's hero card already asked "continue?" and the
     /// reader already said yes, so asking again here would be the same
     /// question twice in three seconds. When true, `restore()` lands the saved
@@ -296,19 +331,13 @@ struct ReadingView: View {
 
     /// Cheap value snapshot of the chapter at `index` (main thread; no text
     /// processing — splitting/attributing happens in ChapterBuilder).
+    ///
+    /// Shares `ChapterSource.snapshot` with `BookPreparer` so a pre-warmed
+    /// chapter and the one asked for here are the same value, and therefore
+    /// the same cache key (ticket 27).
     private func source(at index: Int) -> ChapterSource? {
         guard let book else { return index == 0 ? SampleChapter.source : nil }
-        let chapters = sortedChapters
-        guard chapters.indices.contains(index) else { return nil }
-        let ch = chapters[index]
-        return ChapterSource(
-            id: "\(String(describing: ch.persistentModelID))",
-            kicker: book.title,
-            title: ch.title,
-            sections: ch.sections
-                .sorted { $0.index < $1.index }
-                .map { ChapterSource.Section(title: $0.title, blocks: $0.blocks, text: $0.text) }
-        )
+        return ChapterSource.snapshot(book: book, chapterIndex: index)
     }
 
     /// Cheap per-body-eval metadata (no section text access — SwiftData
@@ -339,9 +368,7 @@ struct ReadingView: View {
     private var layoutSpec: ColumnLayoutSpec? {
         guard pageArea.width > 60, pageArea.height > 120 else { return nil }
         return ColumnLayoutSpec(
-            fontSize: fontSize,
-            columnWidth: min(fontSize * 34, 720, pageArea.width).rounded(),
-            dark: scheme == .dark
+            fontSize: fontSize, pageWidth: pageArea.width, dark: scheme == .dark
         )
     }
 
@@ -374,6 +401,8 @@ struct ReadingView: View {
                         proxy.size
                     } action: { size in
                         pageArea = size
+                        // Ticket 27: the width the next pre-warm should key on.
+                        ReadingViewportMemory.remember(pageWidth: size.width)
                     }
 
                 bottomBar
@@ -420,6 +449,9 @@ struct ReadingView: View {
         }
         .onChange(of: wpm) {
             book?.readingPosition?.wordsPerMinute = Int(wpm)
+        }
+        .onChange(of: fontSize) {
+            book?.readingPosition?.fontSize = Double(fontSize)
         }
         .task(id: pipelineRequest) { await runPipeline() }
         .task(id: isPlaying) { await playbackLoop() }
@@ -1137,7 +1169,7 @@ struct ReadingView: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 12) {
                     Text("Aa").font(.system(size: 12, design: .serif))
-                    Slider(value: $fontSize, in: 15...27, step: 1)
+                    Slider(value: $fontSize, in: ReadingTypeTunables.range, step: 1)
                         .frame(width: 180)
                     Text("Aa").font(.system(size: 22, design: .serif))
                 }
@@ -1284,7 +1316,10 @@ extension ReadingView {
     /// Context for the no-book sample chapter: excerpt only, nothing
     /// persisted, no wiki on disk.
     private func sampleContext(selection: String) -> AssembledContext {
-        let text = SampleChapter.source.sections.first?.text ?? ""
+        // Flattened on demand: the sample's prose is only ever wanted here,
+        // by the LLM context path (ticket 27 stopped the snapshot from
+        // carrying a flat copy of every section for nobody).
+        let text = ContentBlock.flatten(SampleChapter.blocks)
         return AssembledContext(
             workingDirectory: nil,
             systemPrompt: ContextAssembler.companionRole,
@@ -1744,7 +1779,7 @@ extension ReadingView {
         let sectionIndex = word.sectionIndex
         guard let src = source(at: chapterIndex),
               src.sections.indices.contains(sectionIndex) else { return }
-        let sectionWords = approxWordCount(src.sections[sectionIndex].text)
+        let sectionWords = src.sections[sectionIndex].wordCount
         guard sectionWords >= RetentionTunables.minSectionWords else { return }
         if RetentionTunables.promptOncePerSection,
            book.retentionResults.contains(where: {

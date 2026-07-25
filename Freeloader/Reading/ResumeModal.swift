@@ -48,10 +48,11 @@ func approxWordCount(_ text: String) -> Int {
     return count
 }
 
-/// Total BODY words (headings excluded) in a chapter, estimated from raw
-/// section text — no layout required.
+/// Total BODY words (headings excluded) in a chapter, estimated from the
+/// snapshot's per-section counts — no layout, and since ticket 27 no
+/// whole-chapter string join either.
 func approxTotalBodyWords(_ sections: [ChapterSource.Section]) -> Int {
-    sections.reduce(0) { $0 + approxWordCount($1.text) }
+    sections.reduce(0) { $0 + $1.wordCount }
 }
 
 /// Converts a persisted `wordIndex` — which lives in the LAID-OUT COLUMN's
@@ -73,7 +74,7 @@ func approxBodyWordsBefore(_ wordIndex: Int, in sections: [ChapterSource.Section
             if wordIndex <= column { return body }
             column += 1
         }
-        let words = approxWordCount(section.text)
+        let words = section.wordCount
         if wordIndex <= column + words {
             return body + max(wordIndex - column, 0)
         }

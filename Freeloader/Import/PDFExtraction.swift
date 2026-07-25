@@ -110,6 +110,47 @@ extension ContentBlock {
             }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
+
+    /// Word count over the same tokens `flatten` would emit, WITHOUT building
+    /// the joined string (ticket 27).
+    ///
+    /// `flatten` on a whole book is a large allocation — every section's text
+    /// copied into one buffer — and three callers wanted only a *count* from
+    /// it: the chapter snapshot on the reading path, the resume modal's
+    /// progress estimate, and the wiki's eligibility gate. Counting
+    /// whitespace-delimited runs in place gives the same number for a
+    /// negligible fraction of the cost. Markers and box labels are counted
+    /// because `flatten` includes them, so the two agree.
+    static func approxWordCount(_ blocks: [ContentBlock]) -> Int {
+        var total = 0
+        for block in blocks {
+            if block.kind == .box, let label = block.label {
+                total += wordCount(label)
+            }
+            for item in block.items {
+                if let marker = item.marker,
+                   block.kind == .bulletList || block.kind == .numberedList {
+                    total += wordCount(marker)
+                }
+                total += wordCount(item.text)
+            }
+        }
+        return total
+    }
+
+    private static func wordCount(_ s: String) -> Int {
+        var count = 0
+        var inWord = false
+        for scalar in s.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                count += 1
+            }
+        }
+        return count
+    }
 }
 
 struct StructuredSection {

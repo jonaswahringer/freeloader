@@ -146,17 +146,27 @@ final class WikiGenerator {
             self.bookTitle = book.title
             var eligible = 0
             var pending: [Item] = []
+            // Ticket 27: this used to flatten EVERY chapter of the book into a
+            // joined string on the main actor just to word-count it for the
+            // eligibility gate — including chapters whose wiki was already
+            // complete, i.e. all of them on the common relaunch scan. The
+            // count now comes from `ContentBlock.approxWordCount` in place,
+            // and only a chapter that actually needs generating pays for the
+            // string the prompt will use.
             for chapter in book.chapters.sorted(by: { $0.index < $1.index }) {
-                let text = chapter.sections
-                    .sorted { $0.index < $1.index }
-                    .map(\.text)
-                    .joined(separator: "\n\n")
-                let wordCount = text.split(separator: " ", omittingEmptySubsequences: true).count
+                let sections = chapter.sections.sorted { $0.index < $1.index }
+                let wordCount = sections.reduce(0) {
+                    $0 + ContentBlock.approxWordCount($1.blocks)
+                }
                 guard wordCount >= WikiTuning.minChapterWords else { continue }
                 eligible += 1
-                if !BookWiki.isChapterComplete(wikiID: wikiID, chapterIndex: chapter.index) {
-                    pending.append(Item(index: chapter.index, title: chapter.title, text: text))
-                }
+                guard !BookWiki.isChapterComplete(wikiID: wikiID, chapterIndex: chapter.index)
+                else { continue }
+                pending.append(Item(
+                    index: chapter.index,
+                    title: chapter.title,
+                    text: sections.map(\.text).joined(separator: "\n\n")
+                ))
             }
             self.totalEligible = eligible
             self.pending = pending
