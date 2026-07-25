@@ -1,8 +1,14 @@
 # Prototype: the preparation moment — progress before the first read
 
 Type: **prototype** (HITL)
-Status: open, unclaimed
+Status: **claimed** 2026-07-26 — in progress
 Blocked by: 27 (done 2026-07-26, commit 110d1a8) — unblocked
+
+> **Coordinate with [ticket 32](32-llm-structure-pass.md) (added 2026-07-26).** 32 puts an
+> LLM structure pass *inside* the import path, which can take import from seconds to
+> minutes and adds a stage. Don't calibrate the bar on `StageWeights` from an import that
+> 32 is about to change — check whether 32 has landed, and if not, leave room for a stage
+> whose weight dwarfs the rest.
 
 ## Question
 
