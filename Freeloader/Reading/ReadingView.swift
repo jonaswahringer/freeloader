@@ -492,10 +492,14 @@ struct ReadingView: View {
                 historyButton
             }
         }
-        .onAppear(perform: restore)
+        .onAppear {
+            restore()
+            reportOpenChapter()
+        }
         .onDisappear {
             isPlaying = false
             persistPosition()
+            StructureRefiner.shared.readerClosed()
         }
         .onChange(of: chapterIndex) { oldValue, _ in
             // Ticket 19: an organic chapter switch (Next Chapter / chapter
@@ -514,6 +518,7 @@ struct ReadingView: View {
             windowModel.band = nil
             clearSelection()
             persistPosition()
+            reportOpenChapter()
         }
         .onChange(of: wpm) {
             book?.readingPosition?.wordsPerMinute = Int(wpm)
@@ -941,6 +946,18 @@ struct ReadingView: View {
             chapterTitle: src.title,
             percent: bodyTotal > 0 ? Double(bodyBefore) / Double(bodyTotal) : 0
         )
+    }
+
+    /// Ticket 32: the live "someone is looking at this chapter" signal the
+    /// structure refiner needs, so it never re-lays out the page underneath a
+    /// reader. It used to infer this from the saved `ReadingPosition`, which
+    /// exists from the moment of import — which made the first content chapter
+    /// of every book permanently unwritable, and silently voided the pass on
+    /// the exact chapter it was built for (see `StructureRefiner`). A bookmark
+    /// is not a reader. Turning a page is also what releases a write that was
+    /// held back, so the chapter change reports too.
+    private func reportOpenChapter() {
+        StructureRefiner.shared.readerOpened(book: book, chapter: chapterIndex)
     }
 
     private func persistPosition() {

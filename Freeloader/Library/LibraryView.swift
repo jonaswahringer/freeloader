@@ -75,6 +75,11 @@ struct LibraryView: View {
                 // feature existed (or left incomplete by a quit mid-generation).
                 WikiGenerator.shared.scan(books: books)
                 classifySubjects()
+                // Ticket 32: same reason as the wiki scan, and more urgent —
+                // the structure pass runs for ~10 minutes, so a quit lands
+                // inside it far more often than not, and only this brings the
+                // unfinished book back.
+                StructureRefiner.shared.scan(books: books)
                 // Ticket 27: the build/layout caches are empty at launch, so
                 // the one book the reader is overwhelmingly likely to open
                 // would otherwise pay the full cold cost. Warming it while

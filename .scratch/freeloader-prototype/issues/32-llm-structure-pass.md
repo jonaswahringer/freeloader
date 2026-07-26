@@ -1,7 +1,8 @@
 # Prototype: the LLM structure pass — type the blocks the font metadata can't see
 
 Type: prototype (HITL)
-Status: **closed** 2026-07-26 — done pending taste pass
+Status: **reopened then closed** 2026-07-26 — the first close was wrong; see
+"Reopened" at the bottom. The pass had never written a block in the app.
 Blocked by: —
 
 ## Question
@@ -238,3 +239,107 @@ than of the prompt.
   per-chapter setting demonstrably does better on the one case tested, but the whole book
   has not been re-run at that setting (~11 calls, several minutes, real quota). What the
   true quote count *should* be is unknown — nobody has counted the epigraphs by hand.
+
+---
+
+## Reopened (2026-07-26, same day) — the user saw the epigraph still glued
+
+The user rebuilt, deleted and re-imported the book, opened topic 4, and saw exactly
+the screenshot that opened this ticket: "King Lear 1.4 There's an old(ish) joke…"
+still glued to the joke.
+
+Measured against the live store before touching anything:
+
+```
+ZBOOK.ZSTRUCTUREREFINEDAT = NULL
+"4 Good-Enough Software": [0] paragraph "Striving to better…"
+                          [1] paragraph "King Lear 1.4 There's an old(ish) joke…"
+```
+
+**The pass had never written a single block.** Not "wrote the wrong thing" — never
+wrote. Five defects, each of which alone was enough:
+
+1. **The skip-the-open-chapter guard skipped the first content chapter, always.**
+   `PDFImporter` creates a `ReadingPosition` *at import*, pointing at
+   `firstContentChapterIndex` — 1 for this book, since chapter 0 is Front Matter.
+   `write` skipped `ci == readingPosition.chapterIndex`. Chapter 1 is where the King
+   Lear epigraph lives. So the pass skipped its own acceptance case on every import,
+   and stamped `structureRefinedAt` anyway, so it never retried. **A saved position
+   is a bookmark, not a reader.** The signal now comes live from `ReadingView`
+   (`readerOpened`/`readerClosed`), and a chapter refined while genuinely on screen
+   is *held* and flushed when the reader turns the page — not dropped.
+2. **All-or-nothing write.** ~11 calls at 47–88s, then one write at the end. The
+   user's re-import ran 5 calls (~$0.25, visible in `claude-metrics.jsonl` at
+   10:53–10:58Z) and was quit before the end: nothing written, nothing stamped, all
+   of it lost. A chapter is now the unit of work and lands as it completes.
+3. **No launch sweep.** `ensureStructure` was called only from the import-success
+   handler. `WikiGenerator` has `scan`, `SubjectClassifier` gets swept — this had
+   neither, so a book whose 10-minute run was interrupted was never picked up again.
+   Now swept at launch beside the other two.
+4. **`maxTurns = 2`.** Every other schema-passing lane sets 6–12 (`SubjectClassifier`
+   6, `WikiGenerator` 8) and `ClaudeService`'s own header says >= 8, because
+   `--json-schema` spends a turn. At 2 this threw `maxTurnsExceeded` and dropped a
+   whole chapter. Now 6.
+5. **A failed chapter was stamped as a finished one.** A dropped call and a chapter
+   with nothing to ask both returned "nothing", so the book was marked done either
+   way — the same mistake as (1), one level down. `ChapterOutcome` now separates
+   *unchanged* from *incomplete*, and the stamp is withheld until every chapter has
+   actually been written.
+
+### Why it survived the first close
+
+The first resolution's own Verification section says it: **"Not verified in the app
+UI."** The pass was driven through a CLI harness over the extraction pipeline, so
+the app's path — `ClaudeService`, the reading-position guard, the write-back, the
+stamp — was never executed. Every defect above lives in exactly that untested gap.
+The census that was offered as the quality bar was computed in the harness too, so
+it measured a code path the reader never runs.
+
+The runtime version of that bar now exists: each batch records what it did.
+
+```
+{"note":"structure: asked 10, 10 verdicts, 0 disagreed, 0 re-typed"}   ← Front Matter
+{"note":"structure: asked 4, 4 verdicts, 1 disagreed, 1 re-typed"}     ← chapter 1
+```
+
+A billed call that changes nothing used to be indistinguishable in the log from one
+that changes everything, and a decode failure after a *successful* call left no
+trace at all — cost logged, no verdicts, no error. Both are now lines of their own
+(`note`, and `error: "structure: …"`).
+
+### Verified in the running app, not in a harness
+
+```
+── 4 Good-Enough Software  (chapter 1 — the chapter that used to be skipped)
+  [0] quote      label='King Lear 1.4'
+      Striving to better, oft we mar what's well.
+  [1] paragraph
+      There's an old(ish) joke about a U.S. company…
+```
+
+`King Lear 1.4` is gone from body text and present as the block label; the epigraph
+text is intact. That is the ticket-06 bug, and this ticket's acceptance case, closed
+for real this time.
+
+**What is still not proven:**
+
+- **The word-count bar was not re-checked.** The "byte-identical" claim needs a
+  pre-pass snapshot of the same import; the only before-store available is a
+  *different* import, and the two already differ before any pass runs (box 135 vs
+  130, code 189 vs 194) — extraction is not deterministic across imports. Observed
+  delta was −4 words, of which 3 are the citation moving into the label.
+- **Recall is still partial and unquantified**, unchanged from the first close.
+  Front Matter returned `0 disagreed` on 10 candidates; nobody has counted this
+  book's epigraphs by hand, so the true target is still unknown.
+- **The deferral path was not observed firing.** A chapter refined while its reader
+  is looking at it should be held and flushed on page turn; that branch has code and
+  a rationale but no observed run.
+
+### The cost of the retry policy, stated plainly
+
+Withholding the stamp on failure or on a held write means the next launch re-runs the
+**whole** book, not just the missing chapter — there is no per-chapter progress
+record. That is a deliberate trade (never silently declare an unfinished book
+finished) and it is affordable at ~$0.5/book, but if a book ever fails permanently it
+will pay that on every launch. Per-chapter refinement state is the fix if that bites;
+it was considered and deferred.

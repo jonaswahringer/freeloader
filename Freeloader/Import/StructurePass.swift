@@ -27,7 +27,6 @@ import SwiftData
 
 /// One block the heuristics were not confident about.
 private struct StructureCandidate: Sendable {
-    let chapter: Int
     let section: Int
     let block: Int
     /// What the heuristics guessed, and why we doubt it.
@@ -101,36 +100,93 @@ enum StructurePass {
     /// something that was already correct. See the ticket for the sweep.
     private static let epigraphLimit = 150
 
-    /// Re-type the ambiguous blocks of a freshly structured book.
+    /// Re-type the ambiguous blocks of one chapter.
     ///
-    /// Returns the book unchanged on every failure path: Claude unavailable,
-    /// rate-limited, malformed output, a verdict that fails validation. This
-    /// follows `SubjectClassifier`/`WikiGenerator` — the heuristic result is
-    /// always a shippable book, and the LLM is strictly additive.
-    static func refined(
-        _ book: StructuredBook,
-        report: @Sendable (Int, Int) -> Void = { _, _ in }
-    ) async -> StructuredBook {
-        guard ClaudeService.shared.isAvailable else { return book }
-        let candidates = self.candidates(in: book)
-        guard !candidates.isEmpty else { return book }
+    /// **A chapter is the unit of work, not the book.** The first cut refined
+    /// the whole book and returned it in one value, which meant ~11 calls at
+    /// 47–88 seconds each — around ten minutes — during which nothing was
+    /// written. Quitting the app inside that window (which is most of it) threw
+    /// away every completed call: measured on the real re-import, five chapters
+    /// classified, ~$0.25 of quota spent, zero blocks changed and no stamp. The
+    /// caller writes each chapter back as it lands, so the work that has been
+    /// paid for is the work that survives.
+    ///
+    /// What one chapter's pass produced.
+    ///
+    /// `complete` is separate from `chapter` on purpose. A chapter nobody asked
+    /// about and a chapter whose call failed both yield no blocks to write, and
+    /// collapsing them into one "nothing happened" is how a dropped chapter
+    /// gets stamped as finished and never retried — the exact mistake the
+    /// reading-position guard made. Failure here is loud enough for the caller
+    /// to withhold the stamp; every path still leaves a readable chapter.
+    struct ChapterOutcome {
+        /// Re-typed blocks, or nil if nothing changed.
+        let chapter: StructuredChapter?
+        /// False if any call for this chapter failed: Claude unavailable,
+        /// rate-limited, malformed output, a verdict that fails validation.
+        let complete: Bool
+    }
 
-        var result = book
-        // One call per chapter (split only if a chapter is unusually dense),
-        // which keeps each prompt short enough to be answered carefully.
-        var batches: [[StructureCandidate]] = []
-        for chapter in Set(candidates.map(\.chapter)).sorted() {
-            let group = candidates.filter { $0.chapter == chapter }
-            batches.append(contentsOf: stride(from: 0, to: group.count, by: batchLimit).map {
-                Array(group[$0..<min($0 + batchLimit, group.count)])
-            })
+    static func refined(chapter: StructuredChapter) async -> ChapterOutcome {
+        guard ClaudeService.shared.isAvailable else {
+            return ChapterOutcome(chapter: nil, complete: false)
         }
-        for (i, batch) in batches.enumerated() {
-            report(i, batches.count)
-            guard let verdicts = await classify(batch) else { continue }
+        let candidates = self.candidates(in: chapter)
+        guard !candidates.isEmpty else {
+            // Nothing in doubt — genuinely done, not skipped.
+            return ChapterOutcome(chapter: nil, complete: true)
+        }
+
+        var result = chapter
+        var judged = false
+        var complete = true
+        // Normally one call per chapter; split only if a chapter is unusually
+        // dense, which keeps each prompt short enough to be answered carefully.
+        for start in stride(from: 0, to: candidates.count, by: batchLimit) {
+            let batch = Array(candidates[start..<min(start + batchLimit, candidates.count)])
+            guard let verdicts = await classify(batch) else { complete = false; continue }
+            let before = result
             result = applied(verdicts, for: batch, to: result)
+            // What the call actually accomplished. Ticket 32's stated bar was a
+            // measurement that would catch the pass being silently useless;
+            // this is that measurement at runtime rather than in a one-off
+            // harness, and it is the line that would have shown, on the first
+            // real run, that every call was billed and none re-typed anything.
+            // `disagreed` vs `re-typed` is the split that matters: a model that
+            // returned the heuristic kind for everything and a validation layer
+            // that threw every verdict away both show up as zero changes.
+            let disagreed = verdicts.filter { verdict in
+                batch.indices.contains(verdict.id)
+                    && verdict.kind != batch[verdict.id].heuristicKind.rawValue
+            }.count
+            await ClaudeMetrics.shared.record(
+                lane: .classification, reply: nil,
+                note: "structure: asked \(batch.count), \(verdicts.count) verdicts, "
+                    + "\(disagreed) disagreed, \(retypedCount(from: before, to: result)) re-typed"
+            )
+            judged = true
         }
-        return result
+        // A partly-answered chapter still writes what it learned; it just
+        // doesn't count as finished.
+        return ChapterOutcome(chapter: judged ? result : nil, complete: complete)
+    }
+
+    /// How many blocks a batch actually re-typed — the difference between a
+    /// model that agreed with every heuristic and one whose answer never
+    /// arrived is invisible in the reply itself.
+    private static func retypedCount(
+        from before: StructuredChapter, to after: StructuredChapter
+    ) -> Int {
+        var count = 0
+        for (si, section) in after.sections.enumerated() {
+            guard before.sections.indices.contains(si) else { continue }
+            let old = before.sections[si].blocks
+            for (bi, block) in section.blocks.enumerated() {
+                guard old.indices.contains(bi) else { continue }
+                if old[bi].kind != block.kind || old[bi].label != block.label { count += 1 }
+            }
+        }
+        return count
     }
 
     // MARK: Candidate selection (deterministic, free)
@@ -143,37 +199,39 @@ enum StructurePass {
     /// many calls a book will make before one is made.
     static func census(of book: StructuredBook) -> [String: Int] {
         var counts: [String: Int] = [:]
-        for candidate in candidates(in: book) {
-            counts[candidate.reason.rawValue, default: 0] += 1
+        var batches = 0
+        for chapter in book.chapters {
+            let candidates = self.candidates(in: chapter)
+            for candidate in candidates {
+                counts[candidate.reason.rawValue, default: 0] += 1
+            }
+            // A chapter is a call (or more, if it is dense) — see `refined`.
+            batches += Int((Double(candidates.count) / Double(batchLimit)).rounded(.up))
         }
-        counts["batches"] = Int(
-            (Double(counts.values.reduce(0, +)) / Double(batchLimit)).rounded(.up)
-        )
+        counts["batches"] = batches
         return counts
     }
 
-    /// The ambiguous middle. Everything not selected here keeps its heuristic
-    /// verdict and costs nothing.
-    private static func candidates(in book: StructuredBook) -> [StructureCandidate] {
+    /// The ambiguous middle of one chapter. Everything not selected here keeps
+    /// its heuristic verdict and costs nothing.
+    private static func candidates(in chapter: StructuredChapter) -> [StructureCandidate] {
         var result: [StructureCandidate] = []
-        for (ci, chapter) in book.chapters.enumerated() {
-            for (si, section) in chapter.sections.enumerated() {
-                for (bi, block) in section.blocks.enumerated() {
-                    guard let reason = doubt(about: block, at: bi) else { continue }
-                    let text = block.items.map(\.text).joined(separator: " ")
-                    result.append(StructureCandidate(
-                        chapter: ci, section: si, block: bi,
-                        heuristicKind: block.kind,
-                        reason: reason,
-                        text: String(text.prefix(previewLimit)),
-                        following: section.blocks.indices.contains(bi + 1)
-                            ? String(
-                                (section.blocks[bi + 1].items.first?.text ?? "")
-                                    .prefix(previewLimit)
-                              )
-                            : nil
-                    ))
-                }
+        for (si, section) in chapter.sections.enumerated() {
+            for (bi, block) in section.blocks.enumerated() {
+                guard let reason = doubt(about: block, at: bi) else { continue }
+                let text = block.items.map(\.text).joined(separator: " ")
+                result.append(StructureCandidate(
+                    section: si, block: bi,
+                    heuristicKind: block.kind,
+                    reason: reason,
+                    text: String(text.prefix(previewLimit)),
+                    following: section.blocks.indices.contains(bi + 1)
+                        ? String(
+                            (section.blocks[bi + 1].items.first?.text ?? "")
+                                .prefix(previewLimit)
+                          )
+                        : nil
+                ))
             }
         }
         return result
@@ -215,15 +273,29 @@ enum StructurePass {
         You never rewrite, summarise, or invent text. No preamble.
         """
         request.allowedTools = []
-        request.maxTurns = 2
+        // 6, matching `SubjectClassifier` on this same lane. It was 2, on the
+        // reasoning that a no-tools call needs one turn — but `--json-schema`
+        // spends a turn of its own, so a schema'd call needs headroom, which is
+        // why every other lane that passes a schema sets 6–12 and why
+        // `ClaudeService`'s own header says >= 8. At 2 this threw
+        // `maxTurnsExceeded` and dropped a whole chapter, silently.
+        request.maxTurns = 6
         request.timeout = 90
         request.jsonSchema = schema
         do {
             let reply = try await ClaudeService.shared.run(request)
             return try reply.decodeStructured(StructurePayload.self).verdicts
         } catch {
-            // Silent, like SubjectClassifier: the heuristic typing stands and
-            // the book is still perfectly readable.
+            // Degrades like SubjectClassifier — the heuristic typing stands and
+            // the book is still perfectly readable — but it does NOT degrade
+            // quietly. `ClaudeService` records the call itself, so a *billed*
+            // call whose payload then failed to decode left no trace anywhere:
+            // cost in the log, no verdicts, no changes, no error. That is the
+            // same shape of invisibility ticket 20 shipped and ticket 32 was
+            // written to catch, so it gets a line of its own.
+            await ClaudeMetrics.shared.record(
+                lane: .classification, reply: nil, error: "structure: \(error)"
+            )
             return nil
         }
     }
@@ -299,16 +371,14 @@ enum StructurePass {
     private static func applied(
         _ verdicts: [StructureVerdict],
         for batch: [StructureCandidate],
-        to book: StructuredBook
-    ) -> StructuredBook {
-        var book = book
+        to chapter: StructuredChapter
+    ) -> StructuredChapter {
+        var chapter = chapter
         for verdict in verdicts {
             guard batch.indices.contains(verdict.id) else { continue }
             let candidate = batch[verdict.id]
             guard let kind = ContentBlockKind(rawValue: verdict.kind),
                   allowedKinds.contains(kind) else { continue }
-            guard book.chapters.indices.contains(candidate.chapter) else { continue }
-            var chapter = book.chapters[candidate.chapter]
             guard chapter.sections.indices.contains(candidate.section) else { continue }
             var section = chapter.sections[candidate.section]
             guard section.blocks.indices.contains(candidate.block) else { continue }
@@ -322,9 +392,8 @@ enum StructurePass {
                 unmerge(attribution, into: &section, at: candidate.block)
             }
             chapter.sections[candidate.section] = section
-            book.chapters[candidate.chapter] = chapter
         }
-        return book
+        return chapter
     }
 
     private static func trimmedAttribution(_ raw: String?) -> String? {
@@ -372,10 +441,22 @@ enum StructurePass {
 ///
 /// **This is the first thing in the app that rewrites `BookSection.blocks`
 /// after import.** Blocks were write-once, and the guard that keeps that from
-/// becoming a hazard is `isSafeToRewrite`: a chapter the reader currently has
-/// open is skipped, because re-typing blocks under a reader re-lays out the page
-/// beneath them. That is ticket 26's decided policy for the wiki emphasis boost,
-/// applied to the same class of problem.
+/// becoming a hazard is that a chapter the reader is *looking at* is not
+/// written under them — re-typing blocks beneath a reader re-lays out the page.
+/// That is ticket 26's decided policy for the wiki emphasis boost, applied to
+/// the same class of problem.
+///
+/// The first cut read that guard off `Book.readingPosition`, and **that made
+/// the whole feature a no-op on the chapter that motivated it.** A
+/// `ReadingPosition` is created by `PDFImporter` at import time, pointing at
+/// the first content chapter — so "the chapter the reader has open" evaluated
+/// to "chapter 1 of every book, from the second it existed, whether or not
+/// anyone had ever opened it". Chapter 1 of *The Pragmatic Programmer* is where
+/// the King Lear epigraph in ticket 32's acceptance case lives. It was skipped
+/// on every import, and `structureRefinedAt` was stamped anyway, so it was
+/// never retried. A saved position is a bookmark; it is not a reader. So the
+/// signal now comes live from `ReadingView` (`readerOpened`/`readerClosed`) and
+/// means only what it says.
 @MainActor
 @Observable
 final class StructureRefiner {
@@ -383,9 +464,58 @@ final class StructureRefiner {
 
     private var running: Set<PersistentIdentifier> = []
 
-    /// Re-type a freshly imported book's ambiguous blocks, once, in the
-    /// background. Safe to call repeatedly — it no-ops for a book already
-    /// refined or already running.
+    /// The chapter a reader has genuinely on screen right now, published by
+    /// `ReadingView`. Nil when no reading view is open — which is most of the
+    /// time, and is exactly when this pass is free to write.
+    private var onScreen: (book: PersistentIdentifier, chapter: Int)?
+
+    /// A chapter that came back refined while its reader was looking at it.
+    /// Held rather than dropped: the calls are already paid for, and the reader
+    /// turning the page is all it takes to make the write safe.
+    private struct Deferral {
+        let book: Book
+        let chapter: Chapter
+        let index: Int
+        let refined: StructuredChapter
+    }
+    private var deferrals: [Deferral] = []
+    /// Books whose run has finished but which still have deferred chapters —
+    /// they get their completion stamp once those land, and not before.
+    private var awaitingStamp: [PersistentIdentifier: Book] = [:]
+
+    // MARK: The live reader signal
+
+    /// Called by `ReadingView` when it appears and whenever the chapter
+    /// changes. Turning a page is also the moment a held write becomes safe,
+    /// so this flushes.
+    func readerOpened(book: Book?, chapter: Int) {
+        onScreen = book.map { ($0.persistentModelID, chapter) }
+        flushDeferrals()
+    }
+
+    /// Called by `ReadingView` on dismissal — the whole book is now writable.
+    func readerClosed() {
+        onScreen = nil
+        flushDeferrals()
+    }
+
+    private func isOnScreen(_ book: Book, _ index: Int) -> Bool {
+        onScreen?.book == book.persistentModelID && onScreen?.chapter == index
+    }
+
+    // MARK: Running the pass
+
+    /// Retroactive pass at launch, mirroring `WikiGenerator.scan`: a book whose
+    /// run was cut short by a quit has no stamp, and without this nothing ever
+    /// picked it up again — only a fresh re-import did, which then hit the
+    /// reading-position bug above. A ~10-minute background job needs a way back
+    /// in, because the app will be quit inside that window routinely.
+    func scan(books: [Book]) {
+        for book in books { ensureStructure(for: book) }
+    }
+
+    /// Re-type a book's ambiguous blocks, once, in the background. Safe to call
+    /// repeatedly — it no-ops for a book already refined or already running.
     func ensureStructure(for book: Book) {
         guard ClaudeService.shared.isAvailable else { return }
         guard book.structureRefinedAt == nil else { return }
@@ -395,45 +525,82 @@ final class StructureRefiner {
 
         Task { @MainActor [weak self] in
             defer { self?.running.remove(key) }
-            let snapshot = StructuredBook(
-                title: book.title,
-                author: book.author,
-                chapters: book.chapters
-                    .sorted { $0.index < $1.index }
-                    .map { chapter in
-                        StructuredChapter(
-                            title: chapter.title,
-                            sections: chapter.sections
-                                .sorted { $0.index < $1.index }
-                                .map { StructuredSection(title: $0.title, blocks: $0.blocks) }
-                        )
-                    },
-                diagnostics: []
-            )
-            let refined = await StructurePass.refined(snapshot)
-            Self.write(refined, into: book)
-            book.structureRefinedAt = .now
+            let chapters = book.chapters.sorted { $0.index < $1.index }
+            var complete = true
+            for (ci, chapter) in chapters.enumerated() {
+                // The book may have been deleted from the shelf mid-run; a
+                // detached model has nothing to write into.
+                guard book.modelContext != nil else { return }
+                let snapshot = StructuredChapter(
+                    title: chapter.title,
+                    sections: chapter.sections
+                        .sorted { $0.index < $1.index }
+                        .map { StructuredSection(title: $0.title, blocks: $0.blocks) }
+                )
+                let outcome = await StructurePass.refined(chapter: snapshot)
+                if !outcome.complete { complete = false }
+                guard let refined = outcome.chapter, book.modelContext != nil else { continue }
+                guard let self else { return }
+                // Written here, one chapter at a time, rather than banked until
+                // the whole book is done — see `StructurePass.refined`.
+                if self.isOnScreen(book, ci) {
+                    self.deferrals.append(
+                        Deferral(book: book, chapter: chapter, index: ci, refined: refined)
+                    )
+                } else {
+                    Self.write(refined, into: chapter)
+                }
+            }
+            self?.settle(book, complete: complete)
         }
     }
 
-    /// Writes re-typed blocks back, chapter by chapter, skipping any chapter
-    /// that would change under the reader.
-    private static func write(_ refined: StructuredBook, into book: Book) {
-        let chapters = book.chapters.sorted { $0.index < $1.index }
-        let openChapter = book.readingPosition?.chapterIndex
-        for (ci, chapter) in chapters.enumerated() {
-            guard refined.chapters.indices.contains(ci) else { continue }
-            // The one hard rule: never re-lay-out the page someone is reading.
-            guard ci != openChapter else { continue }
-            let sections = chapter.sections.sorted { $0.index < $1.index }
-            for (si, section) in sections.enumerated() {
-                guard refined.chapters[ci].sections.indices.contains(si) else { continue }
-                let updated = refined.chapters[ci].sections[si].blocks
-                // Cheap guard against writing a no-op (and against a snapshot
-                // that drifted): only touch sections that actually changed.
-                guard updated != section.blocks else { continue }
-                section.blocks = updated
+    /// Writes any held chapter whose reader has moved on.
+    private func flushDeferrals() {
+        guard !deferrals.isEmpty else { return }
+        var held: [Deferral] = []
+        for deferral in deferrals {
+            guard deferral.book.modelContext != nil else { continue }
+            if isOnScreen(deferral.book, deferral.index) {
+                held.append(deferral)
+            } else {
+                Self.write(deferral.refined, into: deferral.chapter)
             }
+        }
+        deferrals = held
+        // Anything in `awaitingStamp` got there from a complete run.
+        for book in awaitingStamp.values { settle(book, complete: true) }
+    }
+
+    /// Stamps a book done once every chapter of it has actually been written.
+    ///
+    /// Withheld in two cases, because the stamp is what stops `scan` from ever
+    /// looking at this book again: while a write is still held (a book missing
+    /// the one chapter its reader was sitting in is not done), and after any
+    /// failed call (a chapter that was dropped is unjudged, not clean). Both
+    /// leave the book to the next launch's sweep, which costs a re-run — the
+    /// price of never silently declaring an unfinished book finished.
+    private func settle(_ book: Book, complete: Bool) {
+        let key = book.persistentModelID
+        guard complete, book.modelContext != nil else { awaitingStamp[key] = nil; return }
+        if deferrals.contains(where: { $0.book.persistentModelID == key }) {
+            awaitingStamp[key] = book
+        } else {
+            book.structureRefinedAt = .now
+            awaitingStamp[key] = nil
+        }
+    }
+
+    /// Writes one chapter's re-typed blocks back, section by section.
+    private static func write(_ refined: StructuredChapter, into chapter: Chapter) {
+        let sections = chapter.sections.sorted { $0.index < $1.index }
+        for (si, section) in sections.enumerated() {
+            guard refined.sections.indices.contains(si) else { continue }
+            let updated = refined.sections[si].blocks
+            // Cheap guard against writing a no-op (and against a snapshot that
+            // drifted): only touch sections that actually changed.
+            guard updated != section.blocks else { continue }
+            section.blocks = updated
         }
     }
 }

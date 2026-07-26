@@ -85,7 +85,15 @@ actor ClaudeMetrics {
         return dir.appendingPathComponent("claude-metrics.jsonl")
     }
 
-    func record(lane: ClaudeLane, reply: ClaudeReply?, error: String? = nil) {
+    /// `note` records what a call *did* — a successful call that changed
+    /// nothing is otherwise indistinguishable in this log from one that changed
+    /// everything, which is how the ticket-32 structure pass ran for a whole
+    /// book, billed every call, and left the book untouched without a single
+    /// line here looking wrong. It is not an error, so it does not go in
+    /// `error`.
+    func record(
+        lane: ClaudeLane, reply: ClaudeReply?, error: String? = nil, note: String? = nil
+    ) {
         var entry: [String: Any] = [
             "ts": ISO8601DateFormatter().string(from: .now),
             "lane": lane.rawValue,
@@ -96,6 +104,7 @@ actor ClaudeMetrics {
             entry["costUSD"] = reply.costUSD ?? -1
         }
         if let error { entry["error"] = error }
+        if let note { entry["note"] = note }
         guard let data = try? JSONSerialization.data(withJSONObject: entry) else { return }
         let line = data + Data("\n".utf8)
         let url = self.url
