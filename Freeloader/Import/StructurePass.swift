@@ -47,6 +47,13 @@ private struct StructureCandidate: Sendable {
         /// List-shaped but possibly front matter — a table of contents is
         /// structurally a numbered list and semantically not one.
         case listShaped
+        /// Ticket 37: the opening paragraph of a section that has **no title**.
+        /// Either the section genuinely has no heading (the normal case — a
+        /// chapter's opening blurb), or the heading was set in a font the
+        /// extractor failed to separate and is now glued to the front of the
+        /// prose. The two are indistinguishable from the text alone, which is
+        /// exactly the shape this pass exists to resolve.
+        case untitledOpening
     }
 }
 
@@ -60,6 +67,11 @@ private struct StructureVerdict: Codable, Sendable {
     /// block ("King Lear 1.4 There's an old(ish) joke about…"). Only ever
     /// applied when it is a verbatim prefix of that block — see `applied`.
     let attribution: String?
+    /// Ticket 37: a section heading glued to the front of THIS block
+    /// ("You Can't Write Perfect Software Did that hurt?…"). Same discipline
+    /// as `attribution`, pointed at the same block instead of the next one —
+    /// only applied when it is a verbatim prefix of the text we sent.
+    let heading: String?
 }
 
 private struct StructurePayload: Codable, Sendable {
@@ -218,7 +230,11 @@ enum StructurePass {
         var result: [StructureCandidate] = []
         for (si, section) in chapter.sections.enumerated() {
             for (bi, block) in section.blocks.enumerated() {
-                guard let reason = doubt(about: block, at: bi) else { continue }
+                let untitled = (section.title ?? "").trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ).isEmpty
+                guard let reason = doubt(about: block, at: bi, inUntitledSection: untitled)
+                else { continue }
                 let text = block.items.map(\.text).joined(separator: " ")
                 result.append(StructureCandidate(
                     section: si, block: bi,
@@ -238,16 +254,28 @@ enum StructurePass {
     }
 
     /// Why we doubt one block, or nil to leave it alone.
-    private static func doubt(about block: ContentBlock, at index: Int) -> StructureCandidate.Reason? {
+    private static func doubt(
+        about block: ContentBlock, at index: Int, inUntitledSection untitled: Bool
+    ) -> StructureCandidate.Reason? {
         let joined = block.items.map(\.text).joined(separator: " ")
         switch block.kind {
         case .paragraph:
+            guard index == 0, !joined.isEmpty else { return nil }
             // The epigraph shape: short, standalone, opening a section. This is
             // the exact position the King Lear epigraph sits in, and 26 sections
             // in the live store open this way.
-            guard index == 0, block.items.count == 1, !joined.isEmpty,
-                  joined.count <= epigraphLimit else { return nil }
-            return .openingParagraph
+            if block.items.count == 1, joined.count <= epigraphLimit {
+                return .openingParagraph
+            }
+            // Ticket 37: a long opening paragraph is not an epigraph, but if its
+            // section has NO title it is one of exactly two things — a chapter's
+            // opening blurb (which correctly has no heading) or a heading the
+            // extractor glued to the prose. Measured on the real book this adds
+            // 9 candidates to a pass that already sends ~165, and 8 of those 9
+            // are the innocent case; the point is that the ninth is unreachable
+            // any other way, because nothing in the text distinguishes them.
+            if untitled { return .untitledOpening }
+            return nil
         case .box:
             // A labelled box announced itself ("Tip", "Warning") and is not in
             // doubt. An unlabelled one was detected purely by a font band —
@@ -306,7 +334,8 @@ enum StructurePass {
         {"type":"object","properties":{"verdicts":{"type":"array","items":\
         {"type":"object","properties":{"id":{"type":"integer"},\
         "kind":{"type":"string","enum":[\(kinds)]},\
-        "attribution":{"type":["string","null"]}},\
+        "attribution":{"type":["string","null"]},\
+        "heading":{"type":["string","null"]}},\
         "required":["id","kind"],"additionalProperties":false}}},\
         "required":["verdicts"],"additionalProperties":false}
         """
@@ -346,6 +375,21 @@ enum StructurePass {
         a sidebar.
         - A **table of contents** or a list of chapter titles is a `paragraph`, \
         not a list: it is front matter, not content the reader reads in order.
+        - A passage marked `untitled_opening` opens a section that has no \
+        heading of its own. Usually that is correct — a chapter's opening \
+        paragraphs run straight on from the chapter title. But sometimes the \
+        extractor failed to separate a heading and it is now stuck to the front \
+        of the prose, like "You Can't Write Perfect Software Did that hurt? It \
+        shouldn't." — where *You Can't Write Perfect Software* is the section \
+        heading and *Did that hurt?* starts the body. When and only when you \
+        see that, return the heading in `heading`, copied **exactly** as it \
+        appears at the very start of the passage — same characters, same \
+        spacing, nothing added or removed, and none of the sentence that \
+        follows it. A passage that simply begins with a capitalised name, or \
+        that cites another section ("In Dead Programs Tell No Lies, page 120, \
+        we suggested…"), is ordinary prose: omit `heading`. When in doubt, omit \
+        it — a missed heading costs one plain-looking page, a wrong one \
+        deletes a sentence from the book.
         - If the heuristic guess already looks right, return it unchanged. \
         Returning the same kind is the expected outcome for most passages.
 
@@ -391,6 +435,9 @@ enum StructurePass {
             if kind == .quote, let attribution = trimmedAttribution(verdict.attribution) {
                 unmerge(attribution, into: &section, at: candidate.block)
             }
+            if let heading = trimmedAttribution(verdict.heading) {
+                promote(heading, into: &section, at: candidate.block)
+            }
             chapter.sections[candidate.section] = section
         }
         return chapter
@@ -421,6 +468,43 @@ enum StructurePass {
         } else {
             section.blocks[next].items[0].text = remainder
         }
+    }
+
+    /// Ticket 37: moves a heading off the front of its own block and onto the
+    /// section as its title — but ONLY if it is really there.
+    ///
+    /// Same shape as `unmerge`, and the same reason: the model returns a
+    /// *claim* about text, and we only act on it after finding that exact text
+    /// where it said it would be. A paraphrased or invented heading fails the
+    /// prefix test and nothing moves. That matters more here than for a
+    /// citation, because this path *removes* characters from the body — a
+    /// hallucinated heading that we trusted would delete a sentence from the
+    /// book.
+    ///
+    /// Three further conditions, each closing a way this could go wrong:
+    ///
+    /// - The section must still have **no title**. Never overwrite a heading
+    ///   the extractor got right.
+    /// - The heading must not be the **whole** block. A section whose body we
+    ///   promoted entirely into its own title would lose that prose from the
+    ///   reading column, the search index and the wiki alike.
+    /// - The remainder must still start a sentence with a capital, which is
+    ///   what the split claims: `…Software` | `Did that hurt?`. If the cut
+    ///   lands mid-sentence the model has mis-drawn the boundary.
+    private static func promote(
+        _ heading: String, into section: inout StructuredSection, at index: Int
+    ) {
+        guard (section.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              section.blocks.indices.contains(index),
+              var text = section.blocks[index].items.first?.text,
+              text.hasPrefix(heading) else { return }
+
+        text.removeFirst(heading.count)
+        let remainder = text.trimmingCharacters(in: .whitespaces)
+        guard let first = remainder.first, first.isUppercase || first.isNumber else { return }
+
+        section.title = heading
+        section.blocks[index].items[0].text = remainder
     }
 }
 
@@ -597,9 +681,19 @@ final class StructureRefiner {
         for (si, section) in sections.enumerated() {
             guard refined.sections.indices.contains(si) else { continue }
             let updated = refined.sections[si].blocks
+            // Ticket 37: a promoted heading changes the TITLE as well as the
+            // blocks, and only ever from empty to something — `promote` refuses
+            // to overwrite a title the extractor got right, so this can't
+            // clobber one that drifted in since the snapshot.
+            let refinedTitle = refined.sections[si].title
+            let titleIsNew = !(refinedTitle ?? "").isEmpty
+                && (section.title ?? "").trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ).isEmpty
             // Cheap guard against writing a no-op (and against a snapshot that
             // drifted): only touch sections that actually changed.
-            guard updated != section.blocks else { continue }
+            guard updated != section.blocks || titleIsNew else { continue }
+            if titleIsNew { section.title = refinedTitle }
             section.blocks = updated
         }
     }
