@@ -190,13 +190,30 @@ enum PDFExtraction {
         guard let doc = PDFDocument(url: url) else { throw PDFImportError.cannotOpen }
         if doc.isLocked { throw PDFImportError.locked }
 
+        // Ticket 38: the same file opened a second way, for the font styles
+        // `attributedString` refuses to report. See `PDFFontScan` — PDFKit can
+        // only name fonts that are INSTALLED, so a book's embedded
+        // `Bookman-LightItalic` comes back as `Helvetica`, and every italic and
+        // monospace run in the book reads as plain body text.
+        let cgDoc = CGPDFDocument(url as CFURL)
+
         var lines: [ExtractedLine] = []
         var charsPerPage: [Int] = []
+        var styledPages = 0
         for p in 0..<doc.pageCount {
             guard let page = doc.page(at: p) else { continue }
             let attr = page.attributedString ?? NSAttributedString()
             charsPerPage.append(attr.length)
-            lines.append(contentsOf: linesFrom(attr, page: p))
+            // CGPDF pages are 1-based where PDFKit's are 0-based.
+            let faces = cgDoc?.page(at: p + 1).flatMap {
+                PDFFontScan.faces(page: $0, kitText: attr.string)
+            }
+            if faces != nil { styledPages += 1 }
+            lines.append(contentsOf: linesFrom(attr, page: p, faces: faces))
+        }
+        if doc.pageCount > 0 {
+            let percent = styledPages * 100 / doc.pageCount
+            print("[import] font scan: \(styledPages)/\(doc.pageCount) pages styled (\(percent)%)")
         }
 
         let sorted = charsPerPage.sorted()
@@ -223,7 +240,13 @@ enum PDFExtraction {
         var italic: Bool
     }
 
-    private static func linesFrom(_ attr: NSAttributedString, page: Int) -> [ExtractedLine] {
+    /// - Parameter faces: ticket 38's per-character styles read from the PDF
+    ///   itself, or nil when that page could not be aligned confidently. When
+    ///   nil this falls back to PDFKit's own traits — which is the pre-ticket-38
+    ///   behaviour, and on most books means "no italics, no monospace, ever".
+    private static func linesFrom(
+        _ attr: NSAttributedString, page: Int, faces: [PDFFace]? = nil
+    ) -> [ExtractedLine] {
         var result: [ExtractedLine] = []
         var current = ""
         var styleChars: [RunStyle: Int] = [:]
@@ -248,19 +271,28 @@ enum PDFExtraction {
         let full = attr.string as NSString
         attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
             let font = value as? PlatformFont
-            let style = RunStyle(
-                size: font?.pointSize ?? 12, bold: isBold(font), mono: isMono(font), italic: isItalic(font)
-            )
-            var rest = Substring(full.substring(with: range))
-            while let nl = rest.firstIndex(where: { $0 == "\n" || $0 == "\r" }) {
-                let head = rest[..<nl]
-                current += head
-                styleChars[style, default: 0] += head.count
-                flush()
-                rest = rest[rest.index(after: nl)...]
+            // PDFKit still owns the SIZE — it is the signal every heading
+            // heuristic is tuned against, and it is the one it gets right.
+            // Ticket 38's scan owns italic/mono/bold, because those are the ones
+            // PDFKit cannot see at all.
+            let size = font?.pointSize ?? 12
+            let kitBold = isBold(font), kitMono = isMono(font), kitItalic = isItalic(font)
+
+            // `faces` is indexed by UTF-16 offset, the same space NSRange uses.
+            var offset = range.location
+            for character in full.substring(with: range) {
+                let face = faces.flatMap { $0.indices.contains(offset) ? $0[offset] : nil }
+                offset += character.utf16.count
+                if character == "\n" || character == "\r" { flush(); continue }
+                let style = RunStyle(
+                    size: size,
+                    bold: face?.bold ?? kitBold,
+                    mono: face?.mono ?? kitMono,
+                    italic: face?.italic ?? kitItalic
+                )
+                current.append(character)
+                styleChars[style, default: 0] += 1
             }
-            current += rest
-            styleChars[style, default: 0] += rest.count
         }
         flush()
         return result
