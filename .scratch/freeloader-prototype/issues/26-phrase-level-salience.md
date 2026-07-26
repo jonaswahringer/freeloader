@@ -1,7 +1,7 @@
 # Prototype: phrase-level salience — emphasise the word that carries the sentence
 
 Type: **prototype** (HITL)
-Status: **re-opened** 2026-07-26 — claimed, revision in progress (see Revision below)
+Status: **closed** 2026-07-26 — revised (binary emphasis); pending taste pass
 Blocked by: 25 (done 2026-07-26, commit d2acb39)
 
 ## Question
@@ -244,3 +244,96 @@ Measurement driver is throwaway (`/tmp/salcheck/`, second harness `/tmp/salience
 number that matters is recorded
 above and in the `EmphasisTunables.phraseContrast` doc comment, where the next person
 tempted to raise it will read it.
+
+---
+
+## Revision (2026-07-26, commit 1a0f49f) — emphasis becomes binary
+
+Re-opened by the user with a different model, which supersedes the clause rule above:
+
+> We want to highlight important words fully and in less important words use the bionic
+> reading format only.
+
+Two choices settled with the user before building:
+
+- **Which words highlight:** any word above an **absolute** importance bar, *regardless of
+  its clause* — not the clause winner. So a highlight means the same thing on every page,
+  and a page of ordinary words may carry none at all.
+- **What the rest get:** ticket 04's **flat** bionic prefix — the "Classic" treatment,
+  literally "the bionic reading format only". Neither branch dims its ink; ink-dimming was
+  the continuum's way of separating near-equal words, and a hard threshold leaves no
+  near-equal words to separate.
+
+`phraseSalience` is now **off**. It shipped, it worked, and it lost its job: 2.97× → 3.40×
+best-to-worst ink is not a ratio a reader notices. The revision goes the other way — rather
+than pushing losers quieter within a clause, it makes winners louder absolutely.
+
+It does what was asked:
+
+```
+First we start with [backpropagation]     ← winner whole, rest flat bionic
+[Fi]rst [w]e [st]art [wi]th [backpropagation]
+```
+
+### The measured problem, which matters more than the mechanism
+
+The bar is not really a bar. Over 94,335 real tokens, importance is **bimodal**:
+
+| band | importance | share |
+|---|---|---|
+| any word found in the frequency table | ≤ **0.5317** | 91.0% |
+| any word **missing** from it (`defaultZipf`) | exactly **0.9167** | 9.0% |
+
+Nothing lives in between — 212 distinct values in the corpus, and one hard gap. So **every
+threshold from 0.54 to 0.92 selects an identical 8,484 words, and 0.93 selects none.** The
+constant is inert; 0.72 just sits mid-gap.
+
+Which means: **the highlight currently means "not in our 6k word list", not "important".**
+100% of highlighted words resolve as `.unknown`. Measured consequences:
+
+- It catches real jargon and code identifiers — `FileNotFoundException`, `open_passwd()`,
+  `backpropagation`. Good.
+- It also catches ordinary English the table simply lacks — *unexpected*, *disappeared*,
+  *tries*, *warranted*.
+- It **misses** load-bearing domain words precisely because they are common enough to be
+  listed. In a chapter about exceptions:
+
+  > exceptions should be reserved for **UNEXPECTED** events
+
+  "unexpected" shouts; "exceptions" — the actual subject — never highlights at all.
+
+Under ticket 25's continuum a table miss cost a word one extra bold letter. Under a binary
+rule it decides whether the word shouts, so **the table's coverage gaps became the entire
+signal**. Ticket 25 predicted this class of problem and fixed the contraction half of it;
+the remaining ~9% OOV is now load-bearing rather than cosmetic.
+
+### Density and weight
+
+| metric | value |
+|---|---|
+| words fully highlighted | 9.0% |
+| mean bold ink | **52.7%** (ticket 25's continuum: 32.2%; ticket 04 flat: 43.7%) |
+| per-paragraph highlight density (≥20 words) | median 8%, p90 15%, max 35% |
+| paragraphs with no highlight at all | 15.0% |
+
+Density is sane — the runaway "dense passage goes all bold" case did not materialise. But
+the page is **substantially heavier** than either previous rule, because the losers pay
+ticket 04's generous flat rate rather than a meaning-weighted one.
+
+### The fix this needs, which is not this ticket's constant
+
+The 30–50k frequency table [ticket 15](15-smarter-bionic-emphasis.md) recommended and
+[ticket 25](25-meaning-weighted-emphasis.md) declined. With a larger table the OOV set
+narrows to genuinely rare words, and the in-table band spreads far enough that the
+threshold becomes a real dial instead of a gap-straddler. **Recorded as the top follow-up;
+not done here because bundling a new lexical resource is a scope decision, not a tuning
+one.**
+
+### Verification
+
+- macOS build green; staged tree typechecked in isolation (a concurrent session is editing
+  `ColumnLayout.swift` — only this ticket's hunks were committed from it).
+- All three modes exercised through the real code path; numbers above are from the real
+  corpus, not estimates.
+- **Not verified visually.** Whether a page at 52.7% ink reads as emphatic or as shouting
+  is exactly the taste call an agent cannot make.
