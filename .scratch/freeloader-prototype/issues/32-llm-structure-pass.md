@@ -1,7 +1,7 @@
 # Prototype: the LLM structure pass — type the blocks the font metadata can't see
 
 Type: prototype (HITL)
-Status: **claimed** 2026-07-26 — in progress
+Status: **closed** 2026-07-26 — done pending taste pass
 Blocked by: —
 
 ## Question
@@ -96,3 +96,145 @@ a Shakespeare epigraph set as a quote with its citation — the thing that start
 Related: 20 (built the renderer this finally feeds), 06 (original epigraph-merge bug),
 07 (ContextAssembler), 30 (lanes), 27/28 (import stages and the wait). Chapter/section
 detection shares this machinery and stays in fog — see the map.
+
+---
+
+## Resolution (2026-07-26, commit d15fd3e) — done pending taste pass
+
+Built, and **measured against the real book at every decision**. Two of the ticket's own
+premises did not survive that, including the one about where the pass runs.
+
+### The result
+
+Re-typing the whole of *The Pragmatic Programmer* (11 chapters, 237 sections):
+
+| kind | heuristics only | after the pass |
+|---|---|---|
+| paragraph | 1424 | 1456 |
+| box | 132 | **73** |
+| code | 190 | 204 |
+| numberedList | 116 | 116 |
+| bulletList | 7 | 11 |
+| **quote** | **0** | **9** |
+| **total words** | **96,493** | **96,493** |
+
+`quote` is off zero for the first time — ticket 20's italic-serif treatment can finally
+appear. `box` halving is the footnote over-fire being corrected. And the word count is
+**byte-identical**, which is the bar, not a nicety: see the safety boundary below.
+
+The acceptance case, verified end to end:
+
+```
+── 4 Good-Enough Software
+  [0] quote      label=King Lear 1.4
+      Striving to better, oft we mar what's well.
+  [1] paragraph  label=nil
+      There's an old(ish) joke about a U.S. company that places an order…
+```
+
+The epigraph is a quote, the citation is attached to it, and the joke that follows starts
+where it should. That is the ticket-06 bug, open since import existed, closed.
+
+### Decision 3 was wrong, and measurement is what proved it
+
+The plan put the pass inside import and handed ticket 28 a named stage — which was built,
+wired, and then **removed**, because the numbers made it indefensible:
+
+- **47–88 seconds per call**, measured across 10 real calls (`claude-metrics.jsonl`).
+- ~10 calls for one book ⇒ **import would go from 4 seconds to ~10 minutes.**
+
+No wait screen redeems that, and ticket 27 exists specifically to get the reader reading
+sooner. So the pass joins the lane the app already has for minutes-long work: kicked off
+beside `WikiGenerator.ensureWiki` and `SubjectClassifier.ensureSubject`, invisible, free to
+fail. Import is 4 seconds again and ticket 28's bar is untouched — **the coordination
+banner is resolved by the pass leaving 28's territory entirely.**
+
+Consequence, stated plainly: this is **the first thing in the app that rewrites
+`BookSection.blocks` after import**, which were write-once. The guard that keeps it safe is
+that a chapter the reader currently has open is skipped — re-typing blocks under a reader
+re-lays out the page beneath them. That is ticket 26's decided policy for the wiki emphasis
+boost, applied to the same class of problem. `Book.structureRefinedAt` makes it once-per-book.
+
+### The batch-size mistake, which is the most useful thing here
+
+Per-call cost is almost entirely **fixed**: ~$0.05 for a ~5K-token prompt is roughly 50K
+tokens of Claude Code CLI overhead per invocation. That argues for enormous batches, so the
+batch went to 60 candidates. Over the whole book that setting found 9 quotes — and **missed
+the King Lear epigraph whose exact text is quoted in the pass's own prompt.**
+
+Re-run as a single 5-candidate chapter batch, the same model at the same lane caught it,
+attribution and all, **in 23 seconds** — a third the latency of the 60-candidate call.
+
+**Cheaper per candidate is not cheaper per correct answer.** Batching is now per chapter
+(cap 30), which is also the unit the refiner writes back in. Anyone tempted to raise it to
+save money should read this paragraph first.
+
+### Candidate selection, tuned not guessed
+
+Only the ambiguous middle is sent — blocks whose heuristic verdict rests on a signal known
+to be unreliable. The epigraph threshold was swept against the real book:
+
+| max chars | section-opening paragraphs flagged (of 217) |
+|---|---|
+| 80 | 23 |
+| 120 | 30 |
+| **150** | **31** |
+| 200 | 48 |
+| 320 | 98 |
+
+150 sits on a plateau — 120→150 adds one candidate, 150→200 adds seventeen. The first
+draft used 320 and flagged **191 of 237 section openings**, i.e. questioned 80% of the
+book: wasteful, and risky, since every unnecessary candidate is a chance for the model to
+re-type something already correct. Final census: 31 epigraph candidates + 124 unlabelled
+boxes + 10 list-shaped = 165, about 10% of the book's blocks.
+
+### The other decisions
+
+1. **What the model sees** — answered above: the ambiguous middle, per chapter, with the
+   candidate's text and the *first line of the block that follows* (which is where a merged
+   citation ends up).
+2. **Lane: `.classification`** (haiku@low, background), reused rather than invented. Ticket
+   30's principle is that lanes separate by *task shape*, and this is a mechanical n-way
+   pick over short text — the same shape as picking a subject icon. It also inherits the
+   background 1-slot cap, so a book being re-typed can never make a reader wait for a
+   Define. Worth noting the lane was tuned for "once per book" and now carries ~11 calls
+   per book; nothing about it broke, but it is no longer a trivial lane.
+4. **Degradation** — every failure path returns the input book untouched: Claude
+   unavailable, rate-limited, malformed JSON, an unparseable verdict, a verdict for an
+   index that no longer matches. The book is fully readable with heuristic typing
+   throughout; the pass is never a prerequisite.
+5. **Quality bar** — the census above, plus `StructurePass.census(of:)` which reports what
+   a book *would* be asked about before a single call is made. Ticket 20's bar
+   ("wrong-but-plausible type, never wrong content") passed while being useless; this bar
+   would have caught that, because `quote = 0` is right there in the table.
+6. **Attribution reuses `ContentBlock.label`** rather than growing a field. It is already a
+   block-level optional that flows untouched through `BuiltBlock.label`, so this costs no
+   migration and no plumbing — the doc comment now defines `label` relative to `kind` (box
+   header / quote citation). It renders as a **decoration**, not flowed words, following
+   the box label: an attribution is not prose, and the pacing cursor should not sweep
+   "King Lear 1.4" at 300 words a minute.
+
+### The safety boundary — how "never wrong content" is enforced, not requested
+
+A verdict may only change a block's `kind` and set an attribution. **Block text is never
+taken from the model.** The un-merge is the one operation that moves prose, and it only
+fires when the returned citation is a **verbatim prefix** of the following block — if the
+model paraphrases or invents a citation, the prefix match fails and nothing moves. That is
+why the word count is identical before and after, and it is a property of the code rather
+than of the prompt.
+
+### Verification
+
+- macOS build green; the **staged tree** typechecked in isolation before commit, because a
+  concurrent session is mid-flight on ticket 33 in `ColumnView.swift` — only this ticket's
+  hunk was committed from that file.
+- The census, the epigraph sweep, the per-call latencies and the King Lear result above are
+  all from real runs against the real PDF, not estimates.
+- **Not verified in the app UI.** The pass was driven through a CLI harness over the real
+  extraction pipeline; the background lane, the skip-the-open-chapter guard, and the
+  rendered attribution line have not been watched in the running app. First re-import
+  exercises them.
+- **Known gap:** recall is partial and unquantified. 9 quotes were found at batch 60; the
+  per-chapter setting demonstrably does better on the one case tested, but the whole book
+  has not been re-run at that setting (~11 calls, several minutes, real quota). What the
+  true quote count *should* be is unknown — nobody has counted the epigraphs by hand.
