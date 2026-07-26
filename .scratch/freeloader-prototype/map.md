@@ -88,8 +88,37 @@ anyway, with the LLM pass named as the upgrade path and never built.
 
 - [Prototype: the LLM structure pass](issues/32-llm-structure-pass.md) — **frontier**. Census over the live store: 1417 paragraph / 200 box / 189 code / 115 numberedList / 7 bulletList / **0 quote** — ticket 20's quote treatment has never been on screen, because PDFKit's font substitution erases the italic trait it keys on. Scope set with the user: the whole detection-quality bar (epigraphs *and* footnote-vs-box, TOC-as-list, DDIA's implausible `code=1`), re-import acceptable, no in-place `ZBLOCKS` repair owed. Watch the coupling to [ticket 28](issues/28-preparation-experience.md): this puts LLM work inside the import path 28 is designing the wait screen for.
 
+### Finding things again (added 2026-07-26)
+
+The app can pace you, define a word, quiz you and walk you back five checkpoints — but it
+cannot find a word you already read. Cmd+F is unbound app-wide and there is no
+text-matching code anywhere in the project. For a tool pitched at ADHD reading, "I know
+they said this three chapters ago" is the most ordinary ask there is.
+
+- [Prototype: find in book](issues/33-book-search.md) — **frontier**, flagged *very
+  important* by the user. Scope set in grilling: whole **book**, field + **results list**
+  (not next/next stepping — 47 hits in 227k words is the wrong shape for a ‹ › pair), a
+  **real jump** that drops a ticket-19 checkpoint so the left arrow walks you home,
+  haystack = every block kind **plus headings** (notes and wiki are a third store, ruled
+  out), **substring live as you type**, and — the one deliberate break from house style —
+  a **side panel that leaves the page lit**, because unlike every other overlay here the
+  page *is* the answer. Recon settled the mechanics: search `BookSection.blocks` not
+  layouts (engine capacity 6), highlight as a wash layer or it undoes tickets 21/22, and
+  mind the three distinct word-index spaces.
+
 ## Not yet specified
 
+- Library-wide search across every book — ticket 33 scoped to one book deliberately; "who
+  talked about entropy?" is a real question for a learning tool but needs a cross-book
+  result list and book-switching navigation, which is its own surface.
+- Searching your own notes, threads and the generated wiki — ruled out of ticket 33 as
+  separate stores rather than as unwanted. Whether one recall surface should span the book,
+  the reader's own writing and Claude's notes is the actual question, and it can't be
+  answered until book search has been lived with.
+- A real macOS menu bar — `FreeloaderApp` has no `.commands` block at all, so ticket 33
+  binds Cmd+F locally the way the arrow keys are bound. Every shortcut in this app is
+  therefore invisible and undiscoverable, and Find is the first one a user will hunt for in
+  a menu. Whether the prototype earns a menu (and what else belongs in it) is undecided.
 - Warm layout on chapter *switch*, not just on open — ticket 27 warms the opening chapter's layout and the next chapter's *build*, but `prefetchNeighbors` still never warms a neighbour's **layout**, so crossing a seam pays a full CoreText pass. Left alone deliberately: the seam crossing is mid-read with no blank page, and warming layouts for neighbours multiplies the `ChapterLayoutEngine` LRU (capacity 6) against every font size. Whether it is worth it needs the taste pass to say whether the seam is actually felt.
 - iPad LLM strategy — sharpened by ticket 07: `ClaudeService.ask(question, context:, resume:)` + `AssembledContext` is exactly the surface an Anthropic-API-backed iPad transport would implement; still undecided whether API-with-pasted-key or on-device.
 - Wiki robustness & UX — plausibility guard against schema-valid junk generations (one observed) and force-regenerate from the UI. *(The missing "notes ready" moment graduated into [ticket 28](issues/28-preparation-experience.md), which has to decide how "ready to read" and "still writing notes" read side by side anyway. The LLM structure pass graduated into [ticket 32](issues/32-llm-structure-pass.md) — for **block typing**; whether the same pass should also re-cut **chapters/sections** stays fog, see below.)*
