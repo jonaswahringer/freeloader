@@ -196,13 +196,26 @@ enum Bionic {
             guard ink.letters > 0 else {
                 return settle(word: ink.word, boldLetters: 0, headInk: 1, salience: salience)
             }
+            // Ticket 26 (revised): emphasis is a DECISION, not a dial.
+            //
+            // The first version spent importance as a continuum — bold length
+            // scaled smoothly with meaning. It worked, and measured out at a
+            // 3.4× ink ratio between a clause's best and worst word, which
+            // turns out to be too subtle to read as a signal. The reader asked
+            // for something blunter: the words that matter are highlighted
+            // *whole*, and everything else is just ordinary bionic text.
+            //
+            // So there are two treatments and nothing in between. A word above
+            // the bar gets every letter; a word below it gets ticket 04's flat
+            // prefix, exactly as the "Classic" arm renders it. Neither branch
+            // dims its ink — dimming was the continuum's way of separating
+            // near-equal words, and with a hard threshold there are no
+            // near-equal words left to separate.
+            let full = salience >= EmphasisTunables.fullHighlightImportance
             return settle(
                 word: ink.word,
-                boldLetters: snapped(
-                    EmphasisTunables.boldLetters(letters: ink.letters, importance: salience),
-                    letters: ink.letters, breaks: ink.features.syllableBreaks, word: ink.word
-                ),
-                headInk: EmphasisTunables.headInk(importance: salience),
+                boldLetters: full ? ink.letters : prefixCount(letters: ink.letters),
+                headInk: 1,
                 salience: salience
             )
         }

@@ -112,7 +112,43 @@ enum EmphasisTunables {
         return minimumHeadInk + (1 - minimumHeadInk) * min(max(t, 0), 1)
     }
 
-    // MARK: Phrase-level salience (ticket 26)
+    /// Importance at/above which a word is highlighted in FULL — every letter
+    /// bold — rather than getting the ordinary bionic prefix (ticket 26,
+    /// revised). This is the whole emphasis decision now: above the bar, or
+    /// below it.
+    ///
+    /// The bar is ABSOLUTE, deliberately: a word's treatment does not depend
+    /// on the company it keeps, so a highlight means the same thing on every
+    /// page. The clause-relative alternative is what `phraseSalience` below
+    /// was, and why it is now off.
+    ///
+    /// **Tuning this number does almost nothing, and here is why.** Measured
+    /// over 94,335 real tokens, importance is *bimodal*, not continuous: the
+    /// 212 distinct values in the corpus top out at **0.5317** for any word
+    /// found in the frequency table, and there is exactly one value above that
+    /// — **0.9167**, the score every word MISSING from the table receives
+    /// (`WordFrequencyTable.defaultZipf`). Nothing lives in between. So every
+    /// threshold from 0.54 to 0.92 selects an identical 8,484 words (9.0% of
+    /// the book), and 0.93 selects none.
+    ///
+    /// The consequence is the thing to understand before trusting this
+    /// feature: **the highlight currently means "not in our 6k word list",
+    /// not "important".** 100% of highlighted words resolve as `.unknown`.
+    /// That catches real jargon and code identifiers, but it also catches
+    /// ordinary English the table simply lacks — measured examples include
+    /// *unexpected*, *disappeared*, *tries*, *warranted* — while genuinely
+    /// load-bearing domain words are missed precisely because they ARE common
+    /// enough to be listed. In a chapter about exceptions, "exception" is in
+    /// the table and never highlights.
+    ///
+    /// Under ticket 25's continuum a table miss cost a word one extra bold
+    /// letter. Under a binary rule it decides whether the word shouts, so the
+    /// table's coverage gaps became the entire signal. The fix is not this
+    /// constant — it is the 30–50k frequency table ticket 15 recommended and
+    /// ticket 25 declined. Until then, 0.72 sits safely mid-gap.
+    static let fullHighlightImportance = 0.72
+
+    // MARK: Phrase-level salience (ticket 26, superseded)
 
     /// Ticket 25 scores each word in isolation, so a clause of middling words
     /// all bold middlingly and the reader gets no help picking the one that
@@ -130,14 +166,22 @@ enum EmphasisTunables {
     /// top of the magnifier or the amber sweep that did not already. Verified
     /// over 94,335 real tokens: zero words gained bold length or ink.
     ///
-    /// Measured caveat worth knowing before tuning this: ticket 25 ALREADY
-    /// gave the clause winner ~2.97× the mean loser's ink, simply by scoring
-    /// rarity. The clause rule takes that to 3.40×. It sharpens an effect that
-    /// mostly already existed rather than creating one, and what caps it is
-    /// not this curve but `minimumBoldLetters`/`minimumHeadInk` — a loser
-    /// already sits at ~1.0 bold letters, so there is nowhere further down to
-    /// go. Those two floors are the lever if the taste pass wants more.
-    static let phraseSalience = true
+    /// **Off, and superseded.** The clause rule shipped, was measured, and
+    /// then lost its job to `fullHighlightImportance` above.
+    ///
+    /// It worked exactly as designed — it just did not work *loudly enough*.
+    /// Ticket 25's per-word rule already gave a clause's best word ~2.97× the
+    /// mean loser's ink; this took it to 3.40×, and 3.40× turns out to be a
+    /// ratio a reader does not notice. What capped it was never this curve but
+    /// `minimumBoldLetters`/`minimumHeadInk` — an attenuated word already sat
+    /// at ~1.0 bold letters, so there was nowhere further down to go.
+    ///
+    /// The revised model goes the other way instead: rather than pushing
+    /// losers quieter within a clause, it makes winners *louder* absolutely.
+    /// Turning this back on would make a word's treatment depend on its
+    /// neighbours again, which the absolute bar exists to avoid — so it stays
+    /// off unless the taste pass asks for clause-relative behaviour by name.
+    static let phraseSalience = false
     /// How hard a clause's losers recede. 0 disables the rule and reproduces
     /// ticket 25 exactly (`pow(x, 0) == 1`) — which is what makes this safe to
     /// hand ticket 29's switcher as a third arm. 1.0 attenuates a word in
