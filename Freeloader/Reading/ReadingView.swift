@@ -225,7 +225,7 @@ struct ReadingView: View {
     /// to render the boundary/heading treatment while held here.
     @State private var heldBoundary: Int?
     @State private var isPlaying = false
-    @State private var wpm: Double = 250
+    @State private var wpm: Double = PacingTunables.defaultWPM
     @State private var pageArea: CGSize = .zero
 
     // Scroll state (ticket 13). The scroll offset is view state, not reading
@@ -1218,7 +1218,7 @@ struct ReadingView: View {
                             Image(systemName: "tortoise")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
-                            Slider(value: $wpm, in: PacingTunables.range, step: 10)
+                            Slider(value: $wpm, in: PacingTunables.range, step: PacingTunables.sliderStep)
                                 .frame(width: 190)
                             Image(systemName: "hare")
                                 .font(.system(size: 12))

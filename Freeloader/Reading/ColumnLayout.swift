@@ -267,6 +267,15 @@ enum EmphasisTunables {
 /// Guides, never forces: the reader can pause, scrub, or click any word.
 enum PacingTunables {
     static let range: ClosedRange<Double> = 100...600
+    /// Speed a reader who has never touched the slider starts at. Lives here
+    /// rather than in `ReadingView` because `ReadingPosition` needs the same
+    /// number for a book opened for the first time, and two literals drift.
+    /// A multiple of `sliderStep` so the slider can return to it exactly.
+    static let defaultWPM: Double = 475
+    /// Slider granularity, from `range.lowerBound`. `defaultWPM` must stay a
+    /// multiple of this (offset from 100), or the first drag snaps off the
+    /// default and the reader can never land back on it.
+    static let sliderStep: Double = 5
 
     // --- Base curve (ticket 05; reproduced by Length/Punctuation/Paragraph scorers) ---
     /// Flat share of the interval every word gets regardless of length.
