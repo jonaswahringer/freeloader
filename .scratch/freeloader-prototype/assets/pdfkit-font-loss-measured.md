@@ -80,3 +80,42 @@ So the honest claim is bounded: **the information exists and PDFKit discards it.
 content-stream scanner reproduces the current pipeline's text order, hyphenation repair and
 furniture stripping cheaply enough is a separate question, and the 3–7 second whole-book
 extraction budget is the bar it has to clear.
+
+---
+
+## Follow-up: the content-stream scan, timed independently (2026-07-26)
+
+The research doc's recommendation rests on one number — what a whole-book
+`CGPDFScanner` content-stream scan costs against the pipeline's 3–7s budget. Measured
+here with an independent probe (`/tmp/scanprobe/main.swift`) that tracks the current
+face across `Tf` and attributes every text-showing operator to it:
+
+| book | pages | whole-book scan | text-showing ops | faces seen |
+|---|---|---|---|---|
+| the-pragmatic-programmer | 352 | **0.063 s** | 19,785 | 29 |
+| pragmatic-thinking-and-learning | 280 | **0.096 s** | 20,087 | 18 |
+
+Comfortably inside budget — two orders of magnitude under it. (This is a floor: it does
+not decode text through `/ToUnicode`, which the research doc identifies as the real
+work.) Percentages here are per-*run*, not per-character, so they are not comparable to
+the research doc's figures.
+
+### The catch the timing run exposed: face NAMES are not a reliable italic test
+
+Book 1 reports 8.2% italic runs and 14.7% monospace. Book 2 reported **0.0% italic** —
+and that is wrong. Its second-largest face is `WUXVBP+URWBookmanL-LighItal` with 1,105
+runs. The substring test `contains("italic")` misses it, because the PostScript name
+abbreviates to `LighItal`.
+
+So recovering the face is necessary but not sufficient: the abbreviations are open-ended
+(`LighItal`, `Oblique`, `-It`, `-Ital`, `BookmanMdITC`) and a name-matching rule will
+keep silently under-reporting exactly the way PDFKit did — with the same failure
+signature ticket 20 misdiagnosed, a detector scoring zero on a book that is full of the
+thing.
+
+**The robust signal is the font descriptor, not the name**: `/FontDescriptor` carries
+`/ItalicAngle` (non-zero ⇒ italic) and a `/Flags` bitfield whose bit 7 is *Italic* and
+bit 1 *FixedPitch*. Any implementation should read those and treat the name only as a
+fallback. Note the research doc separately measured `/Flags`' `FixedPitch` bit as
+unreliable for monospace (`LucidaTypewriter` does not set it) — so the two signals fail
+in different places, and a real detector needs both plus the name.
