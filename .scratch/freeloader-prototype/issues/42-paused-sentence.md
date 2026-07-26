@@ -1,7 +1,7 @@
 # Prototype: the paused sentence, and the way back into it
 
 Type: prototype (HITL)
-Status: claimed 2026-07-27 (agent session, wayfinder)
+Status: **closed** 2026-07-27 — built; wash + tier-one jump verified live
 Blocked by: — (13, 17, 18, 19 all closed)
 
 ## Question
@@ -168,3 +168,75 @@ Related: 19 (the checkpoint stack, the arrow keys, and the anti-tiering argument
 engine, `sentenceBonus`), 26 (the other sentence segmentation, and why its terminator set
 differs), 21/22 (why this must be a wash layer), 08 (the selection wash being lightened), 33
 (the precedent for breaking amber when a fourth intent needed a colour).
+
+---
+
+## Answer
+
+Built and observed live on The Pragmatic Programmer (commits `528eb15`, `5157263`).
+
+**The wash.** `ReadingPalette.pausedSentenceWash` — the faintest amber fill on the page, a
+wash layer in `ColumnView` beneath notes, search, selection and the cursor capsule. It is
+the fifth amber (open decision 1), and the reason a fifth is affordable is that it never
+co-exists with the fourth: `pausedSentence` returns nil under a selection and under any
+modal. A different channel (hairline, paper tint) was not needed once the fill went this
+quiet — measured against the screenshots, the cursor capsule stays completely legible on
+top of it, which was the stated risk.
+
+**The rule is the state, not the key** (decision 1 as settled): playback not running +
+cursor on a body word. Space, the pause button, a scroll-grab release, a boundary HOLD,
+click-to-scrub, a search landing and a checkpoint landing all wash, because they are all
+the same state. Observed: the wash was already up on the epigraph the moment the book
+opened at its restored position, with nobody having pressed anything.
+
+**The sentence primitive** is `ChapterLayout.sentenceRange(containing:)` — computed, not
+stored (decision 3), because it only ever runs when playback *stops*. It walks
+`pacing.boundary`, **not punctuation**, and that resolved the trap the ticket flagged in
+open decision 2: the boundary class is already assigned by precedence, so `!= .none` stops
+at a paragraph break even where the coarser class shadows the sentence class. A punctuation
+re-scan gets exactly that case wrong — walking back from a paragraph's first word finds the
+*previous* paragraph's full stop and washes across the gap. Neither of the two disagreeing
+terminator sets was reused, and no third was added. `role != .body` excludes code lines
+(whose trailing `;` is not punctuation) and ticket 39's citation words; headings have no
+sentence. Capped at 120 words each way — an unterminated run (a flattened table) yields no
+wash rather than a 200-word one.
+
+**Left Arrow is tiered** (decision 2), and `canStepBack` now covers both tiers, so Back is
+no longer dead-and-dimmed at the start of a session — which is when a reader is most likely
+to try it. Tier one drops no checkpoint and fires no pulse (decision 7: the cursor sliding
+inside an already-washed region is the feedback), lands **paused** (decision 4: consistent
+with every other landing, and the reader's next press is Space), clears `heldBoundary`, and
+falls straight through when the cursor is already at the start (decision 5) — which is what
+makes the wash a truthful preview rather than a rule to remember.
+
+### Verified live, and what wasn't
+
+Driven by synthetic input against the real book, with screenshots as evidence:
+
+- the wash covers exactly the epigraph sentence `Striving to better, oft we mar what's
+  well.` and stops at its terminator; the amber cursor on `better,` reads clearly above it;
+- one Left Arrow moved the cursor to `Striving` — tier one, confirmed *not* a checkpoint
+  jump, because the Forward control stayed dimmed throughout (a checkpoint jump populates
+  the forward trail);
+- at the sentence start, Back correctly went dim: no sentence to back into, no checkpoints;
+- the wash persists with the search panel open (paused, page lit) and vanishes when the
+  cursor moves onto a heading.
+
+**Not observed: pausing mid-sentence during live playback**, and tier two immediately after
+tier one. Not because they failed — a second agent session was driving the same running app
+throughout (its search field held focus, and `plainKeysActive` correctly refuses Space
+while it does), so the play/pause sequence could not be driven cleanly. Same code path as
+every other pause; still, the human's acceptance run is where it gets confirmed.
+
+Open decisions 6, 8 and 9 are built as reasoned (wash survives the jump unchanged; fade
+respects Reduce Motion via `ColumnView`'s only animation; a modal suppresses and the wash
+returns on close) and are taste-pass observations, not code questions.
+
+### Ticket-id collision, for the record
+
+The concurrent session is committing its code-block HOLD work as "ticket 39", which is
+already this map's *search result row* ticket. Per the map's rule the first-filed ticket
+keeps the number; the latecomer renumbers on close.
+
+Status: **closed** 2026-07-27 — built, wash and tier one verified live; the mid-playback
+pause is pending the human's run.
