@@ -459,6 +459,17 @@ struct ColumnView: View {
                 .fill(ReadingPalette.brand(scheme).opacity(0.5))
                 .frame(width: f.width, height: f.height)
                 .position(x: f.midX, y: f.midY)
+        case .attribution(let citation):
+            // An em-dash lead-in, set quieter and smaller than the quote it
+            // credits — the citation is the reader's way out of the quote, not
+            // part of it.
+            Text("— \(citation)")
+                .font(.system(size: layout.spec.fontSize * 0.72, design: .serif))
+                .italic()
+                .foregroundStyle(ReadingPalette.inkFaded(scheme).opacity(0.85))
+                .lineLimit(1)
+                .frame(width: f.width, height: f.height, alignment: .topLeading)
+                .position(x: f.midX, y: f.midY)
         case .code:
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(ReadingPalette.codePanel(scheme))

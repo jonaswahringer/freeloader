@@ -78,8 +78,13 @@ struct ContentBlockItem: Codable, Hashable, Sendable {
 struct ContentBlock: Codable, Hashable, Sendable {
     var kind: ContentBlockKind
     var items: [ContentBlockItem]
-    /// Box-only: heuristic label sniffed from the run's first line ("Tip",
-    /// "Warning", …); nil when the box was detected purely by font offset.
+    /// The block's short attached caption, whose meaning is relative to
+    /// `kind`. For `.box` it is the callout header sniffed from the run's
+    /// first line ("Tip", "Warning", …), nil when the box was detected purely
+    /// by font offset. For `.quote` it is the citation (ticket 32) — reused
+    /// rather than given its own field because it renders the same way, flows
+    /// through `BuiltBlock.label` untouched, and an optional field that
+    /// already exists costs nothing to store in an existing book.
     var label: String?
 }
 
@@ -105,7 +110,14 @@ extension ContentBlock {
                 let body = block.items.map(\.text).joined(separator: "\n\n")
                 if let label = block.label { return label + "\n" + body }
                 return body
-            case .paragraph, .quote, .caption, .table:
+            case .quote:
+                // The citation travels with the quote (ticket 32) so wiki
+                // generation and Define/Explain see "— King Lear 1.4" rather
+                // than an unattributed line of Shakespeare.
+                let body = block.items.map(\.text).joined(separator: "\n\n")
+                if let attribution = block.label { return body + "\n— " + attribution }
+                return body
+            case .paragraph, .caption, .table:
                 return block.items.map(\.text).joined(separator: "\n\n")
             }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")

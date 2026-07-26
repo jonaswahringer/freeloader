@@ -27,6 +27,10 @@ final class Book {
     /// How `subjectRaw` was decided — see `SubjectClassifier`. `wiki` means
     /// Claude read the book's notes and it is never asked again.
     var subjectSource: String?
+    /// When the ticket-32 LLM structure pass last re-typed this book's blocks,
+    /// or nil if it never has. Optional so existing stores migrate; the pass
+    /// runs once per book and this is what stops it re-running every launch.
+    var structureRefinedAt: Date?
     @Relationship(deleteRule: .cascade, inverse: \Chapter.book)
     var chapters: [Chapter] = []
     @Relationship(deleteRule: .cascade, inverse: \ReadingPosition.book)

@@ -550,6 +550,10 @@ struct LibraryView: View {
             case .success(let book):
                 WikiGenerator.shared.ensureWiki(for: book)
                 SubjectClassifier.shared.ensureSubject(for: book)
+                // Ticket 32: minutes-long, invisible, never blocks reading —
+                // the same lane shape as the two above. Measurement is why it
+                // is here and not inside the import (see StructureRefiner).
+                StructureRefiner.shared.ensureStructure(for: book)
             case .failure(is CancellationError):
                 break
             case .failure(let error):

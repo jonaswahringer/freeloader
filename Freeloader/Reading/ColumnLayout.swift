@@ -366,6 +366,11 @@ struct LayoutDecoration: Sendable, Identifiable {
     enum Kind: Sendable {
         case box(label: String?)
         case quote
+        /// A quote's citation (ticket 32). Drawn as chrome rather than flowed
+        /// as words, following the box label: an attribution is not prose, and
+        /// the pacing cursor should not sweep it as if the reader were meant
+        /// to read "King Lear 1.4" at 300 words a minute.
+        case attribution(String)
         case code
         case listMarker(String)
     }
@@ -545,6 +550,8 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var itemSpacing: CGFloat { lineSpacing * 1.15 }
     /// Height reserved above a labelled box's body for its header row.
     var boxLabelHeight: CGFloat { fontSize * 1.35 }
+    /// Height reserved below a quote for its citation (ticket 32).
+    var attributionHeight: CGFloat { fontSize * 1.5 }
     /// Line advance for a verbatim code line (no wrapping/paragraph spacing).
     var codeLineHeight: CGFloat { (fontSize * 0.92) * 1.5 }
 }
@@ -978,6 +985,18 @@ actor ChapterLayoutEngine {
                             sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
                         )
                         if i < block.items.count - 1 { y += spec.paragraphSpacing }
+                    }
+                    if let attribution = block.label {
+                        decorations.append(LayoutDecoration(
+                            id: decorationID,
+                            kind: .attribution(attribution),
+                            frame: CGRect(
+                                x: indent, y: y,
+                                width: textWidth, height: spec.attributionHeight
+                            )
+                        ))
+                        decorationID += 1
+                        y += spec.attributionHeight
                     }
                     decorations.append(LayoutDecoration(
                         id: decorationID, kind: .quote,
