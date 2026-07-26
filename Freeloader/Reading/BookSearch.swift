@@ -59,6 +59,31 @@ enum SearchTunables {
     static let panelWidth: CGFloat = 330
 }
 
+// MARK: - Word shapes
+
+extension Character {
+    /// The straight and curly apostrophes English contractions actually use.
+    /// Deliberately not "any quote": the curly *opening* quote `“` wraps a
+    /// word rather than joining one, so it stays a word boundary.
+    var isApostrophe: Bool { self == "'" || self == "\u{2019}" || self == "\u{02BC}" }
+}
+
+extension String {
+    /// The token without the punctuation wrapped around it — `windows,` and
+    /// `“windows”` both become `windows`. Interior apostrophes survive because
+    /// they are not at an end.
+    var trimmedOfPunctuation: String {
+        var slice = self[...]
+        while let first = slice.first, !first.isLetter, !first.isNumber {
+            slice = slice.dropFirst()
+        }
+        while let last = slice.last, !last.isLetter, !last.isNumber {
+            slice = slice.dropLast()
+        }
+        return String(slice)
+    }
+}
+
 // MARK: - The one colour search adds to the page
 
 /// The match wash, in the SHELF's cool 218° rather than the page's amber.
@@ -285,28 +310,68 @@ actor BookSearchIndex {
         return SearchResults(hits: headings + body, totalBodyMatches: total)
     }
 
-    /// Substring match over a whole title string.
+    /// Title match, anchored the same way body matches are.
     private func matches(_ query: [String], in haystack: String) -> Bool {
-        haystack.contains(query.joined(separator: " "))
+        Self.startsWord(haystack, query.joined(separator: " "))
+    }
+
+    /// Does `needle` begin a word inside `haystack`?
+    ///
+    /// A word begins at the token's start or just after a character that is
+    /// neither a letter, a digit nor an apostrophe — so an opening quote,
+    /// bracket, hyphen or em-dash starts a new word and the apostrophe in
+    /// *don't* does not.
+    ///
+    /// This is the line between finding a WORD and finding LETTERS, and it is
+    /// the whole of ticket 35. Ticket 33 matched with a plain `contains`,
+    /// reasoning that a substring buys stemming (`entrop` finds *entropy* and
+    /// *entropic*) and trailing punctuation (`entropy` finds `entropy,`) for
+    /// free. Both are true, and both survive here — a prefix keeps everything
+    /// to its right, so the trailing comma still costs nothing. What `contains`
+    /// also bought was every match in the MIDDLE of a word, which is not a
+    /// thing a reader ever searches for: *King* returned 219 hits in The
+    /// Pragmatic Programmer, essentially all of them `looking`, `thinking`,
+    /// `taking`, `working` — and the two headings it "found" were *Critical
+    /// Thinking* and *Checking the Balance*. English suffixes are common
+    /// enough that a substring search over prose is noise generation.
+    ///
+    /// Scanning boundaries rather than trimming the token is what keeps
+    /// `“broken` and `well-known` findable without a second folded corpus (the
+    /// map's standing fog about `dont` vs `don’t` is untouched by this — that
+    /// one is about folding INSIDE a word, not about where a word starts).
+    static func startsWord(_ haystack: String, _ needle: String) -> Bool {
+        guard !needle.isEmpty else { return false }
+        var index = haystack.startIndex
+        var atWordStart = true
+        while index < haystack.endIndex {
+            if atWordStart, haystack[index...].hasPrefix(needle) { return true }
+            let character = haystack[index]
+            atWordStart = !character.isLetter && !character.isNumber && !character.isApostrophe
+            index = haystack.index(after: index)
+        }
+        return false
     }
 
     /// How many tokens the query spans starting at `i`, or nil for no match.
     ///
-    /// A single-word query is a plain substring test, so `entrop` finds
-    /// *entropy*, *entropic* and *Entropy* — and, because the test is a
-    /// substring rather than an equality, trailing punctuation (`entropy,`)
-    /// costs nothing. A phrase anchors its ends the same way and requires the
-    /// words between to match whole, which makes it equivalent to a substring
-    /// search over the tokens joined by spaces.
+    /// Every end of the query is anchored to a word start (see `startsWord`),
+    /// so a single-word query still stems forwards and a phrase still tolerates
+    /// the punctuation that real prose wraps its words in — `“broken windows,”`
+    /// is found by *broken windows*. Interior words of a long phrase are
+    /// compared with their own punctuation stripped for the same reason: before
+    /// this, *dead programs tell* could not match `dead programs, tell` because
+    /// the middle token was required to be equal on the nose.
     private func matchLength(
         _ query: [String], first: String, in tokens: [String], at i: Int
     ) -> Int? {
         if query.count == 1 {
-            return tokens[i].contains(first) ? 1 : nil
+            return Self.startsWord(tokens[i], first) ? 1 : nil
         }
-        guard i + query.count <= tokens.count, tokens[i].hasSuffix(first) else { return nil }
-        for j in 1..<(query.count - 1) where tokens[i + j] != query[j] { return nil }
-        guard tokens[i + query.count - 1].hasPrefix(query[query.count - 1]) else { return nil }
+        guard i + query.count <= tokens.count, Self.startsWord(tokens[i], first) else { return nil }
+        for j in 1..<(query.count - 1)
+        where tokens[i + j].trimmedOfPunctuation != query[j] { return nil }
+        guard Self.startsWord(tokens[i + query.count - 1], query[query.count - 1])
+        else { return nil }
         return query.count
     }
 

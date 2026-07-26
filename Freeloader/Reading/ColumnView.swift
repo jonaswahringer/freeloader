@@ -433,9 +433,29 @@ struct ColumnView: View {
         let halfWidth: CGFloat = canNote ? 174 : 134
         let width = layout.spec.columnWidth
         let x = min(max(first.midX, halfWidth), max(width - halfWidth, halfWidth))
-        let y = first.minY > 52 ? first.minY - 30 : last.maxY + 32
+        // Above the selection by default: in the middle of prose the capsule
+        // lands in the leading between two lines, where it hides almost
+        // nothing. The exception is the FIRST line under a title, where "just
+        // above" is the title itself — and the capsule's `.ultraThinMaterial`
+        // backdrop is opaque enough that it reads as the title being sliced
+        // through, not as something sitting on top of it. (Selecting the first
+        // word of chapter 1 is what made a perfectly-laid-out two-line chapter
+        // title look clipped.) So above is allowed only when the band the
+        // capsule would occupy is clear of every title block; otherwise it
+        // goes below the selection, which is always prose.
+        let above = first.minY - 30
+        let clearsTitles = !layout.blocks.contains { block in
+            block.headingWordID != nil
+                && block.frame.maxY > above - Self.menuHalfHeight
+                && block.frame.minY < above + Self.menuHalfHeight
+        }
+        let y = (first.minY > 52 && clearsTitles) ? above : last.maxY + 32
         return CGPoint(x: x, y: y)
     }
+
+    /// Half of `SelectionMenu`'s fixed 32pt item height, rounded up for its
+    /// border. Only ever used to keep the capsule off a title.
+    private static let menuHalfHeight: CGFloat = 17
 
     /// Synthetic heading word for a tap inside a chapter/section title block.
     private func nearestHeading(at point: CGPoint) -> Int? {

@@ -628,6 +628,37 @@ struct ColumnLayoutSpec: Hashable, Sendable {
 
     var lineSpacing: CGFloat { fontSize * 0.58 }
     var paragraphSpacing: CGFloat { lineSpacing * 1.6 }
+
+    // --- Heading rhythm (ticket 36) ---
+    //
+    // These were three bare multipliers of `lineSpacing` inline in the build
+    // pass, and they added up to a heading with LESS air around it than two
+    // ordinary paragraphs have between them: at 25pt the gap above a section
+    // title was 14.5pt and the gap below 15.6pt, against a paragraph-to-
+    // paragraph 23.2pt. So the one element on the page whose whole job is to
+    // separate was the most crowded thing on it, and a title read as glued to
+    // the prose beneath it.
+    //
+    // The rule now is stated rather than tuned: a heading always gets more air
+    // than a paragraph break, and always more above than below — more above
+    // because the break from the previous section is the bigger one, more
+    // below only than a paragraph break, because a heading still belongs to
+    // the text it introduces. Everything derives from `paragraphSpacing`, so
+    // the relationship holds at every font size instead of at 25pt alone.
+
+    /// Space above a section title — the largest break the page has below a
+    /// chapter opening.
+    var headingSpaceAbove: CGFloat { paragraphSpacing * 1.5 }
+    /// Space below a section title. Smaller than `headingSpaceAbove` on
+    /// purpose, but no longer smaller than a paragraph break.
+    var headingSpaceBelow: CGFloat { paragraphSpacing * 0.9 }
+    /// Space below the chapter title, which is the biggest type on the page
+    /// (1.9×) and so needs the most room under it.
+    var chapterTitleSpaceBelow: CGFloat { paragraphSpacing * 1.8 }
+    /// Space between the kicker and the chapter title it labels. They are one
+    /// unit, so this is the page's tightest gap — but it scales, where the
+    /// flat 14pt it replaces was a third of the whole gap at 15pt type.
+    var kickerSpaceBelow: CGFloat { lineSpacing * 0.9 }
     /// Word gap: matches the reading view's wide-gap language
     /// (space width is measured; kern 0.28×size added on top).
     var extraKern: CGFloat { fontSize * 0.28 }
@@ -992,7 +1023,7 @@ actor ChapterLayoutEngine {
             frame: CGRect(x: 0, y: y, width: spec.columnWidth, height: kickerHeight)
         ))
         blockID += 1
-        y += kickerHeight + 14
+        y += kickerHeight + spec.kickerSpaceBelow
         let titleHeight = wrappedHeight(
             NSAttributedString(string: chapter.title, attributes: [.font: titleFont]),
             width: spec.columnWidth
@@ -1009,7 +1040,7 @@ actor ChapterLayoutEngine {
             level: 0, sectionIndex: 0, frame: chapterTitleFrame
         )
         blocks[blocks.count - 1].headingWordID = chapterHeadingIdx
-        y += titleHeight + spec.lineSpacing * 2
+        y += titleHeight + spec.chapterTitleSpaceBelow
 
         for (sectionIndex, section) in chapter.sections.enumerated() {
             if let title = section.title {
@@ -1017,7 +1048,7 @@ actor ChapterLayoutEngine {
                     NSAttributedString(string: title, attributes: [.font: sectionFont]),
                     width: spec.columnWidth
                 ) + 4
-                y += spec.lineSpacing
+                y += spec.headingSpaceAbove
                 let sectionTitleFrame = CGRect(
                     x: 0, y: y, width: spec.columnWidth, height: h
                 )
@@ -1030,7 +1061,7 @@ actor ChapterLayoutEngine {
                     level: 1, sectionIndex: sectionIndex, frame: sectionTitleFrame
                 )
                 blocks[blocks.count - 1].headingWordID = headingIdx
-                y += h + spec.lineSpacing * 0.8
+                y += h + spec.headingSpaceBelow
             }
 
             for block in section.blocks {
