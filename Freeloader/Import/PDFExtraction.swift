@@ -741,9 +741,34 @@ enum PDFExtraction {
             runs[runs.count - 1].lines.append(l)
             runs[runs.count - 1].closed = closesUnit(l)
         }
-        func canContinue(_ run: Run) -> Bool {
+        /// Ticket 38: a run also ends when the TYPE changes under it.
+        ///
+        /// This used to be `closed`-only, and that was a latent bug that could
+        /// not fire: style opened a run but never broke one, and since PDFKit
+        /// reported no italics at all, quote runs never opened in the first
+        /// place. The moment the font scan made `italic` real, an epigraph whose
+        /// attribution line does not end in a full stop ("King Lear 1.4") left
+        /// its quote run OPEN, and the roman body paragraph that followed was
+        /// appended straight into the quote — the whole joke rendered as
+        /// italic verse behind a quote rule.
+        ///
+        /// A closing heuristic based on punctuation can't catch that on its own,
+        /// because an attribution legitimately has no terminal punctuation. The
+        /// style is the signal, so the style has to be allowed to end a run.
+        func canContinue(_ run: Run, _ l: ExtractedLine) -> Bool {
             if run.closed { return false }
             if case .code = run.kind { return false }   // code only continues via the mono check below
+            // Only the QUOTE side of this is safe, and that asymmetry is
+            // measured rather than assumed. Breaking a *paragraph* on an italic
+            // line was tried and reverted: `linesFrom` takes one dominant style
+            // per line, so a line carrying an italicised phrase reads as italic
+            // and the paragraph split into paragraph|quote|paragraph — it
+            // produced quotes like "rely on the properties of things you can't
+            // control.", a fragment torn out of the middle of a sentence.
+            //
+            // A quote breaking on roman text has no such failure mode: an
+            // epigraph really does end where the body face resumes.
+            if case .quote = run.kind { return l.italic }
             return true
         }
 
@@ -756,7 +781,7 @@ enum PDFExtraction {
                 if case .list? = runs.last?.kind { continueRun(l) } else { openRun(.list(numbered: marker.numbered), l) }
                 continue
             }
-            if let last = runs.last, canContinue(last) {
+            if let last = runs.last, canContinue(last, l) {
                 continueRun(l)
             } else if l.italic {
                 openRun(.quote, l)
@@ -765,10 +790,48 @@ enum PDFExtraction {
             }
         }
 
-        return coalesce(
+        return promoteCitations(coalesce(
             runs.map { block(for: $0.kind, lines: $0.lines, bodySize: bodySize, medianLen: medianLen) }
-        )
+        ))
     }
+
+    /// Ticket 38: lifts an epigraph's source line onto the quote as its
+    /// citation, so it renders as an attribution instead of as another line of
+    /// verse.
+    ///
+    /// Runs at this level rather than in `block(for:)` because the quote and its
+    /// source are two separate runs by construction — the quote closes on its
+    /// full stop, and `coalesce` then folds them into one block. The citation is
+    /// only ever the LAST item, and only when the item before it finished a
+    /// sentence: that is what separates *King Lear 1.4* from the closing short
+    /// line of a quote that simply runs on.
+    ///
+    /// This is the deterministic half of what ticket 32 pays an LLM call to do.
+    /// That pass still runs and is still worth it — it can recognise a citation
+    /// this shape test cannot — but the common case no longer needs it.
+    private static func promoteCitations(_ blocks: [ContentBlock]) -> [ContentBlock] {
+        blocks.map { block in
+            guard block.kind == .quote, block.label == nil, block.items.count >= 2,
+                  let last = block.items.last?.text,
+                  let previous = block.items[block.items.count - 2].text.last
+            else { return block }
+
+            let endsSentence = last.last.map { ".!?\u{201D}\"".contains($0) } ?? false
+            let previousEndedSentence = ".!?\u{201D}\"".contains(previous)
+            guard !endsSentence, previousEndedSentence,
+                  last.count <= citationLimit, !last.isEmpty else { return block }
+
+            var promoted = block
+            promoted.items.removeLast()
+            promoted.label = last
+            return promoted
+        }
+    }
+
+    /// Longest an epigraph's source line may be. A citation is a name and a
+    /// locator ("King Lear 1.4", "Ed Yourdon, IEEE Software"); past this it is
+    /// prose that happens to lack a full stop.
+    private static let citationLimit = 60
 
     /// Folds consecutive blocks that draw the SAME chrome into one block, so a
     /// continuous flow renders as a single card instead of a stack of them.

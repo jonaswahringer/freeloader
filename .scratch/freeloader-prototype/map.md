@@ -97,6 +97,34 @@ next paragraph, and asked whether structural layout wasn't already fixed. It was
 *renderer* was. Detection was measured broken on this very book by ticket 20 and shipped
 anyway, with the LLM pass named as the upgrade path and never built.
 
+### Recall, testing & the paused page (added 2026-07-26)
+
+Four tickets from one batch of user asks, sharpened by grilling the same day. Three threads,
+and each one turns out to be about **a thing the app knows but does not say**.
+
+*Search rows* have the chapter in hand (`SearchHit.chapterIndex`) and show the section
+instead — and show it inconsistently, since an untitled section silently falls back to the
+chapter title, so two rows from one chapter can read as two different altitudes. The `at Page`
+half of the ask was **ruled out on measurement**: the PDF page is dropped at the structuring
+boundary and the source file is unreachable after import, so no page exists anywhere in the
+store to print. Chapter number + name instead; the page is fog.
+
+*The record* is the bigger one. Retention has been storing the reader's verbatim answer, the
+verdict and Claude's feedback since ticket 09 and **has never been displayed** — the reader
+writes an answer, reads one kind paragraph, and it is gone. Meanwhile Define/Explain history
+is a reverse-chronological toolbar popover, which is the least useful of the two orders for a
+book read over two weeks. The quiz lands first because the sidebar cannot show a kind that has
+no store: three questions with a shipped answer key, scored locally, four regenerations on a
+per-section budget, reachable both after a graded answer *and* on skip — the last one
+deliberately, because a skip today produces nothing at all, and with a stated risk that the
+easy path cannibalises the hard one.
+
+*The paused page* has no paused state. `ColumnView` is not told whether playback is running,
+and `heldBoundary`'s own doc comment asserts a treatment nobody built. Sentence *ends* are
+already on every word; sentence *starts* do not exist as a concept. This one knowingly
+reverses ticket 19's rejection of a tiered Back — the argument being that the wash puts the
+tier on screen instead of in the reader's head, with 19's own alternative (land the pause
+checkpoint at the sentence start) kept as the fallback if the taste pass disagrees.
 
 ## Not yet specified
 
@@ -149,7 +177,9 @@ anyway, with the LLM pass named as the upgrade path and never built.
 - Emphasis outside English — tickets 25/26 are English-first by construction (a 6k English frequency table, an embedded English function-word set, locale-dependent hyphenation). The stated bar is graceful degradation to today's character-count behaviour, not correctness. What a non-English book should actually get is undecided, and can't be until someone reads one.
 - A global default reading mode, with per-book override — ticket 29 made emphasis mode per-book (comparison is only meaningful within one book's prose, and it follows `fontSize`). Nobody has yet wanted a second book to disagree, so whether a global default is worth the machinery can't be judged until someone imports a novel and a textbook and resents setting it twice.
 - A settings surface at all — ticket 29 persisted the first real preference on `ReadingPosition` and deliberately stopped short of building a `Settings` scene. Meanwhile `ClaudeService`'s error string tells the user to "set its path in Settings", a screen that does not exist, and `ClaudeBinaryPath` has no UI. Whether these converge into one settings surface is unclear until 29 picks its store.
-- Discussion/notes surfaces at scale — token streaming in the modal (`--output-format stream-json`), popover vs sidebar for history & notes lists, fuzzy re-anchoring of notes on re-import (anchoredText is stored for this), overlapping-note underline rendering.
+- Discussion/notes surfaces at scale — token streaming in the modal (`--output-format stream-json`), fuzzy re-anchoring of notes on re-import (anchoredText is stored for this), overlapping-note underline rendering. *(The **history** half of "popover vs sidebar" graduated into [ticket 41](issues/41-discussion-sidebar.md), which answers it for all four Claude kinds. Notes were deliberately left out of that ticket — see the next entry — so the notes list is still a popover, and now a popover sitting beside a sidebar that does the same job for a different kind of thing.)*
+- Notes as a fifth kind in the discussion sidebar — ruled out of [ticket 41](issues/41-discussion-sidebar.md) as scope, not as a bad idea: the sidebar became the record of the exchange *with Claude*, and notes are the reader's own writing with their own write affordance, their own jump, and editing and deletion that would have to move with them. The accepted cost is two book-anchored lists whose row design and ordering can drift, which is exactly the thing that will make this decidable — once one of them is nicer than the other, someone will want them merged. The anchors already agree (`Note` carries the same `(chapter, section, word)` tuple), so nothing is blocked; this is a taste question wearing a scope question's clothes.
+- A PDF page number as a citation anchor — ruled out of [ticket 39](issues/39-search-row-chapter.md) on measurement rather than preference: `ExtractedLine.page` exists during import and is discarded at the structuring boundary, no model has a page field, and the source PDF is unreachable afterwards, so the row physically cannot print one. Reviving it costs a persisted page on blocks **and a re-import of every book on the shelf** — and the payoff is real but narrow (quoting to someone holding the paper copy; nothing in the app itself wants a page). Worth revisiting only if the extraction path is being opened anyway, which [ticket 38](issues/38-pdf-extraction-options.md)'s `CGPDFScanner` recommendation may yet do. A synthetic word-count page was rejected outright: it would not match a physical copy, which is the only reason to want one.
 - Correcting a book's identity — ticket 24 gives every book a cover and a subject icon, both guessed (a measured page-1 gate, then a keyword pass upgraded by a wiki read). Nothing lets a reader fix a wrong one, or fetch a real cover for a book imported before capture existed short of a full re-import. Whether that needs a UI at all, and whether editing title/author belongs with it, is unclear until the guesses have been lived with.
 - Pacing calibration — effective speed runs ~10% under nominal WPM; decide whether to normalize weights per chapter.
 - App Sandbox / distribution story — spawning the `claude` CLI likely conflicts with the App Sandbox; fine unsandboxed for a dev prototype, but signing/notarization/App Store needs a real answer later.
