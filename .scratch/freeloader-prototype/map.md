@@ -54,6 +54,8 @@ A working prototype of **Freeloader** — a SwiftUI multiplatform (macOS-first, 
 - [Task: prepare chapter 1 before the reading view opens](issues/27-prepare-first-chapter.md) — done pending taste pass: `BookPreparer` runs import as named stages (reading/structuring/cover/saving/typesetting) and warms the opening chapter to a laid-out column, with the next chapter's build and front matter **concurrently** (they share no inputs, so the bar costs the slowest not the sum). Structural blocker split by *kind*: font size is per-book on `ReadingPosition.fontSize` (fixing its silent reset to 25) and seeded in `ReadingView.init` — not `.onAppear`, which would fire the first layout at the wrong size and miss the warm — while viewport width is a UserDefaults cache hint, since it describes the window, not the book. With no remembered width we **decline to guess** and warm only the build. Key trap found: `chapterIndex` starts at 0 and only moves pre-layout when `restore()` calls `landResume`, so warming only the saved chapter would have missed the common route — both ends are warmed instead. Also killed two whole-book main-thread flattens (`ChapterSource` materialised text for a legacy fallback modern books never take; the wiki's eligibility gate joined every chapter on the relaunch scan) via `ContentBlock.approxWordCount`. Progress is weighted by *measured* stage durations, so the first import calibrates ticket 28's bar. Migration verified live (`ZFONTSIZE` added, 1 book / 237 sections intact); import-to-first-paint timing is the human's acceptance test (commit 110d1a8).
 - [Prototype: tell the reader when the wiki is still building](issues/31-wiki-incomplete-warning.md) — done pending taste pass: one caption line (`WikiReadinessCaption`, new `Freeloader/Claude/WikiReadiness.swift`) in the Define/Explain panel header and under the retention verdict — nowhere else. The condition is **book-level**, overruling the agent's chapter-level proposal on the user's better reason: later chapters give context on earlier ones, so an answer about chapter 2 really is thinner while chapter 9 is unwritten. **Quantified** ("12 of 31 chapters" — the only part that says how much to discount the answer) and **frozen** at panel-open / grade-request, because the caption describes *this answer's* grounding and `WikiGenerator.progress` is `@Observable` (an unfrozen count would tick beside prose being read). Never self-suppresses: it's a property of each answer, not a notification. Two registers — "still being written" implies *ask later, it improves*, a lie once the build has `.failed`, which gets its own line; `.unavailable` says nothing at all because the ask itself fails and the modals' failure views already speak. On retention it sits with the **verdict**, not the question — compose-time is for recalling, and the verdict is where an undeserved "revisit" lands. Build-verified only; not observed live (the app was already running from `/Applications` on the same store, and staging it means burning wiki quota) — three incomplete wikis in the real store mean the next launch exercises it.
 
+- [Prototype: find in book](issues/33-book-search.md) — done pending taste pass. The app could pace you, define a word, quiz you and walk you back five checkpoints, and could not find a word you had already read; ⌘F was unbound app-wide. Whole-book substring search, live as you type, in **the one overlay here that is not a scrimmed card** — it takes width from the column instead of covering it, because unlike Resume/Note/Retention/Define it doesn't ask the reader anything, it *points*, and the page is the answer. (Taking width rather than floating also means the column genuinely re-lays out, so every highlight rides ticket 13's real frames instead of a stale snapshot.) Hits live in the **section-relative body-word space notes already use**, never the column space — resolving to a column index would mean laying every chapter out and `ChapterLayoutEngine` caches six — which buys the feature for free and converts it into a correctness problem: this tokenizer must reproduce the column's word sequence *exactly*. **Verified rather than asserted**, with the real `ChapterLayoutEngine` as oracle over real store data: 304 landings, zero mislanded; the layout's body-word count (10,976) equals the index's token count and `columnWords` is that plus exactly the 11 synthetic heading words; and the per-token matcher differentially matched a naive joined-string search on 1,058 hits with zero disagreements. **Measurement said stop optimising** — 17ms to index 99K words, 1–20ms per query — so there is no per-term index at all, just a full scan per settled keystroke; phrase queries are *faster* than single-word ones because `hasSuffix` rejects almost every token instantly. Landing reuses ticket 19 (checkpoint dropped at the spot left, so ← walks home — without it search is a one-way door), and the landed match needs no third visual channel because landing *moves the cursor there*: matches wear the shelf's cool 218° wash, the landed one wears the amber cursor. `ContentBlock.approxWordCount` was rejected as an oracle on inspection — it counts markers and box labels, which are decorations and never words. Two cross-ticket bugs caught in review: a cancelled index build would have doubled every hit, and the panel's narrower column was being written into `ReadingViewportMemory`, which would have had a quit-mid-search throw away ticket 27's warm on the one path it exists for. Not seen by an agent (no screenshots) — the taste pass is the acceptance test (commit aa44b0c).
+
 ## Open reading-experience tickets (added 2026-07-23)
 
 Reading-flow refinements after the first walkthrough; all sit on the infinite-scroll rework (ticket 13) that redefines the cursor/position model, so they're blocked on it.
@@ -88,26 +90,17 @@ next paragraph, and asked whether structural layout wasn't already fixed. It was
 anyway, with the LLM pass named as the upgrade path and never built.
 
 
-### Finding things again (added 2026-07-26)
-
-The app can pace you, define a word, quiz you and walk you back five checkpoints — but it
-cannot find a word you already read. Cmd+F is unbound app-wide and there is no
-text-matching code anywhere in the project. For a tool pitched at ADHD reading, "I know
-they said this three chapters ago" is the most ordinary ask there is.
-
-- [Prototype: find in book](issues/33-book-search.md) — **frontier**, flagged *very
-  important* by the user. Scope set in grilling: whole **book**, field + **results list**
-  (not next/next stepping — 47 hits in 227k words is the wrong shape for a ‹ › pair), a
-  **real jump** that drops a ticket-19 checkpoint so the left arrow walks you home,
-  haystack = every block kind **plus headings** (notes and wiki are a third store, ruled
-  out), **substring live as you type**, and — the one deliberate break from house style —
-  a **side panel that leaves the page lit**, because unlike every other overlay here the
-  page *is* the answer. Recon settled the mechanics: search `BookSection.blocks` not
-  layouts (engine capacity 6), highlight as a wash layer or it undoes tickets 21/22, and
-  mind the three distinct word-index spaces.
-
 ## Not yet specified
 
+- How forgiving search should be *inside* a token — ticket 33 is substring-matching over raw
+  tokens, which makes trailing punctuation free (`entropy` finds `entropy,`) but leaves
+  internal punctuation literal: `dont` does not find `don't`, and `wellknown` does not find
+  `well-known`. `WordFeatureStore.normalize` already folds exactly those cases and was
+  deliberately **not** used, because folding the corpus would cost the snippet its real
+  text and the phrase matcher its token boundaries. Ticket 25 is the warning here: its
+  measured OOV bug was led by `don't`/`it's`/`you'll`, so the contraction case is not
+  hypothetical. Whether it is worth a second folded index can't be judged until someone
+  searches for a contraction and is annoyed.
 - Library-wide search across every book — ticket 33 scoped to one book deliberately; "who
   talked about entropy?" is a real question for a learning tool but needs a cross-book
   result list and book-switching navigation, which is its own surface.

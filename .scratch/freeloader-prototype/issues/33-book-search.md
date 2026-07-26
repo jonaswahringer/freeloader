@@ -1,7 +1,7 @@
 # Prototype: find in book — Cmd+F across the whole book
 
 Type: prototype (HITL)
-Status: **claimed** 2026-07-26 — in progress
+Status: **closed** 2026-07-26 — done pending taste pass (commit aa44b0c)
 Blocked by: —
 
 ## Question
@@ -114,3 +114,102 @@ its scroll), 21/22 (why the highlight is a wash layer), 20 (the block kinds bein
 10 (notes — the nearest existing jump, and the anchor index space to match).
 Collision watch: [ticket 32](32-llm-structure-pass.md) is in flight in `ColumnLayout.swift`
 and `ColumnView.swift`.
+
+---
+
+## Answer (2026-07-26, commit aa44b0c)
+
+Built as scoped. `Freeloader/Reading/BookSearch.swift` (corpus, matcher,
+controller), `SearchPanel.swift` (the surface), a Search extension on
+`ReadingView` (keys and landing), and one wash layer in `ColumnView`.
+
+### What measurement changed
+
+**Decision 1 — "measure before assuming" — and the measurement said stop
+optimising.** Over *The Pragmatic Programmer* (11 chapters, 237 sections,
+~99K words) the whole index builds in **17ms** and a query costs **1–20ms**.
+So there is no per-term index, no incremental narrowing, no cached result
+set: the corpus is scanned in full on every settled keystroke, because the
+scan is cheaper than any structure that would avoid it. Phrase queries are
+*faster* than single-word ones (1–2ms vs ~20ms) — `hasSuffix` rejects almost
+every token immediately, where `contains` must actually search each one.
+
+The one thing that measurement did *not* excuse is lowercasing: the corpus
+keeps a pre-lowered copy of every token, because folding 99K tokens per
+keystroke is exactly the cost the numbers above don't include.
+
+### The invariant this ticket really rests on, and how it was checked
+
+Hits are expressed in the **section-relative body-word** space (the one
+`Note` uses), never the column space — resolving to a column index would
+mean laying every chapter out, and `ChapterLayoutEngine` caches six. That
+buys the feature for free but converts it into a correctness problem: the
+tokenizer here must reproduce the column's word sequence **exactly**, or
+every cross-chapter landing drifts by a few words in a way no one would
+trace back to search.
+
+It is verified, not asserted. A harness compiled the real app sources and
+used the actual `ChapterLayoutEngine` output as oracle against real blocks
+from the live store:
+
+- **304 landings** across 14 queries, resolved exactly as `applySearch`
+  does — **zero mislanded**.
+- The layout's own body-word count (**10,976**) equals the index's token
+  count for the same sections, and `columnWords = 10,987` is that plus the
+  11 synthetic heading words — the arithmetic closes.
+- The per-token matcher was differentially tested against a naive
+  joined-string substring search over 18 queries × 29 real sections:
+  **1,058 hits, zero disagreements.** The clever matcher is provably the
+  slow obvious one.
+
+`ContentBlock.approxWordCount` was **rejected as an oracle** on inspection:
+it counts list markers and box labels, which are decorations in the layout
+and never words, and splits on all whitespace where the column splits only
+on the literal space. It mirrors `flatten`, not the column. Anything built
+on it would have been quietly wrong.
+
+### Decisions taken while building
+
+2. **Ranking / rows.** Headings first (all of them, uncapped — they're few),
+   then body hits in reading order. A row shows its section title, or the
+   chapter title for a heading hit, with the matched run at full ink against
+   quieted context. Chapter titles are matched from their own table rather
+   than from the sections loop, so a chapter whose sections are all empty is
+   still findable by name.
+3. **The landed match needed no new visual channel.** Every match wears a
+   cool wash; the one landed on wears the **amber cursor**, because landing
+   *moves the cursor there*. The obvious third treatment would have been
+   redundant with a thing the page already does.
+4. **Opening search pauses**, exactly as setting a selection does — looking
+   away shouldn't let the cursor walk on unattended. Closing does **not**
+   resume and does **not** restore: the reader went to that hit on purpose.
+5. **Esc closes; the query and the built corpus survive** a close/reopen
+   within the session. The wash clears with the panel — it belongs to the
+   open search, not to the page.
+6. **The too-many case is stated, not hidden.** `the` really does match
+   6,382 times; the list shows the first 200 and says so. The full count is
+   why the scan deliberately continues past the cap.
+7. **iPad is answered, not deferred**: there is no ⌘F on a touch keyboard,
+   so Find is a toolbar item beside chapter/notes/history. ⌘F binds locally
+   on a hidden button the way the arrow keys already do, because the app has
+   no menu bar at all — see the fog entry.
+
+### Two bugs found by review, both cross-ticket
+
+- A **cancelled index build** (reader closes the panel mid-build) reset the
+  built flag but left the actor holding the chapters it had already added —
+  reopening would have added them again and shown every hit twice.
+- The panel's narrower column was being written into
+  **`ReadingViewportMemory`**. Quitting with search open would have
+  pre-warmed the next launch at a width the app never renders at — throwing
+  away ticket 27's warm on the one path that exists for it. The page now
+  only remembers the width of an unobstructed column.
+
+### Not verified
+
+Build-verified and logic-verified, **not seen**. An agent cannot screenshot
+this app (recorded in memory), so the panel's proportions, the cool wash
+against warm paper, and whether the results list reads at a glance are the
+human's acceptance test. The stated one: mid-chapter, remember a term from
+earlier, ⌘F, pick it from the list, read the hit, press left arrow, land
+back exactly where you were.
