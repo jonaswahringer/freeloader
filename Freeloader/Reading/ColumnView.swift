@@ -63,6 +63,8 @@ struct ColumnView: View {
     let menuVisible: Bool
     /// Whether the selection menu offers the Note action (needs a real book).
     let canNote: Bool
+    /// Ticket 34: the copy item shows its brief "Copied" acknowledgement.
+    let copyConfirmed: Bool
     /// Anchored notes intersecting this chapter (ticket 10), as global word
     /// ranges — rendered as faint amber underlines.
     let noteRanges: [Range<Int>]
@@ -148,7 +150,10 @@ struct ColumnView: View {
                 .accessibilityHidden(true)
 
             if menuVisible, let position = menuPosition {
-                SelectionMenu(scheme: scheme, canNote: canNote, onAction: onSelectionAction)
+                SelectionMenu(
+                    scheme: scheme, canNote: canNote, copied: copyConfirmed,
+                    onAction: onSelectionAction
+                )
                     .position(position)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
@@ -422,7 +427,10 @@ struct ColumnView: View {
         guard let first = selectionRects.first, let last = selectionRects.last else {
             return nil
         }
-        let halfWidth: CGFloat = canNote ? 128 : 95
+        // Grown by roughly one item for ticket 34's Copy (sized on its wider
+        // "Copied" state). Only ever a clamp against the column edges, so an
+        // approximation costs at most a few points of drift near the margin.
+        let halfWidth: CGFloat = canNote ? 174 : 134
         let width = layout.spec.columnWidth
         let x = min(max(first.midX, halfWidth), max(width - halfWidth, halfWidth))
         let y = first.minY > 52 ? first.minY - 30 : last.maxY + 32

@@ -256,6 +256,11 @@ struct ReadingView: View {
     /// The open Define/Explain modal, when any.
     @State private var discussion: DiscussionController?
     @State private var showHistory = false
+    // Ticket 34: copy acknowledgement. `copyPulse` is bumped per copy so a
+    // second ⌘C restarts the timer rather than inheriting the first one's
+    // remaining time; `copyConfirmed` is what the menu reads.
+    @State private var copyPulse = 0
+    @State private var copyConfirmed = false
 
     // Ticket 10: anchored notes.
     /// Anchor captured from the selection while the note composer is open.
@@ -472,7 +477,7 @@ struct ReadingView: View {
                 }
             }
         }
-        .background { searchShortcuts }
+        .background { hiddenShortcuts }
         .overlay { discussionOverlay }
         .overlay { noteComposerOverlay }
         .overlay { resumeOverlay }
@@ -518,6 +523,17 @@ struct ReadingView: View {
         }
         .onChange(of: readingMode) {
             book?.readingPosition?.readingMode = readingMode.rawValue
+        }
+        .task(id: copyPulse) {
+            guard copyPulse > 0 else { return }
+            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                copyConfirmed = true
+            }
+            try? await Task.sleep(for: .seconds(1.1))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                copyConfirmed = false
+            }
         }
         .task(id: pipelineRequest) { await runPipeline() }
         .task(id: isPlaying) { await playbackLoop() }
@@ -971,6 +987,7 @@ struct ReadingView: View {
                             selection: selection,
                             menuVisible: selectionMenuShown,
                             canNote: book != nil,
+                            copyConfirmed: copyConfirmed,
                             noteRanges: noteRanges,
                             searchRanges: searchRanges,
                             onTapWord: { jump(toWord: $0) },
@@ -1367,7 +1384,24 @@ extension ReadingView {
             openDiscussion(kind: action == .define ? "define" : "explain")
         case .note:
             openNoteComposer()
+        case .copy:
+            copySelection()
         }
+    }
+
+    /// Ticket 34: put the selection on the pasteboard.
+    ///
+    /// The selection deliberately stays lit and the menu stays up — copying is
+    /// the one selection action that doesn't consume the selection, and having
+    /// just copied a sentence is a common moment to also want to Note it.
+    /// Playback is left alone for the same reason: unlike Define/Explain, this
+    /// doesn't take the reader off the page.
+    func copySelection() {
+        guard let column = displayedLayout, let selection else { return }
+        let text = column.passageText(in: selection)
+        guard !text.isEmpty else { return }
+        Pasteboard.write(text)
+        copyPulse += 1
     }
 
     /// Fresh thread from the current selection. The reading position is
@@ -1378,7 +1412,7 @@ extension ReadingView {
         let range = selection.clamped(to: 0..<column.wordCount)
         let words = column.words[range]
         guard let first = words.first else { return }
-        let text = words.map(\.plain).joined(separator: " ")
+        let text = column.passageText(in: range)
 
         isPlaying = false
         let thread = DiscussionThread(selectedText: text, kind: kind)
@@ -1540,7 +1574,7 @@ extension ReadingView {
             $0.sectionIndex == first.sectionIndex && !$0.isHeading
         } ?? 0
         let target = NoteDraftTarget(
-            excerpt: words.map(\.plain).joined(separator: " "),
+            excerpt: column.passageText(in: range),
             chapterIndex: chapterIndex,
             sectionIndex: first.sectionIndex,
             wordIndex: first.id - sectionStart,
@@ -2006,6 +2040,15 @@ extension ReadingView {
         }
     }
 
+    /// Every zero-size key binding, in one plane behind the page. Kept as a
+    /// single `.background` rather than one per feature: `body` is already at
+    /// the type-checker's limit, and a second one tipped it over (ticket 34).
+    @ViewBuilder
+    var hiddenShortcuts: some View {
+        searchShortcuts
+        copyShortcut
+    }
+
     /// Zero-size key bindings behind the page. The app has no menu bar at all
     /// (`FreeloaderApp` declares no `.commands`), so ⌘F is bound the way the
     /// arrow keys and Space already are — locally, on a button. Gated on no
@@ -2028,6 +2071,28 @@ extension ReadingView {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
+    }
+
+    /// ⌘C on a live selection (ticket 34), bound the same local way ⌘F is —
+    /// but with a caveat ⌘F did not have: macOS *already* owns ⌘C. Every
+    /// SwiftUI app gets a standard Edit ▸ Copy item, and ours sits there
+    /// permanently greyed out because nothing in the responder chain
+    /// implements `copy:`. A disabled menu item declines the key equivalent
+    /// and lets it fall through to the window, which is why this works — if
+    /// that ever stops being true, the fix is the app's first `.commands`
+    /// block replacing `CommandGroup(.pasteboard)`, not a bigger gate here.
+    ///
+    /// Unlike `searchShortcuts` this is NOT gated on `book != nil`: the
+    /// no-book sample chapter has selectable prose, and nothing about copying
+    /// it needs somewhere to persist.
+    @ViewBuilder
+    var copyShortcut: some View {
+        Button("Copy", action: copySelection)
+            .keyboardShortcut(plainKeysActive && selection != nil
+                ? KeyboardShortcut("c", modifiers: .command) : nil)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
     }
 
     /// ⌘F on a closed panel opens it; on an open one it puts the caret back in
