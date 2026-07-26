@@ -1,7 +1,7 @@
 # Prototype: phrase-level salience — emphasise the word that carries the sentence
 
 Type: **prototype** (HITL)
-Status: **closed** 2026-07-26 — done pending taste pass
+Status: **re-opened** 2026-07-26 — claimed, revision in progress (see Revision below)
 Blocked by: 25 (done 2026-07-26, commit d2acb39)
 
 ## Question
