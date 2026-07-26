@@ -337,3 +337,117 @@ one.**
   corpus, not estimates.
 - **Not verified visually.** Whether a page at 52.7% ink reads as emphatic or as shouting
   is exactly the taste call an agent cannot make.
+
+---
+
+## Second revision (2026-07-26): meaning, not rarity
+
+Reader, on seeing the binary rule: *"You seem to be confusing 'meaningful' with 'rare'."*
+With a test case:
+
+> In some ways **programming** is like **painting**.
+
+Neither word is rare, but both carry the sentence.
+
+### The measurement that reframed the ticket
+
+| word | Zipf | importance |
+|---|---|---|
+| painting | 4.33 | 0.445 |
+| **programming** | 4.69 | **0.385** |
+| **ways** | 4.75 | **0.375** |
+
+`programming` and `ways` are equally rare to within 0.01. **No frequency rule — absolute,
+clause-relative or sentence-relative — can separate the subject of that sentence from its
+padding.** The first revision's problem was not the threshold and not the table size; it
+was the choice of signal. That also retires the "30–50k table" follow-up as the headline
+fix: a bigger table sharpens rarity, and rarity was never the thing being asked for. (It
+is also unobtainable offline — the fetch of Norvig's `count_1w.txt` returned an error page.)
+
+### What replaced it
+
+Salience takes the better of two readings, and selection is sentence-relative.
+
+1. **Keyness** (new `BookTermWeights.swift`) — the ratio of a word's rate in THIS book to
+   the rate general English predicts. Needs no bundled resource: the book is its own
+   corpus. Over 328k tokens it reads each book's subject straight off:
+
+   - *The Pragmatic Programmer* → pragmatic, duplication, orthogonality, refactoring,
+     metadata, tracer, prototype
+   - *Hands-On ML* → dataset, tensorflow, neural, regression, gradient, batch, keras
+
+2. **Rarity** — ticket 25's score, but **only for words the table resolved**. An
+   out-of-table word is not known to be rare, only to be unlookuppable. Charging it the
+   rare rate is precisely what made the previous revision highlight our lexical gaps.
+
+3. **`LightWords`** — open-class words that carry no topic (`ways`, `thing`, `use`,
+   `figure`) plus an `-ly` adverb test. `ways` is a noun as much as `programming` is, so
+   neither the table nor a part-of-speech tagger can reach it; it is lexical knowledge and
+   is written down as such.
+
+4. **Sentence-relative selection** — a word is highlighted for leading its own sentence
+   (≥55% of the sentence peak, ≥0.42 absolute, max 2 per sentence). This is the part that
+   reads context, and it is what lets `painting` stand beside `programming` while `events`
+   does not stand beside `exceptions`.
+
+### Both test cases, through the shipped code path
+
+```
+In SOme WAys [programming] Is LIke [painting].
+[Exceptions] SHOuld Be REServed For UNEXpected EVEnts.
+```
+
+The exceptions failure from the first revision is fixed by consequence, not by patch.
+
+### Numerals (reader, same session)
+
+> Numbers shall be fully bold as well. In these cases it doesn't make sense to just
+> highlight a part.
+
+Correct, and a real defect: a bionic prefix anchors the eye on the letters that let it
+*predict* the rest of the word, and a number's digits predict nothing — `10,000` read as
+`10` for the instant before the eye finished it. Numerals now bold whole, with trailing
+punctuation left plain (`[10,000].`). They stay out of the salience competition, so a page
+number never spends one of a sentence's two highlights.
+
+### Density
+
+| metric | PragProg | Hands-On ML |
+|---|---|---|
+| words fully bold | 11.2% | 9.6% |
+| …of which numerals | 19.5% | 11.1% |
+| p90 per paragraph | 18.2% | 17.4% |
+| paragraphs with none | 3% | 2% |
+
+Non-numeral highlight rate (~9%) matches the previous rule's ink budget — the difference is
+entirely in *which* words get it.
+
+### Rejected along the way
+
+- **`NLTagger` part-of-speech vetoes.** Measured slightly better (8.8% vs 9.6%) but does
+  not separate `ways` from `programming` (both nouns), is not thread-safe on the
+  synchronous build pass, and needs its tokens mapped back onto the space-split ones. The
+  `-ly` stem test plus a small adverb list recovered nearly all of it for none of the cost.
+- **Chapter-level keyness.** Far cheaper (no plumbing, no ordering constraint) and
+  unusable: across 64 real chapters the median is 5,333 words but the 10th percentile is
+  **60**, and a 60-word chapter makes every word it repeats look like a term of art.
+
+### Verification
+
+- macOS build green. Staged tree reconstructed and compiled in isolation — a concurrent
+  session holds `ColumnLayout.swift`, so only this ticket's hunks were committed from it.
+- Numbers above come from driving the **real `Bionic.wordEmphases`**, not a mirror of it.
+  The first pass at that harness reported `a` as the most-highlighted word in the book — a
+  detector bug (a 1-letter word is "fully bold" under ticket 04 too), fixed before the
+  numbers above were taken. Worth recording: the mirror driver used earlier in this ticket
+  could not have caught that.
+- **Not verified visually.** Whether ~9% of words at full weight reads as guidance or as
+  clutter is the taste call that still needs a human.
+
+### Open
+
+- Keyness is computed per book on first chapter build (~400ms, off-main, cached). A book
+  opened for the very first time therefore pays it inside the first chapter's build.
+- `EmphasisTunables.phraseSalience`/`phraseContrast`/`phraseMaxWords` and
+  `Bionic.snapped` are now dead. Left in place as the record of two superseded rules;
+  worth a sweep if the file is touched again.
