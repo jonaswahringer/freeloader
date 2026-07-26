@@ -226,10 +226,23 @@ actor BookSearchIndex {
                     codeSpans.append(start..<tokens.count)
                 }
             default:
-                // Everything else flows as prose. Markers and labels are
-                // decorations in the layout, so they are deliberately absent.
+                // Everything else flows as prose. List markers and box labels
+                // are decorations in the layout, so they are deliberately
+                // absent.
                 for item in block.items {
                     tokens.append(contentsOf: item.text.split(separator: " ").map(String.init))
+                }
+                // A quote's citation IS flowed as words (ticket 39), so it must
+                // be indexed — and indexed HERE, after the quote's items, which
+                // is exactly where `layoutAttribution` appends it. Get the
+                // position wrong and every landing later in the chapter drifts;
+                // omit it and "King Lear" is unfindable in the one place it
+                // appears. The em dash the layout prepends is decoration added
+                // at render time and is not part of any token.
+                if block.kind == .quote, let citation = block.label {
+                    tokens.append(
+                        contentsOf: citation.split(separator: " ").map(String.init)
+                    )
                 }
             }
         }

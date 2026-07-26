@@ -78,6 +78,10 @@ struct WordPacingContext: Sendable {
     /// listing (ticket 20). 0 for ordinary words. Wall-clock, not weight, so it
     /// survives high WPM exactly like the heading dwell.
     var blockEntryDwell: Double = 0
+    /// Ticket 39: this word opens a block the reader should be left alone with
+    /// (a code listing), so playback HOLDS here rather than timing a beat and
+    /// moving on by itself.
+    var blockEntryHolds: Bool = false
     /// Ticket 26's clause-attenuated importance — the exact number the word's
     /// bold ink was spent from. 0 for words that never went through the
     /// emphasis pass (synthetic headings, code lines), which is why
@@ -210,7 +214,16 @@ struct StructuralScorer: PacingScorer {
 struct BlockScorer: PacingScorer {
     let name = "block"
     func contribution(for ctx: WordPacingContext) -> PacingContribution {
-        ctx.blockEntryDwell > 0
+        // Ticket 39: a code listing HOLDS. A timed beat is the wrong instrument
+        // for it — how long a listing takes is a property of the listing and
+        // the reader, not of a tunable, and the old behaviour (beat, then skip
+        // the block automatically) meant the cursor moved on while the reader
+        // was still on line two. A hold hands that decision back: the reader
+        // presses on when they are done, exactly as at a section end.
+        if ctx.blockEntryHolds {
+            return PacingContribution(addedDwellSeconds: ctx.blockEntryDwell, hold: true)
+        }
+        return ctx.blockEntryDwell > 0
             ? PacingContribution(addedDwellSeconds: ctx.blockEntryDwell)
             : .none
     }

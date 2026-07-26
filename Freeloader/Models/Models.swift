@@ -41,6 +41,8 @@ final class Book {
     var notes: [Note] = []
     @Relationship(deleteRule: .cascade, inverse: \RetentionResult.book)
     var retentionResults: [RetentionResult] = []
+    @Relationship(deleteRule: .cascade, inverse: \QuizAttempt.book)
+    var quizAttempts: [QuizAttempt] = []
 
     /// Never nil at the call site — an unrecognised stored value reads as
     /// `.general`, whose plain book glyph is the honest answer anyway.
@@ -217,6 +219,53 @@ final class RetentionResult {
         self.answer = answer
         self.verdict = verdict
         self.feedback = feedback
+    }
+}
+
+/// One generated quiz set and what the reader did with it (ticket 40).
+///
+/// A row is inserted the moment a set is GENERATED, not when it is answered,
+/// and that is deliberate: the row is simultaneously the record and the
+/// budget. `QuizTunables.maxSetsPerSection` counts rows for a (chapter,
+/// section), so a reader who generates a set, reads one question and closes
+/// the modal has spent one of five — because the `sonnet` call was made. A
+/// budget that only decremented on completion would be gameable by closing.
+///
+/// The set itself is a Codable payload in one JSON blob rather than a tree of
+/// related models. `ContentBlock` is the precedent (it survived ticket 20's
+/// migration), and nothing queries *inside* a question — the sidebar (ticket
+/// 41) redisplays the whole attempt or none of it.
+@Model
+final class QuizAttempt {
+    var createdAt: Date
+    /// Which section was quizzed — the Note/RetentionResult convention.
+    var chapterIndex: Int
+    var sectionIndex: Int
+    /// 1-based set number within this section: "set 3 of 5".
+    var setOrdinal: Int
+    /// JSON-encoded `QuizSet` — questions, options, the answer key, and the
+    /// per-question explanations that get revealed on scoring.
+    var payload: Data
+    /// JSON-encoded `[[Int]]` — the option indices the reader picked, per
+    /// question. Nil until they submit; an abandoned set keeps its row (and
+    /// its cost) with nothing recorded against it.
+    var picks: Data?
+    /// Fraction of credit earned, 0…1. Nil until submitted.
+    var score: Double?
+    var book: Book?
+
+    init(
+        createdAt: Date = .now,
+        chapterIndex: Int,
+        sectionIndex: Int,
+        setOrdinal: Int,
+        payload: Data
+    ) {
+        self.createdAt = createdAt
+        self.chapterIndex = chapterIndex
+        self.sectionIndex = sectionIndex
+        self.setOrdinal = setOrdinal
+        self.payload = payload
     }
 }
 

@@ -317,6 +317,12 @@ enum PacingTunables {
     static let holdAtSectionEnd = true
     static let holdAtChapterEnd = true
     static let holdAtHeading = false
+    /// Ticket 39: playback stops when it reaches a code listing and waits for
+    /// the reader, instead of pausing one beat and skipping the block on their
+    /// behalf. `skipCodeBlocks` still governs what happens when they press on —
+    /// the cursor resumes PAST the listing rather than sweeping it word by word,
+    /// which bionic pacing through code was never going to do sensibly.
+    static let holdAtCodeBlock = true
     /// WALL-CLOCK seconds to wait at a section/chapter end when its HOLD is
     /// turned OFF — the ticket's "long wait" alternative to a hard stop. 0 by
     /// default because the hold does the digesting; set these (and clear the
@@ -446,7 +452,7 @@ struct LayoutWord: Sendable, Identifiable {
 
     /// Whether this word participates in Dock magnification: headings and code
     /// lines do not (ticket 20 — magnifying a whole code line is noise).
-    var magnifies: Bool { !isHeading && role != .code }
+    var magnifies: Bool { !isHeading && role != .code && role != .attribution }
 }
 
 /// Rendering/pacing role of a laid-out word within its content block.
@@ -748,8 +754,11 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var itemSpacing: CGFloat { lineSpacing * 1.15 }
     /// Height reserved above a labelled box's body for its header row.
     var boxLabelHeight: CGFloat { fontSize * 1.35 }
-    /// Height reserved below a quote for its citation (ticket 32).
+    /// Height of one citation line below a quote (ticket 32; flowed as real
+    /// words since ticket 39).
     var attributionHeight: CGFloat { fontSize * 1.5 }
+    /// Type size of a quote's citation — smaller than the quote it credits.
+    var attributionSize: CGFloat { fontSize * 0.78 }
     /// Line advance for a verbatim code line (no wrapping/paragraph spacing).
     var codeLineHeight: CGFloat { (fontSize * 0.92) * 1.5 }
 }
@@ -934,6 +943,16 @@ actor ChapterLayoutEngine {
         // Verbatim code lines are set in the same monospace face ChapterBuilder
         // built them with (size × 0.92), so measured widths match what's drawn.
         let monoRegular = monoFont(size: spec.fontSize * 0.92)
+        // Ticket 39: a citation is set smaller and italic, so it needs its own
+        // metric — the body measure would leave every glyph in a frame wider
+        // than the ink drawn inside it.
+        let attributionFont = serifFont(size: spec.attributionSize, weight: .regular)
+        func measureAttribution(_ word: String) -> CGFloat {
+            lineWidth(NSAttributedString(
+                string: word.isEmpty ? " " : word, attributes: [.font: attributionFont]
+            ))
+        }
+
         func measureMono(_ line: String) -> CGFloat {
             lineWidth(NSAttributedString(
                 string: line.isEmpty ? " " : line, attributes: [.font: monoRegular]
@@ -1042,6 +1061,64 @@ actor ChapterLayoutEngine {
             lineIndex += 1
             y += lineHeight
             return true
+        }
+
+        // Ticket 39: lay a quote's citation as real, wrapping WORDS.
+        //
+        // It used to be a `LayoutDecoration`, which made it invisible to
+        // `ChapterLayout.words` — the single list that search lands in,
+        // selection sweeps and Copy reads. So the one line on the page naming
+        // the source could not be found, selected or copied. Flowing it fixes
+        // all three at once, because all three are built on words.
+        //
+        // The em dash is prepended here rather than drawn by the renderer, so
+        // what the reader selects is what they see. It rides on the first word
+        // so it can never be selected alone.
+        func layoutAttribution(
+            _ text: String, indentX: CGFloat, width: CGFloat, sectionIndex: Int
+        ) {
+            let pieces = text.split(separator: " ").map(String.init)
+            guard !pieces.isEmpty else { return }
+            let words_ = ["\u{2014} " + pieces[0]] + pieces.dropFirst()
+
+            y += spec.lineSpacing * 0.5
+            let height = ceil(attributionFont.ascender - attributionFont.descender)
+            var x: CGFloat = 0
+            var lineStartWord = words.count
+            for piece in words_ {
+                let w = measureAttribution(piece)
+                if x > 0, x + w > width {
+                    lines.append(LayoutLine(
+                        minY: y, maxY: y + height, wordRange: lineStartWord..<words.count
+                    ))
+                    lineIndex += 1
+                    lineStartWord = words.count
+                    x = 0
+                    y += height + spec.lineSpacing * 0.5
+                }
+                words.append(LayoutWord(
+                    id: words.count,
+                    text: Bionic.buildCitationWord(
+                        piece, size: spec.attributionSize,
+                        scheme: spec.dark ? .dark : .light
+                    ),
+                    plain: piece,
+                    frame: CGRect(x: indentX + x, y: y, width: w, height: height),
+                    line: lineIndex, sectionIndex: sectionIndex,
+                    role: .attribution, pacing: .neutral
+                ))
+                pacingInputs.append((
+                    features: WordFeatureStore.shared.features(for: piece),
+                    punct: .none, paraEnd: false, headingLevel: nil,
+                    entryDwell: 0, salience: 0
+                ))
+                x += w + gap * 0.6
+            }
+            lines.append(LayoutLine(
+                minY: y, maxY: y + height, wordRange: lineStartWord..<words.count
+            ))
+            lineIndex += 1
+            y += height
         }
 
         // Lay a code block as verbatim monospace lines (ticket 20): one word per
@@ -1185,16 +1262,10 @@ actor ChapterLayoutEngine {
                         if i < block.items.count - 1 { y += spec.paragraphSpacing }
                     }
                     if let attribution = block.label {
-                        decorations.append(LayoutDecoration(
-                            id: decorationID,
-                            kind: .attribution(attribution),
-                            frame: CGRect(
-                                x: indent, y: y,
-                                width: textWidth, height: spec.attributionHeight
-                            )
-                        ))
-                        decorationID += 1
-                        y += spec.attributionHeight
+                        layoutAttribution(
+                            attribution, indentX: indent, width: textWidth,
+                            sectionIndex: sectionIndex
+                        )
                     }
                     decorations.append(LayoutDecoration(
                         id: decorationID, kind: .quote,
@@ -1278,6 +1349,11 @@ actor ChapterLayoutEngine {
                     punctuation: input.punct,
                     isParagraphEnd: input.paraEnd,
                     blockEntryDwell: input.entryDwell,
+                    // Ticket 39: hold on the FIRST line of a code run, so the
+                    // reader leaves the listing rather than the timer doing it.
+                    blockEntryHolds: PacingTunables.holdAtCodeBlock
+                        && words[idx].role == .code
+                        && (idx == 0 || words[idx - 1].role != .code),
                     salience: input.salience
                 )
             }

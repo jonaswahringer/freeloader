@@ -1,7 +1,7 @@
 # Prototype: the voluntary quiz after the check-in
 
 Type: prototype (HITL)
-Status: open, unclaimed
+Status: claimed 2026-07-27 (agent session, wayfinder)
 Blocked by: — (09 closed)
 
 ## Question

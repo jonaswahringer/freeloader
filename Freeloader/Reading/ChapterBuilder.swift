@@ -107,6 +107,22 @@ enum Bionic {
         )
     }
 
+    /// One word of a quote's citation (ticket 39).
+    ///
+    /// Styled here rather than in the renderer for the same reason code lines
+    /// are: `WordGlyph` draws whatever `AttributedString` it is handed, so the
+    /// look and the CoreText measurement come from one description instead of
+    /// two that have to be kept in step. No bionic anchor — a citation is a
+    /// name, not something the eye should be walked through.
+    static func buildCitationWord(
+        _ word: String, size: CGFloat, scheme: ColorScheme
+    ) -> AttributedString {
+        var attr = AttributedString(word)
+        attr.font = .system(size: size, design: .serif).italic()
+        attr.foregroundColor = ReadingPalette.inkFaded(scheme)
+        return attr
+    }
+
     /// Where a word's bold anchor ends and how strongly it is inked.
     ///
     /// The renderer and the CoreText measurer in `ChapterLayoutEngine.build`
