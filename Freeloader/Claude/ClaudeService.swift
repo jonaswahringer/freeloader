@@ -9,6 +9,8 @@ import Foundation
 // - `--permission-mode dontAsk --allowedTools Read` so calls never prompt
 // - `--max-turns` >= 8 because tool turns count against the cap
 // - `--resume <session_id>` threads follow-ups (sessions are cwd-scoped)
+// - the child always gets an explicit cwd under Application Support (see
+//   `scratchDirectory`) — an inherited one is the whole filesystem
 //
 // On iPadOS the service reports `.unavailableOnPlatform` and every call
 // throws `ClaudeError.unavailable` — callers degrade gracefully.
@@ -76,7 +78,8 @@ struct ClaudeRequest: Sendable {
     /// not `--append-system-prompt`) — none of our tasks are coding work.
     var systemPrompt: String?
     /// Working directory — set to the book's wiki directory so relative `Read`s
-    /// hit wiki files and session storage is scoped per book.
+    /// hit wiki files and session storage is scoped per book. Nil falls back to
+    /// `ClaudeService.scratchDirectory`, never to an inherited cwd.
     var workingDirectory: URL?
     var allowedTools: [String] = ["Read"]
     var maxTurns: Int = 12
@@ -103,6 +106,16 @@ final class ClaudeService: Sendable {
         NSHomeDirectory() + "/.local/bin/claude",
         NSHomeDirectory() + "/.claude/local/claude",
     ]
+
+    /// Cwd for calls that have no book wiki to sit in — the import-time
+    /// structure pass and the sample chapter. Deliberately an empty, app-owned
+    /// directory: leaving `currentDirectoryURL` unset makes the CLI inherit
+    /// ours, and a LaunchServices-launched Mac app runs from `/`, which hands
+    /// Claude the whole filesystem as its project root. macOS then asks the
+    /// *reader* for Desktop/Documents/Downloads access in the middle of a page.
+    static let scratchDirectory: URL =
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Freeloader/Scratch", isDirectory: true)
 
     /// Global cap: 2 concurrent CLI processes. Background lanes (wiki, subject
     /// classification) share at most 1 slot between them and interactive lanes
@@ -198,10 +211,9 @@ final class ClaudeService: Sendable {
         let process = Process()
         process.executableURL = binary
         process.arguments = args
-        if let cwd = request.workingDirectory {
-            try? FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
-            process.currentDirectoryURL = cwd
-        }
+        let cwd = request.workingDirectory ?? Self.scratchDirectory
+        try? FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
+        process.currentDirectoryURL = cwd
 
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin
