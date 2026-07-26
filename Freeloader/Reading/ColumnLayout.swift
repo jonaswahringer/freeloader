@@ -644,28 +644,42 @@ struct ChapterLayout: Sendable {
     /// Returns nil for anything that is not a body word: headings have no
     /// sentence, and a `.code` word is a whole verbatim source line whose
     /// trailing `;` or `)` is not punctuation (ticket 20).
+    /// Words the sentence walk will travel in each direction before giving up.
+    /// Well past any real sentence; small enough that the pathological case
+    /// costs nothing.
+    static let sentenceWalkLimit = 120
+
     func sentenceRange(containing index: Int) -> Range<Int>? {
         guard words.indices.contains(index) else { return nil }
         let word = words[index]
         guard !word.isHeading, word.role == .body else { return nil }
         let section = word.sectionIndex
 
+        // Both walks are capped. Extraction can produce a long run carrying no
+        // terminator at all (a table flattened to prose, a stretch of list
+        // items), and the honest answer there is "no sentence" — a wash over
+        // 200 words is not a unit anyone is about to re-read, it just looks
+        // like the page broke. Bailing also keeps this bounded no matter how
+        // often the view body re-evaluates while paused.
         var start = index
-        while start > 0 {
+        while start > 0, index - start < Self.sentenceWalkLimit {
             let prev = words[start - 1]
             guard prev.role == .body, prev.sectionIndex == section,
                   prev.pacing.boundary == .none else { break }
             start -= 1
         }
+        guard index - start < Self.sentenceWalkLimit else { return nil }
 
         // Forward to the terminator inclusive: the word that ENDS the sentence
         // carries the boundary, so it belongs to the wash.
         var end = index
-        while end + 1 < words.count, words[end].pacing.boundary == .none {
+        while end + 1 < words.count, end - index < Self.sentenceWalkLimit,
+              words[end].pacing.boundary == .none {
             let next = words[end + 1]
             guard next.role == .body, next.sectionIndex == section else { break }
             end += 1
         }
+        guard end - index < Self.sentenceWalkLimit else { return nil }
         return start..<(end + 1)
     }
 }
