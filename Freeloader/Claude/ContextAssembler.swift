@@ -40,6 +40,19 @@ struct AssembledContext: Sendable {
     func prompt(question: String, isFollowUp: Bool = false) -> String {
         isFollowUp ? question : contextBlock + "\n\n" + question
     }
+
+    /// The same grounding under a different voice (ticket 40). Assembling the
+    /// context is the expensive half — it walks the book's sections to cut the
+    /// excerpt — and the role is just the system prompt, so a caller that
+    /// already holds a context for a spot should swap the voice rather than
+    /// re-cut the same excerpt.
+    func withRole(_ role: String) -> AssembledContext {
+        AssembledContext(
+            workingDirectory: workingDirectory,
+            systemPrompt: role,
+            contextBlock: contextBlock
+        )
+    }
 }
 
 enum ContextAssembler {

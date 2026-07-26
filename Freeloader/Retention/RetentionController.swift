@@ -94,6 +94,40 @@ final class RetentionController {
     /// grading. Non-nil only when the verdict deserves a caveat.
     private(set) var wikiReadiness: WikiReadiness?
 
+    /// Ticket 40: the quiz, once the reader opens that door. Non-nil takes
+    /// over the card — one modal, one interruption, and the held boundary
+    /// underneath is untouched either way.
+    private(set) var quiz: QuizController?
+
+    /// Whether "Quiz me" is worth offering at all: Claude reachable, and this
+    /// section has not already burned its five sets.
+    var canOfferQuiz: Bool {
+        guard ClaudeService.shared.isAvailable else { return false }
+        let spent = book.quizAttempts.count {
+            $0.chapterIndex == chapterIndex && $0.sectionIndex == sectionIndex
+        }
+        return spent < QuizTunables.maxSetsPerSection
+    }
+
+    /// Opens the quiz from either entry point — beside "Not now" while the
+    /// blank field is still up, and beside "Keep Reading" after a grade. The
+    /// first of those is the one that matters: a reader who freezes at an open
+    /// question currently produces *nothing*, and recognition is a door that
+    /// free recall closes.
+    func startQuiz() {
+        guard quiz == nil, canOfferQuiz else { return }
+        let controller = QuizController(
+            book: book,
+            chapterIndex: chapterIndex,
+            sectionIndex: sectionIndex,
+            isChapterEnd: isChapterEnd,
+            context: context.withRole(QuizController.quizMasterRole),
+            modelContext: modelContext
+        )
+        quiz = controller
+        controller.generate()
+    }
+
     init(
         book: Book,
         chapterIndex: Int,
@@ -129,6 +163,11 @@ final class RetentionController {
     func cancel() {
         task?.cancel()
         task = nil
+        // A quiz generation in flight when the reader closes the modal is
+        // dropped the same way a grade is — the CLI winds down on its own
+        // watchdog. The QuizAttempt row stays: the call was made, so the set
+        // is spent (see the model).
+        quiz?.cancel()
     }
 
     // MARK: Grading call (one-shot, structured)

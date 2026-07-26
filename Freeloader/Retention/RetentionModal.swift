@@ -60,18 +60,28 @@ struct RetentionModal: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch controller.phase {
-            case .composing:
-                composing.transition(.opacity)
-            case .grading:
-                grading.transition(.opacity)
-            case .feedback(let verdict, let feedback):
-                feedbackView(verdict, feedback).transition(.opacity)
-            case .failed(let message):
-                failureView(message).transition(.opacity)
+            // Ticket 40: once the quiz is open it OWNS the card. Same modal,
+            // same scrim, same held boundary underneath — the reader took a
+            // different door out of the same room, not a second interruption.
+            if let quiz = controller.quiz {
+                QuizCard(quiz: quiz, onClose: onClose, onKeepReading: onKeepReading)
+                    .transition(.opacity)
+            } else {
+                switch controller.phase {
+                case .composing:
+                    composing.transition(.opacity)
+                case .grading:
+                    grading.transition(.opacity)
+                case .feedback(let verdict, let feedback):
+                    feedbackView(verdict, feedback).transition(.opacity)
+                case .failed(let message):
+                    failureView(message).transition(.opacity)
+                }
             }
         }
-        .frame(maxWidth: 460)
+        // Three questions with options do not fit the check-in's 460 —
+        // the quiz widens the same card rather than opening a different one.
+        .frame(maxWidth: controller.quiz == nil ? 460 : 560)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(ReadingPalette.paperGlow(scheme))
@@ -88,6 +98,24 @@ struct RetentionModal: View {
             reduceMotion ? .default : .smooth(duration: 0.25),
             value: controller.phase
         )
+        .animation(
+            reduceMotion ? .default : .smooth(duration: 0.25),
+            value: controller.quiz == nil
+        )
+    }
+
+    /// The second door, offered at both beats (ticket 40). Deliberately a
+    /// QUIET button in both places: the written answer stays the primary,
+    /// because the stated risk of this whole ticket is that the easy path
+    /// sitting one click from the hard path cannibalises free recall. If the
+    /// walkthrough shows the reader always quizzing and never writing, the
+    /// thing to pull is the *composing-phase* entry, not the quiz.
+    @ViewBuilder
+    private var quizMeButton: some View {
+        if controller.canOfferQuiz {
+            quietButton("Quiz me", action: controller.startQuiz)
+                .help("Three quick questions instead — nothing to write")
+        }
     }
 
     // MARK: Composing (question + answer field)
@@ -129,6 +157,7 @@ struct RetentionModal: View {
                 quietButton("Not now", action: onClose)
                     .keyboardShortcut(.cancelAction)
                     .help("Skip this one — the page stays right here")
+                quizMeButton
                 Spacer()
                 primaryButton("Check me", action: submit)
                     .keyboardShortcut(.defaultAction)
@@ -251,6 +280,7 @@ struct RetentionModal: View {
                 quietButton("Stay here", action: onClose)
                     .keyboardShortcut(.cancelAction)
                     .help("Close and stay paused — glance back at the section")
+                quizMeButton
                 Spacer()
                 primaryButton("Keep Reading", action: onKeepReading)
                     .keyboardShortcut(.defaultAction)
