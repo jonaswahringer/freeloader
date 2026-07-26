@@ -313,6 +313,24 @@ struct ReadingView: View {
     /// resuming past the boundary.
     @State private var retention: RetentionController?
 
+    // Ticket 33: find in book. The controller outlives the panel — closing and
+    // reopening keeps both the query and the built corpus, because re-indexing
+    // a 227K-word book to search it twice would be the wrong kind of thrift.
+    @State private var search = BookSearchController()
+    @State private var showSearch = false
+    /// While the search field holds the keyboard, the page's plain-key
+    /// shortcuts must stand down (see `plainKeysActive`) or Space and the
+    /// arrows swallow the reader's typing.
+    @FocusState private var searchFieldFocused: Bool
+    /// This chapter's matches as global word ranges — recomputed off the
+    /// render path exactly like `noteRanges` (see `searchHighlightKey`).
+    @State private var searchRanges: [Range<Int>] = []
+    /// A search landing waiting for its chapter's layout (mirrors
+    /// `pendingJump` / `pendingResumeJump` / `pendingCheckpointJump`, kept
+    /// separate for the same reason: two in-flight jumps must never clobber
+    /// each other).
+    @State private var pendingSearchJump: SearchLanding?
+
     var book: Book?
 
     /// Ticket 27: the type size is seeded HERE rather than in `restore()`,
@@ -410,24 +428,51 @@ struct ReadingView: View {
         ZStack {
             backdrop
 
-            VStack(spacing: 10) {
-                readingSurface
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onGeometryChange(for: CGSize.self) { proxy in
-                        proxy.size
-                    } action: { size in
-                        pageArea = size
-                        // Ticket 27: the width the next pre-warm should key on.
-                        ReadingViewportMemory.remember(pageWidth: size.width)
-                    }
+            // Ticket 33: the search panel takes width from the page rather
+            // than covering it — an HStack, not an overlay. That is the whole
+            // point of the decision ("the page stays lit"), and it has a
+            // mechanical payoff too: the column genuinely re-lays out narrower,
+            // so every match highlight stays on its word instead of riding a
+            // stale snapshot of the frames.
+            HStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    readingSurface
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onGeometryChange(for: CGSize.self) { proxy in
+                            proxy.size
+                        } action: { size in
+                            pageArea = size
+                            // Ticket 27: the width the next pre-warm keys on —
+                            // and ONLY the width of an unobstructed page. With
+                            // the search panel open the column is deliberately
+                            // narrower, and remembering that would have quit
+                            // mid-search silently pre-warming the next launch
+                            // at a width it will never render at, throwing away
+                            // ticket 27's warm on the one path it exists for.
+                            if !showSearch {
+                                ReadingViewportMemory.remember(pageWidth: size.width)
+                            }
+                        }
 
-                bottomBar
+                    bottomBar
+                }
+                .padding(.horizontal, 48)
+                .padding(.top, 40)
+                .padding(.bottom, 16)
+                .overlay(alignment: .bottomTrailing) { typeButton }
+
+                if showSearch, book != nil {
+                    SearchPanel(
+                        controller: search,
+                        fieldFocused: $searchFieldFocused,
+                        onOpen: { jump(to: $0) },
+                        onClose: closeSearch
+                    )
+                    .transition(.move(edge: .trailing))
+                }
             }
-            .padding(.horizontal, 48)
-            .padding(.top, 40)
-            .padding(.bottom, 16)
         }
-        .overlay(alignment: .bottomTrailing) { typeButton }
+        .background { searchShortcuts }
         .overlay { discussionOverlay }
         .overlay { noteComposerOverlay }
         .overlay { resumeOverlay }
@@ -437,6 +482,7 @@ struct ReadingView: View {
         .toolbar {
             if book != nil {
                 chapterMenu
+                searchButton
                 notesButton
                 historyButton
             }
@@ -453,7 +499,8 @@ struct ReadingView: View {
             // those already manage their own "leaving" checkpoint (or, for
             // a checkpoint jump, would corrupt the back/forward stack it
             // just built).
-            if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil {
+            if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil,
+               pendingSearchJump == nil {
                 dropCheckpoint(Checkpoint(chapterIndex: oldValue, wordIndex: cursor))
             }
             isPlaying = false
@@ -475,6 +522,13 @@ struct ReadingView: View {
         .task(id: pipelineRequest) { await runPipeline() }
         .task(id: isPlaying) { await playbackLoop() }
         .task(id: noteAnchorKey) { recomputeNoteRanges() }
+        .task(id: searchHighlightKey) { recomputeSearchRanges() }
+        // Built the first time the panel opens, never on book open: a reader
+        // who never searches should not pay for an index they never use.
+        .task(id: showSearch) {
+            guard showSearch, let book else { return }
+            await search.buildIndex(for: book)
+        }
     }
 
     // MARK: Pipeline: build (cached) → lay out (cached) → present
@@ -546,6 +600,13 @@ struct ReadingView: View {
             // Ditto for an accepted cross-chapter resume landing (ticket 16).
             pendingResumeJump = nil
             applyResume(resumeJump.wordIndex, in: column)
+            Task { @MainActor in
+                scrollToCursor(column, animated: false)
+            }
+        } else if let searchJump = pendingSearchJump, searchJump.chapterIndex == chapterIndex {
+            // Ditto for a cross-chapter search landing (ticket 33).
+            pendingSearchJump = nil
+            applySearch(searchJump, in: column)
             Task { @MainActor in
                 scrollToCursor(column, animated: false)
             }
@@ -911,6 +972,7 @@ struct ReadingView: View {
                             menuVisible: selectionMenuShown,
                             canNote: book != nil,
                             noteRanges: noteRanges,
+                            searchRanges: searchRanges,
                             onTapWord: { jump(toWord: $0) },
                             onSelectionChanged: { range in
                                 if range != nil, isPlaying { isPlaying = false }
@@ -1021,11 +1083,21 @@ struct ReadingView: View {
         return Double(cursor) / Double(column.wordCount - 1)
     }
 
-    /// Plain-key shortcuts (Space/arrows) belong to the page only while no
-    /// modal composer needs the keyboard.
-    private var plainKeysActive: Bool {
+    /// True while nothing modal owns the screen.
+    private var modalsClosed: Bool {
         discussion == nil && noteTarget == nil && resumePrompt == nil
             && retention == nil
+    }
+
+    /// Plain-key shortcuts (Space/arrows) belong to the page only while no
+    /// modal composer needs the keyboard.
+    ///
+    /// Ticket 33 gates on the search FIELD's focus rather than on the panel
+    /// being open, and the difference is the feature: the panel is meant to
+    /// stay open while the reader reads the hit, and a reader who has clicked
+    /// back into the page should get Space and the arrows back immediately.
+    private var plainKeysActive: Bool {
+        modalsClosed && !searchFieldFocused
     }
 
     private var bottomBar: some View {
@@ -1893,6 +1965,178 @@ extension ReadingView {
         lastCenteredY = -1
         if let column = displayedLayout {
             centerOnCursor(column, force: true, animated: true)
+        }
+    }
+}
+
+// MARK: - Search (ticket 33: find in book)
+//
+// The corpus and the matching live in `BookSearch.swift`, the panel in
+// `SearchPanel.swift`. This extension is the glue: the keys that open it, and
+// the landing.
+//
+// The landing is deliberately not new machinery. A search hit is a
+// (chapter, section, section-relative word) triple — the same anchor a note
+// carries — so it lands the same way: cursor moved for real, paused, animated,
+// viewport ridden, and a checkpoint dropped at the spot being left so LEFT
+// ARROW walks the reader home. That last part is what makes search safe to use
+// mid-chapter: ticket 19 already built the way back, and search just has to
+// remember to use it.
+
+extension ReadingView {
+    /// A search landing waiting for its chapter's layout to land. Same shape
+    /// as `NoteJump` because it is the same problem — kept as its own type so
+    /// two in-flight jumps can never clobber each other (the rule ticket 16
+    /// set and 19 followed).
+    struct SearchLanding: Equatable {
+        let chapterIndex: Int
+        let sectionIndex: Int
+        /// Word offset within the section, headings excluded.
+        let wordIndex: Int
+    }
+
+    /// Also the iPad answer: there is no ⌘F on a touch keyboard, so Find sits
+    /// in the toolbar beside the chapter, notes and history controls.
+    var searchButton: some ToolbarContent {
+        ToolbarItem {
+            Button(action: focusSearch) {
+                Label("Find", systemImage: "magnifyingglass")
+            }
+            .help("Find in book (⌘F)")
+        }
+    }
+
+    /// Zero-size key bindings behind the page. The app has no menu bar at all
+    /// (`FreeloaderApp` declares no `.commands`), so ⌘F is bound the way the
+    /// arrow keys and Space already are — locally, on a button. Gated on no
+    /// modal being open, exactly like `plainKeysActive`, so a composer that
+    /// wants the keyboard keeps it.
+    @ViewBuilder
+    var searchShortcuts: some View {
+        if book != nil {
+            Button("Find in Book", action: focusSearch)
+                .keyboardShortcut(modalsClosed
+                    ? KeyboardShortcut("f", modifiers: .command) : nil)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+
+            Button("Close Search", action: closeSearch)
+                .keyboardShortcut(showSearch && modalsClosed
+                    ? KeyboardShortcut.cancelAction : nil)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// ⌘F on a closed panel opens it; on an open one it puts the caret back in
+    /// the field, which is what a second ⌘F means everywhere else.
+    func focusSearch() {
+        guard book != nil else { return }
+        if !showSearch {
+            // Searching is not reading: like setting a selection (see
+            // `onSelectionChanged`), it pauses the pacing rather than letting
+            // the cursor walk on unattended while the reader looks elsewhere.
+            isPlaying = false
+            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                showSearch = true
+            }
+        }
+        searchFieldFocused = true
+    }
+
+    /// Closing leaves the cursor exactly where the last landing put it — the
+    /// reader went there on purpose. Only the wash goes away.
+    func closeSearch() {
+        searchFieldFocused = false
+        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+            showSearch = false
+        }
+    }
+
+    /// Ride to a match: same chapter lands immediately, another chapter
+    /// switches and completes in `present(_:)` once its layout arrives.
+    func jump(to hit: SearchHit) {
+        guard book != nil else { return }
+        search.landedHitID = hit.id
+        // Ticket 19: the spot being left is worth remembering — this is the
+        // "checkpoint home" half of the decision, and without it search would
+        // be a one-way door.
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
+        isPlaying = false
+        heldBoundary = nil
+        let landing = SearchLanding(
+            chapterIndex: hit.chapterIndex,
+            sectionIndex: hit.sectionIndex,
+            wordIndex: hit.wordIndex
+        )
+        if hit.chapterIndex == chapterIndex, let column = displayedLayout {
+            applySearch(landing, in: column)
+        } else {
+            pendingSearchJump = landing
+            chapterIndex = hit.chapterIndex
+        }
+    }
+
+    /// Resolve the hit's SECTION-relative word into a COLUMN index and land on
+    /// it — the same two-line resolution `apply(_ jump:in:)` does for notes,
+    /// for the same reason (see the index-space note in `BookSearch.swift`).
+    ///
+    /// A heading hit arrives as `wordIndex: 0`, so it lands on the section's
+    /// first body word rather than on ticket 17's synthetic heading word: every
+    /// other landing in this app steps off headings deliberately
+    /// (`nudgedAwayFromHeading`), and the title stays in view above anyway
+    /// because the viewport rides to 30% from the top.
+    func applySearch(_ landing: SearchLanding, in column: ChapterLayout) {
+        guard column.wordCount > 0 else { return }
+        let sectionStart = column.words.firstIndex {
+            $0.sectionIndex == landing.sectionIndex && !$0.isHeading
+        } ?? 0
+        let global = min(max(sectionStart + landing.wordIndex, 0), column.wordCount - 1)
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
+            cursor = nudgedAwayFromHeading(global, in: column)
+        }
+        scrollToCursor(column, animated: !reduceMotion)
+        persistPosition()
+    }
+
+    /// Cheap fingerprint of what the page's match wash depends on. Keyed on
+    /// the controller's result GENERATION rather than on the query string:
+    /// keying on the query would re-evaluate this whole body on every
+    /// keystroke, and tickets 21/22 are the record of what that costs here.
+    struct SearchHighlightKey: Equatable {
+        let chapterID: String?
+        let generation: Int
+        let open: Bool
+    }
+
+    var searchHighlightKey: SearchHighlightKey {
+        SearchHighlightKey(
+            chapterID: displayedLayout?.chapterID,
+            generation: search.generation,
+            open: showSearch
+        )
+    }
+
+    /// One scan for section start offsets, then O(1) per hit — the same shape
+    /// as `recomputeNoteRanges`, and off the render path for the same reason.
+    func recomputeSearchRanges() {
+        guard showSearch, let column = displayedLayout else {
+            searchRanges = []
+            return
+        }
+        var sectionStart: [Int: Int] = [:]
+        for (i, word) in column.words.enumerated()
+        where !word.isHeading && sectionStart[word.sectionIndex] == nil {
+            sectionStart[word.sectionIndex] = i
+        }
+        searchRanges = search.hits(inChapter: chapterIndex).compactMap { hit in
+            guard let start = sectionStart[hit.sectionIndex] else { return nil }
+            let lo = start + max(hit.wordIndex, 0)
+            guard lo < column.wordCount else { return nil }
+            let hi = min(lo + max(hit.wordLength, 1), column.wordCount)
+            return lo..<hi
         }
     }
 }

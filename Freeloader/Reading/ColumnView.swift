@@ -66,6 +66,11 @@ struct ColumnView: View {
     /// Anchored notes intersecting this chapter (ticket 10), as global word
     /// ranges — rendered as faint amber underlines.
     let noteRanges: [Range<Int>]
+    /// Ticket 33: this chapter's search matches as global word ranges. A wash
+    /// layer like selection and notes — deliberately NOT a change to the words
+    /// themselves, which would put per-match state back into the glyph path
+    /// that tickets 21/22 spent their whole budget getting out of it.
+    let searchRanges: [Range<Int>]
     let onTapWord: (Int) -> Void
     let onSelectionChanged: (Range<Int>?) -> Void
     let onSelectionEnded: () -> Void
@@ -175,6 +180,22 @@ struct ColumnView: View {
                     .fill(ReadingPalette.noteUnderline(scheme))
                     .frame(width: rect.width + 4, height: 2)
                     .position(x: rect.midX, y: rect.maxY + 3.5)
+            }
+
+            // Search wash (ticket 33): every match in this chapter, in the
+            // shelf's COOL hue rather than the page's amber — the page already
+            // spends amber on the cursor, the selection and note underlines,
+            // and a fourth would be indistinguishable among them. Cool also
+            // says the right thing: it is the app pointing at the book, not
+            // the book's own ink. Drawn beneath the selection wash so a
+            // selection over a match still reads as a selection, and beneath
+            // the cursor so the match the reader LANDED on is marked by the
+            // amber cursor itself — no third treatment needed.
+            ForEach(Array(searchRects.enumerated()), id: \.offset) { _, rect in
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(SearchPalette.matchWash(scheme))
+                    .frame(width: rect.width + 7, height: rect.height + 2)
+                    .position(x: rect.midX, y: rect.midY + 1)
             }
 
             // Selection wash: one rounded rect per selected line, behind
@@ -366,6 +387,11 @@ struct ColumnView: View {
     /// Per-line rects for every note range that touches the window.
     private var noteRects: [CGRect] {
         noteRanges.flatMap(lineRects(of:))
+    }
+
+    /// Per-line rects for every search match that touches the window (33).
+    private var searchRects: [CGRect] {
+        searchRanges.flatMap(lineRects(of:))
     }
 
     /// Groups a global word range into one rect per rendered line.
