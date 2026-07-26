@@ -453,6 +453,20 @@ struct LayoutWord: Sendable, Identifiable {
 enum WordRole: UInt8, Sendable, Equatable {
     case body
     case code
+    /// A quote's citation ("King Lear 1.4").
+    ///
+    /// Ticket 32 drew this as chrome, reasoning that an attribution is not
+    /// prose and the pacing cursor should not sweep it at reading speed. The
+    /// pacing half of that is right; the rest of it was too much. Chrome is
+    /// invisible to `ChapterLayout.words`, which is the one list search lands
+    /// in, selection sweeps over, and Copy reads from — so the citation could
+    /// not be found, selected or copied, and the reader had no way to tell it
+    /// apart from a rendering glitch.
+    ///
+    /// So it is a WORD with a role, exactly like `.code`: laid out and hit-
+    /// testable, skipped by playback, excluded from magnification, and styled
+    /// at build time rather than by the renderer.
+    case attribution
 }
 
 /// Chrome drawn behind/around a content block (ticket 20) — the card for a box,
@@ -610,6 +624,49 @@ struct ChapterLayout: Sendable {
         }
         let line = lines[min(lo, lines.count - 1)]
         return line.wordRange.lowerBound
+    }
+
+    /// The sentence containing `index`, as a global word range (ticket 42) —
+    /// the primitive behind the paused-sentence wash and the tiered Left
+    /// Arrow. Computed on demand rather than baked into `LayoutWord`: it is
+    /// O(sentence) and only ever runs when playback STOPS, never per frame.
+    ///
+    /// The walk is over `pacing.boundary`, not over punctuation, and that is
+    /// the whole trick. `PacingBoundary` is already the resolved, highest-
+    /// precedence structural class of every word (`PacingClassifier.boundary`),
+    /// so `!= .none` means "something ends here" — a sentence, a paragraph, a
+    /// section, a chapter, or a heading stop. Walking back to the first word
+    /// after such a word therefore stops at a paragraph break even though the
+    /// coarser class SHADOWS the sentence class there, which a punctuation
+    /// re-scan would have got wrong (a paragraph's first word would have found
+    /// the previous paragraph's full stop and washed across the gap).
+    ///
+    /// Returns nil for anything that is not a body word: headings have no
+    /// sentence, and a `.code` word is a whole verbatim source line whose
+    /// trailing `;` or `)` is not punctuation (ticket 20).
+    func sentenceRange(containing index: Int) -> Range<Int>? {
+        guard words.indices.contains(index) else { return nil }
+        let word = words[index]
+        guard !word.isHeading, word.role == .body else { return nil }
+        let section = word.sectionIndex
+
+        var start = index
+        while start > 0 {
+            let prev = words[start - 1]
+            guard prev.role == .body, prev.sectionIndex == section,
+                  prev.pacing.boundary == .none else { break }
+            start -= 1
+        }
+
+        // Forward to the terminator inclusive: the word that ENDS the sentence
+        // carries the boundary, so it belongs to the wash.
+        var end = index
+        while end + 1 < words.count, words[end].pacing.boundary == .none {
+            let next = words[end + 1]
+            guard next.role == .body, next.sectionIndex == section else { break }
+            end += 1
+        }
+        return start..<(end + 1)
     }
 }
 

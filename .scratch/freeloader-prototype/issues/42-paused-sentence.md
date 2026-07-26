@@ -1,7 +1,7 @@
 # Prototype: the paused sentence, and the way back into it
 
 Type: prototype (HITL)
-Status: open, unclaimed
+Status: claimed 2026-07-27 (agent session, wayfinder)
 Blocked by: — (13, 17, 18, 19 all closed)
 
 ## Question

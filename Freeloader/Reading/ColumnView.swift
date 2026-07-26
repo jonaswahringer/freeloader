@@ -73,6 +73,13 @@ struct ColumnView: View {
     /// themselves, which would put per-match state back into the glyph path
     /// that tickets 21/22 spent their whole budget getting out of it.
     let searchRanges: [Range<Int>]
+    /// Ticket 42: the sentence the PAUSED cursor sits in, or nil while playback
+    /// runs (and while a selection or a modal owns the page). Another wash
+    /// layer for the same reason as search and selection — the paused state
+    /// must not reach the glyph path.
+    let pausedSentence: Range<Int>?
+    /// Suppresses the wash's fade-in (the only motion this view owns).
+    let reduceMotion: Bool
     let onTapWord: (Int) -> Void
     let onSelectionChanged: (Range<Int>?) -> Void
     let onSelectionEnded: () -> Void
@@ -177,6 +184,24 @@ struct ColumnView: View {
             ForEach(visibleDecorations) { decoration in
                 decorationView(decoration)
             }
+
+            // Paused-sentence wash (ticket 42): the bottom-most wash, under
+            // notes, search, selection and the cursor capsule — it is the
+            // widest region any of them covers and the quietest thing on the
+            // page, so everything else has to read on top of it. It exists to
+            // answer "where am I, and where would I start again" the moment
+            // the clock stops leaving the cursor somewhere arbitrary.
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(pausedSentenceRects.enumerated()), id: \.offset) { _, rect in
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(ReadingPalette.pausedSentenceWash(scheme))
+                        .frame(width: rect.width + 10, height: rect.height + 5)
+                        .position(x: rect.midX, y: rect.midY + 1)
+                }
+            }
+            .animation(
+                reduceMotion ? nil : .easeOut(duration: 0.22), value: pausedSentence
+            )
 
             // Note underlines: a thin amber pencil line beneath each noted
             // line — persistent, quieter than both cursor and selection.
@@ -397,6 +422,12 @@ struct ColumnView: View {
     /// Per-line rects for every search match that touches the window (33).
     private var searchRects: [CGRect] {
         searchRanges.flatMap(lineRects(of:))
+    }
+
+    /// Per-line rects for the paused sentence (ticket 42).
+    private var pausedSentenceRects: [CGRect] {
+        guard let pausedSentence else { return [] }
+        return lineRects(of: pausedSentence)
     }
 
     /// Groups a global word range into one rect per rendered line.

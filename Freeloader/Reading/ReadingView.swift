@@ -87,6 +87,19 @@ enum ReadingPalette {
             : Color(hue: 0.1056, saturation: 0.5, brightness: 0.88).opacity(0.6)
     }
 
+    /// Paused-sentence wash (ticket 42) — the sentence the stopped cursor sits
+    /// in. Deliberately the FAINTEST amber fill on the page: it marks a unit
+    /// the reader is already looking at, so it only has to make the boundaries
+    /// findable, and it must not read as a selection (which it sits one shade
+    /// under) or compete with the cursor capsule drawn on top of it. It is the
+    /// fifth amber layer, and the only reason a fifth is affordable is that it
+    /// never co-exists with the selection wash — see `pausedSentence`.
+    static func pausedSentenceWash(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(hue: 0.1056, saturation: 0.55, brightness: 0.52).opacity(0.14)
+            : Color(hue: 0.1056, saturation: 0.45, brightness: 0.86).opacity(0.32)
+    }
+
     /// Note underline (ticket 10) — the quietest amber on the page: a
     /// persistent pencil line that must never fight the pacing cursor.
     static func noteUnderline(_ scheme: ColorScheme) -> Color {
@@ -1007,6 +1020,8 @@ struct ReadingView: View {
                             copyConfirmed: copyConfirmed,
                             noteRanges: noteRanges,
                             searchRanges: searchRanges,
+                            pausedSentence: pausedSentence,
+                            reduceMotion: reduceMotion,
                             onTapWord: { jump(toWord: $0) },
                             onSelectionChanged: { range in
                                 if range != nil, isPlaying { isPlaying = false }
@@ -1134,6 +1149,38 @@ struct ReadingView: View {
         modalsClosed && !searchFieldFocused
     }
 
+    /// Ticket 42: the sentence under a STOPPED cursor — the page's first
+    /// paused visual state, and the preview of where Left Arrow will land.
+    ///
+    /// One rule, deliberately not "on Space": playback not running + the cursor
+    /// on a body word. So Space, the pause button, a scroll-grab release, a
+    /// boundary HOLD, click-to-scrub, a search landing and a checkpoint landing
+    /// all produce the same thing, because they are all the same state.
+    ///
+    /// Suppressed under a selection (two amber washes must never stack — the
+    /// wash is the fifth amber on the page and this is the reason a fifth is
+    /// affordable) and under a modal, which owns the screen; both come back the
+    /// moment they close, still paused, which is right.
+    ///
+    /// Cheap by construction: playback returns nil at the first term, so a
+    /// sweeping cursor never walks a sentence. The walk happens once, on stop.
+    var pausedSentence: Range<Int>? {
+        guard !isPlaying, selection == nil, modalsClosed,
+              let column = displayedLayout else { return nil }
+        return column.sentenceRange(containing: cursor)
+    }
+
+    /// The word Left Arrow's first tier lands on, or nil when there is no
+    /// sentence to back into — either because the cursor is already at its
+    /// start (fall straight through to the checkpoint stack, which is what
+    /// makes the wash a truthful preview) or because there is no wash at all.
+    var pausedSentenceStart: Int? {
+        guard let sentence = pausedSentence, sentence.lowerBound < cursor else {
+            return nil
+        }
+        return sentence.lowerBound
+    }
+
     private var bottomBar: some View {
         VStack(spacing: 10) {
             // A whisper of progress under the page.
@@ -1152,7 +1199,7 @@ struct ReadingView: View {
                 // stack (repeated presses keep consuming it); RIGHT ARROW
                 // retraces one step forward. A quiet amber pulse on Back is
                 // the only feedback beyond the animated landing itself.
-                Button(action: jumpBack) {
+                Button(action: stepBack) {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(checkpointPulse
@@ -1161,9 +1208,10 @@ struct ReadingView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Back to last checkpoint")
-                .opacity(checkpoints.canGoBack ? 1 : 0.3)
-                .disabled(!checkpoints.canGoBack)
+                .help(pausedSentenceStart != nil
+                    ? "Back to the start of this sentence" : "Back to last checkpoint")
+                .opacity(canStepBack ? 1 : 0.3)
+                .disabled(!canStepBack)
                 .keyboardShortcut(plainKeysActive
                     ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
 
@@ -1849,9 +1897,51 @@ extension ReadingView {
         persistPosition()
     }
 
-    /// LEFT ARROW / the Back control: walk to the most recent checkpoint,
-    /// landing paused. Repeated calls keep consuming the stack — a
-    /// paragraph back, then a section, then a chapter, without hunting.
+    /// LEFT ARROW / the Back control, tier one (ticket 42): while paused
+    /// mid-sentence, the first press snaps to the start of the washed
+    /// sentence; every later press walks the checkpoint stack exactly as
+    /// before. This REVERSES ticket 19, which rejected tiering on the ground
+    /// that it asks the reader to track which tier the next press lands on —
+    /// "a mental model the zero-chrome page shouldn't require". What changed
+    /// is that the tier is now drawn: the wash IS the preview of tier one, so
+    /// the press has a visible target rather than a remembered rule. And when
+    /// there is no sentence to back into, `pausedSentenceStart` is nil and the
+    /// press falls straight through, so the tier is not "the first press" but
+    /// "the press the wash promised".
+    func stepBack() {
+        if let start = pausedSentenceStart, let column = displayedLayout {
+            landSentenceStart(start, in: column)
+            return
+        }
+        jumpBack()
+    }
+
+    /// Whether Left Arrow / Back has anywhere to go — either tier. Without the
+    /// first term the control is dead (dimmed, disabled) at the start of every
+    /// session, which is exactly when a reader is most likely to try it.
+    var canStepBack: Bool {
+        pausedSentenceStart != nil || checkpoints.canGoBack
+    }
+
+    /// Tier one's landing. Reuses `landCheckpoint`'s body — clamp, animate,
+    /// nudge off headings, scroll, persist — but drops NO checkpoint and fires
+    /// no pulse: the move is a few words inside a region the reader is already
+    /// looking at, so the cursor visibly sliding to the start of the wash is
+    /// the whole feedback, and pushing it on the stack would bury the real
+    /// anchors ticket 19 exists to keep. Lands PAUSED, like every other landing
+    /// in the app — the reader presses Space to read the sentence again.
+    ///
+    /// `heldBoundary` is cleared because the cursor has left the boundary word
+    /// that was holding; resuming re-reaches it and the HOLD re-engages
+    /// naturally in `playbackLoop`.
+    private func landSentenceStart(_ wordIndex: Int, in column: ChapterLayout) {
+        heldBoundary = nil
+        landCheckpoint(wordIndex, in: column)
+    }
+
+    /// Tier two: walk to the most recent checkpoint, landing paused. Repeated
+    /// calls keep consuming the stack — a paragraph back, then a section, then
+    /// a chapter, without hunting.
     func jumpBack() {
         guard checkpoints.canGoBack else { return }
         let current = Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor)
