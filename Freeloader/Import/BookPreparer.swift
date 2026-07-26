@@ -455,8 +455,19 @@ extension ChapterSource {
         let chapters = book.chapters.sorted { $0.index < $1.index }
         guard chapters.indices.contains(chapterIndex) else { return nil }
         let chapter = chapters[chapterIndex]
+        // Ticket 26: hand the book's text to the term weighting the first time
+        // any of its chapters is snapshotted, so the weighting is in place
+        // before the build that reads it. Only the *collection* happens here —
+        // the ~400ms tokenizing pass is deferred to `BookTermWeights.weights`,
+        // which runs on ChapterBuilder's detached executor. The autoclosure
+        // means an already-registered book pays nothing at all.
+        let bookID = "\(String(describing: book.persistentModelID))"
+        BookTermWeights.shared.register(
+            bookID: bookID, paragraphs: book.bodyParagraphs()
+        )
         return ChapterSource(
             id: "\(String(describing: chapter.persistentModelID))",
+            bookID: bookID,
             kicker: book.title,
             title: chapter.title,
             sections: chapter.sections
@@ -468,6 +479,29 @@ extension ChapterSource {
                     )
                 }
         )
+    }
+}
+
+extension Book {
+    /// Every prose paragraph in the book, as the corpus `BookTermWeights`
+    /// measures term keyness against (ticket 26).
+    ///
+    /// Code blocks are excluded deliberately. A listing repeats its own
+    /// identifiers far more often than prose repeats any word, so leaving them
+    /// in would let a variable name outrank the chapter's subject — and code is
+    /// never bionic-bolded anyway (see `Bionic.buildCodeLine`).
+    @MainActor
+    func bodyParagraphs() -> [String] {
+        chapters.flatMap { chapter in
+            chapter.sections.flatMap { section -> [String] in
+                guard !section.blocks.isEmpty else {
+                    return section.text.components(separatedBy: "\n\n")
+                }
+                return section.blocks
+                    .filter { $0.kind != .code }
+                    .flatMap { $0.items.map(\.text) }
+            }
+        }
     }
 }
 

@@ -101,6 +101,93 @@ enum FunctionWords {
     static func contains(_ lowercased: String) -> Bool { set.contains(lowercased) }
 }
 
+// MARK: - Semantically light content words (ticket 26, second revision)
+
+/// Words that are open-class by grammar but carry no topic — the ones a reader
+/// skims past even though `FunctionWords` does not cover them.
+///
+/// This list exists because of one sentence. In "In some ways programming is
+/// like painting", `ways` (Zipf 4.75) and `programming` (Zipf 4.69) are equally
+/// rare, and `ways` is a noun, so neither the frequency table nor a
+/// part-of-speech tagger can tell them apart. The only thing that separates
+/// them is that "in some ways" is a hedge and "programming" is the subject.
+/// That is lexical knowledge, so it is written down as lexical knowledge.
+///
+/// Kept deliberately blunt: delexical nouns, light verbs, page furniture and
+/// evaluative modifiers. Anything genuinely load-bearing in some book (`type`
+/// in a language book, `model` in a statistics one) is left out — keyness
+/// already promotes those where they matter, and vetoing them here would be
+/// unrecoverable.
+enum LightWords {
+    static let set: Set<String> = [
+        // delexical / shell nouns
+        "way", "ways", "thing", "things", "kind", "kinds", "sort", "sorts",
+        "case", "cases", "fact", "facts", "part", "parts", "point", "points",
+        "number", "numbers", "amount", "lot", "lots", "bit", "bits", "piece",
+        "pieces", "place", "places", "area", "areas", "side", "sides", "end",
+        "ends", "time", "times", "day", "days", "year", "years", "moment",
+        "people", "person", "one", "ones", "something", "anything",
+        "everything", "nothing", "someone", "anyone", "everyone", "reason",
+        "reasons", "order", "level", "form",
+        // light verbs
+        "be", "been", "being", "am", "is", "are", "was", "were", "have", "has",
+        "had", "having", "do", "does", "did", "done", "doing", "get", "gets",
+        "got", "getting", "make", "makes", "made", "making", "take", "takes",
+        "took", "taken", "taking", "give", "gives", "gave", "given", "go",
+        "goes", "went", "gone", "going", "come", "comes", "came", "coming",
+        "put", "puts", "use", "uses", "used", "using", "say", "says", "said",
+        "see", "sees", "saw", "seen", "look", "looks", "looked", "find",
+        "finds", "found", "want", "wants", "wanted", "need", "needs", "needed",
+        "know", "knows", "knew", "known", "think", "thinks", "thought", "seem",
+        "seems", "seemed", "become", "becomes", "became", "keep", "keeps",
+        "kept", "let", "lets", "try", "tries", "tried", "trying", "call",
+        "calls", "called", "mean", "means", "tell", "tells", "told", "turn",
+        "turns", "start", "starts", "started", "show", "shows",
+        // page furniture — a cross-reference is not a thought
+        "figure", "figures", "chapter", "chapters", "section", "sections",
+        "table", "tables", "page", "pages", "note", "notes", "e.g", "i.e",
+        "etc", "example", "examples",
+        // evaluative / quantifying modifiers
+        "different", "same", "other", "others", "similar", "various",
+        "certain", "particular", "general", "common", "important", "possible",
+        "available", "useful", "better", "best", "good", "great", "little",
+        "main", "single", "simple", "easy", "hard", "new", "old",
+        // adverbs the "-ly" test below cannot reach
+        "often", "perhaps", "instead", "however", "therefore", "thus", "hence",
+        "moreover", "furthermore", "indeed", "also", "still", "already",
+        "always", "never", "sometimes", "usually", "rather", "quite", "very",
+        "just", "only", "even", "again", "once", "now", "then", "here",
+        "there", "well", "maybe", "almost", "enough", "together", "otherwise",
+        "meanwhile", "nevertheless", "first", "second", "next", "later",
+        "soon", "ever", "far", "near", "much", "many", "most", "less",
+        "least", "more", "yet", "though",
+    ]
+
+    static func contains(_ lowercased: String) -> Bool { set.contains(lowercased) }
+
+    /// An "-ly" adverb, identified without a part-of-speech tagger: drop the
+    /// suffix and see whether a real word is left.
+    ///
+    /// The stem-length guard is what keeps the net off nouns and verbs that
+    /// merely end in "ly" — "apply"/"reply" (stems "app"/"rep") and
+    /// "family"/"anomaly"/"july" all fail it. The two rewrites catch the
+    /// productive spellings: "automatically" → "automatic" (via -al) and
+    /// "easily" → "easy" (via -i → -y).
+    ///
+    /// Measured on 328k tokens this removed `automatically`, `often`, `partly`
+    /// and `finally` from the highlighted set without taking any topic word
+    /// with them — an adverb modifies the claim, it is never the claim.
+    static func isAdverbForm(_ lowercased: String) -> Bool {
+        guard lowercased.hasSuffix("ly") else { return false }
+        let stem = String(lowercased.dropLast(2))
+        guard stem.count >= 4 else { return false }
+        var candidates = [stem, stem + "e"]
+        if stem.hasSuffix("al") { candidates.append(String(stem.dropLast(2))) }
+        if stem.hasSuffix("i") { candidates.append(stem.dropLast() + "y") }
+        return candidates.contains { WordFrequencyTable.zipf(for: $0) != nil }
+    }
+}
+
 // MARK: - Syllable counting (system hyphenation, heuristic fallback)
 
 enum Syllables {

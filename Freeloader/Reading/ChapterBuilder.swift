@@ -47,7 +47,8 @@ enum Bionic {
         size: CGFloat,
         scheme: ColorScheme,
         emphasis: Emphasis = .body,
-        mode: ReadingMode = .fallback
+        mode: ReadingMode = .fallback,
+        terms: TermWeights = .none
     ) -> BuiltParagraph {
         // Quotes read quieter: the bold anchor uses the faded ink, the tail a
         // further-softened ink, and the whole run is italic serif.
@@ -62,7 +63,7 @@ enum Bionic {
         let words = paragraph.split(separator: " ", omittingEmptySubsequences: false)
         // Ticket 26: settled for the paragraph in one pass, because a word's
         // bold length depends on the clause it sits in.
-        let emphases = wordEmphases(for: words, mode: mode)
+        let emphases = wordEmphases(for: words, mode: mode, terms: terms)
         wordRanges.reserveCapacity(words.count)
         for (i, word) in words.enumerated() {
             if i > 0 {
@@ -147,6 +148,9 @@ enum Bionic {
     /// lookup per word.
     private struct WordInk {
         let word: String
+        /// Lowercased, edge-punctuation stripped — the form the frequency table
+        /// and the book's term weighting are both keyed by.
+        let normalized: String
         let letters: Int
         let features: WordFeatures
         /// Ticket 25's score for the word in isolation, before its clause has
@@ -160,7 +164,8 @@ enum Bionic {
     /// clause peak is not knowable until every word in the clause has been
     /// scored — a word's emphasis is no longer a property of the word alone.
     static func wordEmphases(
-        for words: [Substring], mode: ReadingMode = .fallback
+        for words: [Substring], mode: ReadingMode = .fallback,
+        terms: TermWeights = .none
     ) -> [WordEmphasis] {
         guard mode.bolds else {
             // Plain: no anchor anywhere. Because the settled split is what the
@@ -186,71 +191,138 @@ enum Bionic {
             let features = WordFeatureStore.shared.features(for: text)
             return WordInk(
                 word: text,
+                normalized: WordFeatureStore.normalize(text),
                 letters: significantLetters(in: text),
                 features: features,
                 isolated: features.importance(floor: EmphasisTunables.importanceFloor)
             )
         }
-        let saliences = clauseSaliences(of: inks)
-        return zip(inks, saliences).map { ink, salience in
+        // Ticket 26 (revised): emphasis is a DECISION, not a dial. The first
+        // version spent importance as a continuum — bold length scaled smoothly
+        // with meaning — and measured out at a 3.4× ink ratio between a
+        // clause's best and worst word, which is too subtle to read as a
+        // signal. So there are two treatments and nothing in between: a chosen
+        // word gets every letter, everything else gets ticket 04's flat prefix,
+        // exactly as the "Classic" arm renders it. Neither branch dims its ink.
+        let chosen = fullHighlights(in: inks, terms: terms)
+        return inks.indices.map { i in
+            let ink = inks[i]
+            let score = salience(of: ink, terms: terms)
             guard ink.letters > 0 else {
-                return settle(word: ink.word, boldLetters: 0, headInk: 1, salience: salience)
+                return settle(word: ink.word, boldLetters: 0, headInk: 1, salience: score)
             }
-            // Ticket 26 (revised): emphasis is a DECISION, not a dial.
-            //
-            // The first version spent importance as a continuum — bold length
-            // scaled smoothly with meaning. It worked, and measured out at a
-            // 3.4× ink ratio between a clause's best and worst word, which
-            // turns out to be too subtle to read as a signal. The reader asked
-            // for something blunter: the words that matter are highlighted
-            // *whole*, and everything else is just ordinary bionic text.
-            //
-            // So there are two treatments and nothing in between. A word above
-            // the bar gets every letter; a word below it gets ticket 04's flat
-            // prefix, exactly as the "Classic" arm renders it. Neither branch
-            // dims its ink — dimming was the continuum's way of separating
-            // near-equal words, and with a hard threshold there are no
-            // near-equal words left to separate.
-            let full = salience >= EmphasisTunables.fullHighlightImportance
+            let full = chosen.contains(i) || isNumeral(ink)
             return settle(
                 word: ink.word,
                 boldLetters: full ? ink.letters : prefixCount(letters: ink.letters),
                 headInk: 1,
-                salience: salience
+                salience: score
             )
         }
     }
 
-    /// Ticket 26: attenuate each word by how far it falls short of the best
-    /// word in its own clause, so filler recedes and the word carrying the
-    /// clause keeps the ink ticket 25 gave it.
+    /// A token whose significant characters are all digits.
     ///
-    /// Clauses end on punctuation, at the paragraph's end, or after
-    /// `phraseMaxWords`. The cap matters: without it a long unpunctuated
-    /// sentence collapses onto one anchor and reads starved.
-    private static func clauseSaliences(of inks: [WordInk]) -> [Double] {
-        var result = inks.map(\.isolated)
-        guard EmphasisTunables.phraseSalience, !inks.isEmpty else { return result }
+    /// Numerals are bolded WHOLE. A bionic prefix works by anchoring the eye on
+    /// the opening letters that let it predict the rest of the word, and a
+    /// number has nothing to predict — every digit is independent, so
+    /// "**10**,000" anchors the reader on a different quantity than the one
+    /// written until the eye finishes the token.
+    ///
+    /// This is a rendering rule, not a salience one: numerals stay out of the
+    /// sentence competition via `isEligible`, so a page number or a figure
+    /// reference never spends one of a sentence's two highlights on itself.
+    private static func isNumeral(_ ink: WordInk) -> Bool {
+        !ink.normalized.isEmpty && ink.normalized.allSatisfy(\.isNumber)
+    }
+
+    /// How informative a word is, 0 … 1 (ticket 26, second revision).
+    ///
+    /// The better of two readings wins: how much this BOOK leans on the word
+    /// (keyness) and how unusual the word is anywhere (ticket 25's rarity).
+    /// Keyness is what tells `programming` from `ways` — they are equally rare
+    /// to within 0.01 — and rarity is what lets a word the book never discusses
+    /// still carry a sentence, as `painting` does.
+    ///
+    /// Rarity is skipped entirely for a word the frequency table could not
+    /// resolve. Such a word is not known to be rare, only to be unlookuppable,
+    /// and scoring it as rare is what made the previous revision highlight the
+    /// table's 6k-word coverage gaps instead of the book's ideas.
+    private static func salience(of ink: WordInk, terms: TermWeights) -> Double {
+        let keyness = terms.keyness(of: ink.normalized)
+        guard ink.features.resolution != .unknown else { return keyness }
+        return max(ink.isolated, keyness)
+    }
+
+    /// Whether a word is even eligible to be highlighted.
+    ///
+    /// Grammar-class vetoes, because emphasis should land on what a sentence is
+    /// ABOUT. `LightWords` covers the open-class words that carry no topic
+    /// anyway (`ways`, `thing`, `use`, `figure`), which no frequency table and
+    /// no part-of-speech tagger can catch — `ways` is a noun as much as
+    /// `programming` is.
+    private static func isEligible(_ ink: WordInk) -> Bool {
+        // A two-letter word has no room for a bold/plain distinction to read,
+        // and a token that does not start with a letter is a fragment: a
+        // trailing contraction ("’ll"), a bullet, a bare operator.
+        guard ink.normalized.count > 2, ink.normalized.first?.isLetter == true else {
+            return false
+        }
+        guard !ink.features.isFunctionWord else { return false }
+        guard ink.features.resolution != .numeric else { return false }
+        guard !LightWords.contains(ink.normalized) else { return false }
+        return !LightWords.isAdverbForm(ink.normalized)
+    }
+
+    /// Indices of the words to highlight in full, decided one sentence at a
+    /// time.
+    ///
+    /// Sentence-relative rather than absolute, because that is what "important"
+    /// means to a reader: `painting` is worth emphasis beside `programming` but
+    /// `events` is not beside `exceptions`, and no fixed bar expresses that.
+    /// The absolute floor still applies underneath, so a sentence with no idea
+    /// in it highlights nothing rather than promoting its least-common word.
+    private static func fullHighlights(
+        in inks: [WordInk], terms: TermWeights
+    ) -> Set<Int> {
+        var chosen = Set<Int>()
+        guard !inks.isEmpty else { return chosen }
         var start = 0
         for i in inks.indices {
-            let clauseLength = i - start + 1
-            let ends = i == inks.count - 1
-                || PacingClassifier.punctuation(of: inks[i].word) != .none
-                || clauseLength >= EmphasisTunables.phraseMaxWords
-            guard ends else { continue }
-            // Wordless tokens (a stray dash, a lone bracket) neither win a
-            // clause nor get attenuated — they have no ink to spend either way.
-            let scored = (start...i).filter { inks[$0].letters > 0 }
-            if let peak = scored.map({ inks[$0].isolated }).max() {
-                for j in scored {
-                    result[j] = EmphasisTunables.salience(
-                        importance: inks[j].isolated, peak: peak
-                    )
-                }
-            }
+            guard i == inks.count - 1 || endsSentence(inks[i].word) else { continue }
+            chosen.formUnion(sentenceWinners(in: start...i, of: inks, terms: terms))
             start = i + 1
         }
-        return result
+        return chosen
+    }
+
+    private static func sentenceWinners(
+        in range: ClosedRange<Int>, of inks: [WordInk], terms: TermWeights
+    ) -> [Int] {
+        let scored = range
+            .filter { isEligible(inks[$0]) }
+            .map { (index: $0, score: salience(of: inks[$0], terms: terms)) }
+        guard let peak = scored.map(\.score).max(), peak > 0 else { return [] }
+        let bar = max(
+            EmphasisTunables.salienceFloor,
+            peak * EmphasisTunables.sentencePeakRatio
+        )
+        return scored
+            .filter { $0.score >= bar }
+            .sorted { $0.score > $1.score }
+            .prefix(EmphasisTunables.maxHighlightsPerSentence)
+            .map(\.index)
+    }
+
+    /// Whether this token closes a sentence. Reads the punctuation run at the
+    /// end of the token rather than its last character alone, so `events."` and
+    /// `(routine?)` end sentences the way `events.` does.
+    private static func endsSentence(_ word: String) -> Bool {
+        for character in word.reversed() {
+            if character.isLetter || character.isNumber { return false }
+            if EmphasisTunables.sentenceTerminators.contains(character) { return true }
+        }
+        return false
     }
 
     /// Significant characters, counted off the RAW token (not the normalized
@@ -387,6 +459,10 @@ struct ChapterSource: Sendable, Equatable {
     }
 
     let id: String
+    /// Identity of the owning book, for `BookTermWeights` (ticket 26). Defaults
+    /// to empty so preview/sample sources need not supply one — an unregistered
+    /// book simply weighs every term at 0 and emphasis falls back to rarity.
+    var bookID: String = ""
     let kicker: String
     let title: String
     let sections: [Section]
@@ -531,11 +607,16 @@ actor ChapterBuilder {
         source: ChapterSource, size: CGFloat, scheme: ColorScheme,
         mode: ReadingMode
     ) -> BuiltChapter {
+        // Resolved once for the whole chapter: the first chapter of a book pays
+        // a ~400ms pass over the book's text to build it, every later one hits
+        // the cache. Safe here and nowhere else — this runs detached.
+        let terms = BookTermWeights.shared.weights(for: source.bookID)
         let sections = source.sections.map { section in
             BuiltSection(
                 title: section.title,
                 blocks: builtBlocks(
-                    for: section, size: size, scheme: scheme, mode: mode
+                    for: section, size: size, scheme: scheme, mode: mode,
+                    terms: terms
                 )
             )
         }
@@ -558,7 +639,7 @@ actor ChapterBuilder {
     /// renders empty, never crashes.)
     private static func builtBlocks(
         for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme,
-        mode: ReadingMode
+        mode: ReadingMode, terms: TermWeights
     ) -> [BuiltBlock] {
         guard !section.blocks.isEmpty else {
             let paragraphs = section.legacyText
@@ -566,7 +647,9 @@ actor ChapterBuilder {
                 .filter { !$0.isEmpty }
                 .map { BuiltItem(
                     marker: nil,
-                    paragraph: Bionic.buildParagraph($0, size: size, scheme: scheme, mode: mode)
+                    paragraph: Bionic.buildParagraph(
+                        $0, size: size, scheme: scheme, mode: mode, terms: terms
+                    )
                 ) }
             return paragraphs.isEmpty
                 ? []
@@ -599,7 +682,10 @@ actor ChapterBuilder {
                 items = block.items.map { item in
                     BuiltItem(
                         marker: item.marker,
-                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme, mode: mode)
+                        paragraph: Bionic.buildParagraph(
+                            item.text, size: size, scheme: scheme, mode: mode,
+                            terms: terms
+                        )
                     )
                 }
             case .paragraph, .box, .caption, .table:
@@ -610,7 +696,10 @@ actor ChapterBuilder {
                 items = block.items.map { item in
                     BuiltItem(
                         marker: nil,
-                        paragraph: Bionic.buildParagraph(item.text, size: size, scheme: scheme, mode: mode)
+                        paragraph: Bionic.buildParagraph(
+                            item.text, size: size, scheme: scheme, mode: mode,
+                            terms: terms
+                        )
                     )
                 }
             }

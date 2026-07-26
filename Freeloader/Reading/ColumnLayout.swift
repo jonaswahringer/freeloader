@@ -112,41 +112,84 @@ enum EmphasisTunables {
         return minimumHeadInk + (1 - minimumHeadInk) * min(max(t, 0), 1)
     }
 
-    /// Importance at/above which a word is highlighted in FULL — every letter
-    /// bold — rather than getting the ordinary bionic prefix (ticket 26,
-    /// revised). This is the whole emphasis decision now: above the bar, or
-    /// below it.
+    // MARK: Which words are highlighted in full (ticket 26, second revision)
+    //
+    // A word gets every letter bolded when it is one of the most INFORMATIVE
+    // words in its sentence; everything else gets ticket 04's flat bionic
+    // prefix. "Informative" is measured two ways and the better one wins:
+    //
+    //   • keyness — how much more this book uses the word than English does
+    //     (see `BookTermWeights`), which is what catches `programming`,
+    //     `orthogonality`, `tensorflow`;
+    //   • rarity — ticket 25's Zipf importance, which catches a word that is
+    //     unusual anywhere, like `painting` in a book that never discusses it.
+    //
+    // Rarity is ignored for words the frequency table could not resolve. We do
+    // not know those are rare, only that we could not look them up, and pricing
+    // them as rare is exactly what made the first revision highlight our
+    // lexical gaps instead of the book's ideas.
+
+    /// Times a word must occur in a book before its rate is trusted. Below
+    /// this, a single stray token in a short book looks like a term of art.
+    static let minimumOccurrences = 3
+
+    /// The rate an out-of-table word is *assumed* to have in general English,
+    /// as a Zipf, when computing keyness. Deliberately far above
+    /// `WordFrequencyTable.defaultZipf` (1.5): the compact table's misses are
+    /// mostly ordinary English, not jargon, and charging them the rare rate let
+    /// any table gap that appeared twice outrank the book's real subject.
     ///
-    /// The bar is ABSOLUTE, deliberately: a word's treatment does not depend
-    /// on the company it keeps, so a highlight means the same thing on every
-    /// page. The clause-relative alternative is what `phraseSalience` below
-    /// was, and why it is now off.
+    /// Measured: at 3.0, `unexpected` (14 occurrences, absent from the table)
+    /// scored ABOVE `programming` (279 occurrences) in The Pragmatic
+    /// Programmer. At 4.5 the order is `orthogonality` > `programming` >
+    /// `ways` > `unexpected`, which is the order a reader would give.
+    static let outOfTableExpectedZipf: Float = 4.5
+
+    /// Keyness (a log10 ratio) that counts as fully salient. A word occurring
+    /// 100× more often than English predicts is as topical as we need to know.
+    static let keynessSpan = 2.0
+
+    /// Salience a word must clear before it may be highlighted at all, however
+    /// weak its sentence. Without it, a sentence made entirely of glue still
+    /// bolds its best word and the page gains ink where there is no idea.
     ///
-    /// **Tuning this number does almost nothing, and here is why.** Measured
-    /// over 94,335 real tokens, importance is *bimodal*, not continuous: the
-    /// 212 distinct values in the corpus top out at **0.5317** for any word
-    /// found in the frequency table, and there is exactly one value above that
-    /// — **0.9167**, the score every word MISSING from the table receives
-    /// (`WordFrequencyTable.defaultZipf`). Nothing lives in between. So every
-    /// threshold from 0.54 to 0.92 selects an identical 8,484 words (9.0% of
-    /// the book), and 0.93 selects none.
+    /// 0.42 is where the sweep put it: at 0.38 the highlight set picks up
+    /// *depends*, *simple*, *answer* — mid-frequency words that win only
+    /// because nothing better is present.
+    static let salienceFloor = 0.42
+
+    /// Fraction of its sentence's best salience a word must reach to be
+    /// highlighted alongside it. This is the part that reads context: a word is
+    /// emphasised for standing out among the words around it, not for clearing
+    /// an absolute bar, which is why `painting` can be highlighted next to
+    /// `programming` while `events` is not highlighted next to `exceptions`.
+    static let sentencePeakRatio = 0.55
+
+    /// Most words one sentence may highlight. Long sentences otherwise parade.
+    static let maxHighlightsPerSentence = 2
+
+    /// Sentence-ending punctuation, for splitting a paragraph's tokens into the
+    /// units salience is judged within.
+    static let sentenceTerminators: Set<Character> = [".", "!", "?", ":", ";"]
+
+    /// Superseded (ticket 26, first revision): the absolute importance bar.
     ///
-    /// The consequence is the thing to understand before trusting this
-    /// feature: **the highlight currently means "not in our 6k word list",
-    /// not "important".** 100% of highlighted words resolve as `.unknown`.
-    /// That catches real jargon and code identifiers, but it also catches
-    /// ordinary English the table simply lacks — measured examples include
-    /// *unexpected*, *disappeared*, *tries*, *warranted* — while genuinely
-    /// load-bearing domain words are missed precisely because they ARE common
-    /// enough to be listed. In a chapter about exceptions, "exception" is in
-    /// the table and never highlights.
+    /// Kept only as the record of why the rule changed. Measured over 94,335
+    /// tokens, importance was *bimodal*, not continuous: every word found in
+    /// the frequency table topped out at **0.5317**, and every word missing
+    /// from it scored exactly **0.9167** (`WordFrequencyTable.defaultZipf`),
+    /// with nothing in between. So every threshold from 0.54 to 0.92 selected
+    /// an identical 8,484 words (9.0%) and 0.93 selected none — the constant
+    /// was inert, and **the highlight meant "not in our 6k word list", not
+    /// "important"**. 100% of highlighted words resolved as `.unknown`.
     ///
-    /// Under ticket 25's continuum a table miss cost a word one extra bold
-    /// letter. Under a binary rule it decides whether the word shouts, so the
-    /// table's coverage gaps became the entire signal. The fix is not this
-    /// constant — it is the 30–50k frequency table ticket 15 recommended and
-    /// ticket 25 declined. Until then, 0.72 sits safely mid-gap.
-    static let fullHighlightImportance = 0.72
+    /// The demonstration that killed it: in a chapter about exceptions,
+    /// *exceptions* is in the table and never highlighted, while
+    /// `exceptions should be reserved for UNEXPECTED events` shouted the
+    /// adjective. Under ticket 25's continuum a table miss cost one bold
+    /// letter; under a binary rule it decided whether a word shouts, so the
+    /// table's coverage gaps became the entire signal.
+    static let supersededFullHighlightImportance = 0.72
 
     // MARK: Phrase-level salience (ticket 26, superseded)
 
