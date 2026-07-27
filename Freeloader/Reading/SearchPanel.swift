@@ -191,10 +191,11 @@ private struct SearchResultRow: View {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 8, weight: .bold))
                     }
-                    Text(location)
+                    location
                         .font(.system(size: 10, weight: .medium))
                         .tracking(0.5)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .foregroundStyle(LibraryPalette.accent(scheme).opacity(0.85))
 
@@ -216,13 +217,84 @@ private struct SearchResultRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A 330pt panel truncates the section tail early on a long chapter
+        // title, and the row has nowhere else to put it — so the full
+        // breadcrumb lives one hover away rather than being lost.
+        .help(fullLocation)
     }
 
-    private var location: String {
-        if let sectionTitle = hit.sectionTitle, hit.kind != .heading {
-            return sectionTitle.uppercased()
+    /// The untruncated breadcrumb, for the tooltip.
+    private var fullLocation: String {
+        guard let section = hit.sectionTitle, hit.kind != .heading,
+              section.caseInsensitiveCompare(chapterName) != .orderedSame else {
+            return chapterName
         }
-        return hit.chapterTitle.uppercased()
+        return "\(chapterName) › \(section)"
+    }
+
+    /// The kicker, ticket 39: **always chapter-led**, with the section as a
+    /// quieter, truncatable tail.
+    ///
+    /// What it replaces chose *either* the section title or the chapter title
+    /// depending on whether the section had one, which had three costs the
+    /// reader paid: a body hit in a titled section never said which chapter it
+    /// was in (in an 11-chapter book, "MEASURE TWICE" does not tell you where
+    /// you are about to be sent); the kicker silently changed altitude between
+    /// adjacent rows, because 8 of this book's 237 sections are legitimately
+    /// untitled chapter openers; and the chapter never appeared at all.
+    ///
+    /// **No number is synthesised, and that reverses the ticket's own ask.**
+    /// The ask was `Chapter_Num Chapter_Name`, and the app does hold a
+    /// `Chapter.index` — but measuring the real book first (the habit ticket 38
+    /// paid for) shows the extracted titles ALREADY carry the book's own
+    /// numbering: `Chapter 1 · A Pragmatic Philosophy` … `Appendix A`, with
+    /// `Front Matter` at index 0. Printing `index + 1` in front of those would
+    /// read `10 · APPENDIX A` — wrong in the one place a number is supposed to
+    /// help — and prefixing the ones that already say "Chapter 2" would say it
+    /// twice. So the title is printed as the book prints it, and the only
+    /// synthesised name is the house fallback for a chapter with no title at
+    /// all (`NotesList`'s convention), which is a naming fallback rather than a
+    /// claim about the book's numbering. Fake precision was already rejected
+    /// twice on this row — the page number, and a synthetic word-count page.
+    ///
+    /// Heading hits (which sort first and wear a `#`) never repeat themselves:
+    /// the snippet IS the title, so a chapter-title hit's kicker is the bare
+    /// word CHAPTER, and a section-title hit's kicker stops at the chapter.
+    private var location: Text {
+        let chapter = chapterName.uppercased()
+        switch hit.kind {
+        case .heading where hit.sectionTitle == nil:
+            // The snippet already prints the chapter's own title.
+            return Text("CHAPTER")
+        case .heading:
+            return Text(chapter)
+        case .body, .code:
+            guard let section = hit.sectionTitle,
+                  section.caseInsensitiveCompare(chapterName) != .orderedSame else {
+                return Text(chapter)
+            }
+            // One line, two altitudes. The tail truncates first, so the
+            // chapter — the thing this row was missing — is never the part
+            // that gets cut.
+            //
+            // The separator is `›` and not the `·` the first build used,
+            // because the extracted chapter titles CONTAIN a middle dot
+            // ("Chapter 2 · A Pragmatic Approach"): with `·` the line read as
+            // three peers and there was no way to see where the chapter ended
+            // and the section began. A chevron reads as containment, which is
+            // what the relationship actually is.
+            return Text(chapter)
+                + Text("  ›  ").foregroundColor(LibraryPalette.inkQuiet(scheme))
+                + Text(section.uppercased())
+                    .foregroundColor(LibraryPalette.inkQuiet(scheme))
+        }
+    }
+
+    /// The chapter as the book names it, or the house fallback when the
+    /// extractor produced an empty title (`closeChapter(nextTitle:)` can).
+    private var chapterName: String {
+        let title = hit.chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Chapter \(hit.chapterIndex + 1)" : title
     }
 
     /// The matched run keeps full ink and weight; its context is quieter — so
