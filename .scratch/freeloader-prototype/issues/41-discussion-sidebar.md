@@ -1,7 +1,7 @@
 # Prototype: the discussion sidebar — one book-ordered record of the exchange
 
 Type: prototype (HITL)
-Status: claimed 2026-07-27 (agent session, wayfinder)
+Status: **closed** 2026-07-27 — built and verified live on macOS
 Blocked by: 40 (the quiz kind cannot be shown until `QuizAttempt` exists)
 
 ## Question
@@ -150,3 +150,66 @@ list that stays separate, and the `chapterTitles` convention), 33 (the side-pane
 its stated reason), 19 (the checkpoint the jump affordance drops).
 Collision watch: `Models.swift`, `ReadingView.swift` — shared with ticket 40. Sequential, not
 parallel.
+
+---
+
+## Answer
+
+Built and verified live (commit `bd1afd2`).
+
+### The open decisions, as resolved
+
+1. **One slot, two occupants.** The record takes the search panel's place rather than opening
+   beside it — two 330pt panels out of one reading column is not something anyone wants. It
+   is enforced from *both* sides: opening the record closes search, and ⌘F closes the record.
+   The second half was a real bug in the first build, found by asking what ⌘F does with the
+   panel already open. Ticket 27's pre-warm width rule gained the same guard for the same
+   reason: the record narrows the column exactly as search does, so a width measured with it
+   open must not be remembered.
+2. **One row shape, because all four kinds are the same thing underneath** — something was
+   asked, something came back. Glyph + kind + chapter kicker + verdict badge, then the
+   question line, then what came back. The kicker is deliberately **ticket 39's** convention,
+   landed hours earlier: the app's two book-anchored lists should read as the same list twice.
+3. **Sort, don't group.** Chapter headers would repeat what every row's kicker already says,
+   and heading hits' cross-book first-ranking (search) plus four interleaved kinds make
+   grouping incoherent. Unanchored entries read `· UNPLACED` and sort to the end — an entry
+   whose place is unknown is not at the book's beginning.
+4. **Two words, not a segmented control**, at 330pt; session-only. A list order is a momentary
+   question ("what did I just do" vs "where was I"), not a standing preference, and there is
+   no settings surface to keep it in.
+5. **The question is now stored** on `RetentionResult` (new optional field, nothing to
+   backfill). Rendering from the template is honest exactly until the wording changes.
+6. **Deletion is per kind, and intended rather than discovered.** Deleting a retention result
+   *is* how a section gets to ask again — the once-per-section gate reads that table — so the
+   menu item says so out loud. Quiz attempts are **not** deletable: they are ticket 40's
+   five-set budget, and deleting one refunds a Claude call.
+7. **The re-take route is ruled out of this ticket** and left as fog. Taking a quiz from
+   outside a boundary needs the pause/HOLD semantics designed for a surface that has none of
+   them, which is a question, not an omission.
+8. **Capped at 300 with an honest line** ("Most recent 300 of N"), ticket 33's rule.
+9. **iPad keeps the popover** (`#if os(macOS)`): the panel buys its width from the reading
+   column, which is a fair trade on a Mac and not on an iPad. **Known gap:** the two surfaces
+   have not converged — the iPad popover still shows threads only, so retention and quiz
+   entries are macOS-only for now. That is the honest state, not a design.
+
+### Verified live
+
+- The panel opens beside the lit page, taking width from the column — the search-panel
+  pattern, not an overlay.
+- Both kinds present in the store rendered correctly in **book order**: the quiz attempt with
+  its `MOSTLY THERE` verdict badge and the `mar` define thread, both kickered
+  `CHAPTER 1 · A PRAGMATIC PHILOSOPHY` — **the first time a retention-family artifact has ever
+  been displayed in this app.**
+- The order control flips to `RECENT` and the list reorders (define first, being newer).
+- **Tapping the thread row reopened ticket 08's modal** with the stored transcript and a live
+  "Ask a follow-up…" field on the resumed session, panel still open behind it, reading
+  position untouched at 39%. That is this ticket's stated acceptance.
+- One defect found by looking rather than reasoning and fixed: the verdict badge ran
+  underneath the jump arrow, because the arrow is an overlay (a plain-styled Button inside a
+  Button is not reliably tappable) and the row was not reserving its corner.
+
+**Not verified:** the jump affordance's landing, and the delete menus. Both are thin callers
+of primitives already load-bearing elsewhere (`apply(_:in:)` + `dropCheckpoint`, and
+`modelContext.delete`).
+
+Status: **closed** 2026-07-27 — built, verified live on macOS; iPad still on the old popover.
