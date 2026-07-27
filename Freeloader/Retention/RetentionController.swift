@@ -198,6 +198,22 @@ final class RetentionController {
     lists, no grades beyond the verdict.
     """
 
+    /// The question the reader actually saw, in the modal's words rather than
+    /// the grader's — this is what gets stored on the result (ticket 41) and
+    /// read back in the record. It must stay in step with `RetentionModal`'s
+    /// `questionLine`; keeping it here rather than in the view is what lets the
+    /// controller store it without the view handing it down.
+    static func askedQuestion(isChapterEnd: Bool) -> String {
+        isChapterEnd
+            ? "End of the chapter — what stuck with you?"
+            : "What stuck with you from this section?"
+    }
+
+    /// What a result written before the question was stored has to fall back
+    /// to. Deliberately the section wording: `isChapterEnd` was never stored
+    /// either, so the chapter variant is unrecoverable for old rows.
+    static let storedQuestionFallback = askedQuestion(isChapterEnd: false)
+
     /// The one-shot grading question: the reader's own words plus the verdict
     /// rubric. The context block (excerpt + wiki inventory) rides in front of
     /// it via `AssembledContext.prompt`.
@@ -247,6 +263,10 @@ final class RetentionController {
                     chapterIndex: chapterIndex,
                     sectionIndex: sectionIndex,
                     answer: answer,
+                    // Ticket 41: the record has to be able to say what it
+                    // asked, and the template it was rendered from is only a
+                    // faithful answer until the wording changes.
+                    question: Self.askedQuestion(isChapterEnd: isChapterEnd),
                     verdict: verdict.rawValue,
                     feedback: payload.feedback
                 )

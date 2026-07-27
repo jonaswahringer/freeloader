@@ -269,6 +269,9 @@ struct ReadingView: View {
     /// The open Define/Explain modal, when any.
     @State private var discussion: DiscussionController?
     @State private var showHistory = false
+    /// Ticket 41: the record panel (macOS). Shares the search panel's slot.
+    @State private var showRecord = false
+    @State private var recordOrder: RecordOrder = .book
     // Ticket 34: copy acknowledgement. `copyPulse` is bumped per copy so a
     // second ⌘C restarts the timer rather than inheriting the first one's
     // remaining time; `copyConfirmed` is what the menu reads.
@@ -467,7 +470,10 @@ struct ReadingView: View {
                             // mid-search silently pre-warming the next launch
                             // at a width it will never render at, throwing away
                             // ticket 27's warm on the one path it exists for.
-                            if !showSearch {
+                            // Ticket 41's record panel narrows the column the
+                            // same way, so it disqualifies the measurement for
+                            // the same reason.
+                            if !showSearch, !showRecord {
                                 ReadingViewportMemory.remember(pageWidth: size.width)
                             }
                         }
@@ -478,6 +484,23 @@ struct ReadingView: View {
                 .padding(.top, 40)
                 .padding(.bottom, 16)
                 .overlay(alignment: .bottomTrailing) { typeButton }
+
+                // Ticket 41: ONE panel slot, two possible occupants. Two 330pt
+                // panels taken out of a reading column at once is not something
+                // anyone wants, and the slot being singular is also what keeps
+                // the pre-warm width rule above honest.
+                if showRecord, let book {
+                    DiscussionSidebar(
+                        entries: RecordBuilder.entries(for: book),
+                        chapterTitles: chapterTitleMap,
+                        order: $recordOrder,
+                        onOpen: openRecordEntry,
+                        onJump: jump(to:),
+                        onDelete: deleteRecordEntry,
+                        onClose: closeRecord
+                    )
+                    .transition(.move(edge: .trailing))
+                }
 
                 if showSearch, book != nil {
                     SearchPanel(
@@ -1402,14 +1425,24 @@ extension ReadingView {
         (book?.threads ?? []).sorted { $0.createdAt > $1.createdAt }
     }
 
+    /// Ticket 41 decision 9: the panel takes its width out of the reading
+    /// column, which is a fair trade on a Mac and not on an iPad, where the
+    /// column has none to spare. So macOS opens the panel and iPad keeps the
+    /// popover — the SAME list either way once the sidebar and this popover
+    /// converge, which they have not yet (the popover still shows threads
+    /// only; see the ticket's resolution).
     var historyButton: some ToolbarContent {
         ToolbarItem {
             Button {
+                #if os(macOS)
+                toggleRecord()
+                #else
                 showHistory.toggle()
+                #endif
             } label: {
-                Label("Discussions", systemImage: "bubble.left.and.bubble.right")
+                Label("Your record", systemImage: "bubble.left.and.bubble.right")
             }
-            .help("Past discussions")
+            .help("What you asked, and what you were asked")
             .popover(isPresented: $showHistory, arrowEdge: .bottom) {
                 ThreadHistoryList(
                     threads: sortedThreads,
@@ -1422,6 +1455,84 @@ extension ReadingView {
                     }
                 )
             }
+        }
+    }
+
+    // MARK: The record panel (ticket 41)
+
+    /// Chapter titles by index, for the record rows' kickers — the same map
+    /// `NotesList` is handed, built the same way.
+    var chapterTitleMap: [Int: String] {
+        Dictionary(
+            uniqueKeysWithValues: sortedChapters.enumerated()
+                .map { ($0.offset, $0.element.title) }
+        )
+    }
+
+    /// Opening the record closes search, because they share one slot. Like
+    /// search, opening it pauses: reading your own record is not reading.
+    func toggleRecord() {
+        guard book != nil else { return }
+        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+            if showRecord {
+                showRecord = false
+            } else {
+                searchFieldFocused = false
+                showSearch = false
+                showRecord = true
+                isPlaying = false
+            }
+        }
+    }
+
+    func closeRecord() {
+        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+            showRecord = false
+        }
+    }
+
+    /// Tap on a row. A thread reopens exactly as ticket 08 built it — context
+    /// re-assembled from the stored indices, the persisted CLI session resumed,
+    /// reading position untouched — which is why this calls `reopen` rather
+    /// than expanding the transcript inline. Retention and quiz entries have no
+    /// modal to resume into yet, so tapping them jumps instead of doing nothing.
+    func openRecordEntry(_ entry: RecordEntry) {
+        switch entry.payload {
+        case .thread(let thread):
+            reopen(thread)
+        case .retention, .quiz:
+            jump(to: entry)
+        }
+    }
+
+    /// The row's small affordance: ride to the spot, leaving a ticket-19
+    /// checkpoint as the way home. A third caller of the jump primitive, not a
+    /// third implementation.
+    func jump(to entry: RecordEntry) {
+        guard book != nil, let targetChapter = entry.chapterIndex else { return }
+        dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
+        isPlaying = false
+        let landing = NoteJump(
+            chapterIndex: targetChapter,
+            sectionIndex: entry.sectionIndex,
+            wordIndex: entry.wordIndex
+        )
+        if targetChapter == chapterIndex, let column = displayedLayout {
+            apply(landing, in: column)
+        } else {
+            pendingJump = landing
+            chapterIndex = targetChapter
+        }
+    }
+
+    func deleteRecordEntry(_ entry: RecordEntry) {
+        switch entry.payload {
+        case .thread(let thread): modelContext.delete(thread)
+        // Intended, not incidental: `promptOncePerSection` reads this table,
+        // so deleting the result is how a section gets to ask again.
+        case .retention(let result): modelContext.delete(result)
+        // Quiz attempts are the budget — never deletable from here.
+        case .quiz: break
         }
     }
 
@@ -2212,6 +2323,10 @@ extension ReadingView {
             // the cursor walk on unattended while the reader looks elsewhere.
             isPlaying = false
             withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                // One panel slot (ticket 41) — and it has to be enforced from
+                // BOTH sides, or ⌘F with the record open puts two 330pt panels
+                // in the column at once.
+                showRecord = false
                 showSearch = true
             }
         }

@@ -1,7 +1,7 @@
 # Prototype: the discussion sidebar — one book-ordered record of the exchange
 
 Type: prototype (HITL)
-Status: open, unclaimed
+Status: claimed 2026-07-27 (agent session, wayfinder)
 Blocked by: 40 (the quiz kind cannot be shown until `QuizAttempt` exists)
 
 ## Question

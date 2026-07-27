@@ -199,6 +199,12 @@ final class RetentionResult {
     var sectionIndex: Int
     /// The reader's answer, verbatim.
     var answer: String
+    /// The question they were actually asked (ticket 41). Optional because
+    /// nothing can be backfilled: rows written before this field existed have
+    /// only the static template to fall back on, and reconstructing from the
+    /// template is honest exactly until the wording changes — which is the
+    /// reason to store it from here on.
+    var question: String?
     /// "nailed" | "close" | "revisit" — `RetentionVerdict` raw value.
     var verdict: String
     /// Claude's 2–4 sentences of feedback as shown on the card.
@@ -210,6 +216,7 @@ final class RetentionResult {
         chapterIndex: Int,
         sectionIndex: Int,
         answer: String,
+        question: String? = nil,
         verdict: String,
         feedback: String
     ) {
@@ -217,6 +224,7 @@ final class RetentionResult {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.answer = answer
+        self.question = question
         self.verdict = verdict
         self.feedback = feedback
     }
