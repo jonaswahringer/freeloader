@@ -838,9 +838,20 @@ actor ChapterLayoutEngine {
             touch(key)
             return hit
         }
+        let started = ContinuousClock.now
         let result = await Task.detached(priority: .userInitiated) {
             Self.build(chapter, spec: spec)
         }.value
+        // The map carried "is the chapter seam actually felt?" as a taste
+        // question for a long time. It is a number, and this is where the
+        // number lives — a cache MISS is the whole cost of crossing a seam.
+        #if DEBUG
+        let elapsed = ContinuousClock.now - started
+        let ms = Double(elapsed.components.seconds) * 1000
+            + Double(elapsed.components.attoseconds) / 1e15
+        print(String(format: "[layout] miss %@ words=%d %.0fms",
+                     chapter.sourceID, result.wordCount, ms))
+        #endif
         cache[key] = result
         touch(key)
         while lru.count > capacity, let oldest = lru.first {
