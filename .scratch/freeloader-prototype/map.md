@@ -136,6 +136,38 @@ reverses ticket 19's rejection of a tiered Back — the argument being that the 
 tier on screen instead of in the reader's head, with 19's own alternative (land the pause
 checkpoint at the sentence start) kept as the fallback if the taste pass disagrees.
 
+### Skim (added 2026-07-27)
+
+The user: *"let's add a 'skim' feature, that allows to temporarily speed up 2x."* Grilling the
+same day settled four things before any ticket was filed, and each one **removed** work rather
+than adding it. Skim is a **throttle, not a peek** — you hold, you tear through the slack
+stretch, you release and read on from where you landed; the scout-ahead reading that saves an
+anchor and restores it was rejected as the checkpoint stack's job (ticket 19). It is **bounded
+by structure** — word intervals and fixed dwells both halve, but section/chapter/code HOLDs
+still catch you, so the reader's model is "hold to blast to the end of this section." It is
+**purely a speed knob**: skimmed words are read words, so the retention check-in fires
+unchanged and there is no per-section skimmed flag, no softened grading, no threshold. And it
+is **held, not toggled**, because "temporarily" is the entire feature.
+
+What makes it cheap is a property of the existing loop: `wpm` is re-read every tick and the
+playback task is keyed on `isPlaying`, not on speed, while emphasis is computed at build time
+and speed appears nowhere in the layout cache key. So 2x costs **zero relayout** — the whole
+risk sits at the edges rather than in the middle. Three edges, one ticket each: the input path
+(no plain key is free, `.keyboardShortcut` has no key-up, and a dropped key-up on focus loss
+would strand the reader at 2x), the fact that skim is otherwise **invisible** — one number
+changes and nothing on the page says so — and the teleprompter spring, tuned for a
+line-crossing rate this doubles, whose Reduce Motion path has no spring to retune.
+
+- [Prototype: hold to skim](issues/45-hold-to-skim.md) — the throttle itself: where the
+  multiplier lands, why it must not flow through `wpm` (which persists straight to
+  `ReadingPosition`), whether dwells take the same factor as words, and the hold plumbing.
+- [Prototype: what tells the reader they are skimming](issues/46-skim-visible.md) — blocked by
+  45. The visible treatment, and the final call on the key. Follows ticket 42's precedent for a
+  playback-dependent visual state; any page-level treatment must be an overlay, never a metrics
+  change, or it forfeits the zero-relayout property.
+- [Task: the teleprompter at doubled speed](issues/47-teleprompter-at-2x.md) — blocked by 45.
+  Measured, not reasoned — the map's own 21-vs-22 precedent.
+
 ## Not yet specified
 
 - How forgiving search should be *inside* a token — **narrowed by [ticket 35](issues/35-search-matches-words.md)**,
@@ -199,6 +231,23 @@ checkpoint at the sentence start) kept as the fallback if the taste pass disagre
 - Handling figures, tables, and images lost in reflow (possible original-PDF side view); multi-column PDFs (reading order interleaves) likewise unhandled.
 - Accessibility of the reading surface — ticket 22 made the column a single labelled element (the per-word tree cost 81% of scroll CPU and read as disconnected fragments anyway), so there is no spoken-reading support. A real answer probably means an explicit VoiceOver representation of the *current* line/paragraph rather than the whole column, and would need to survive the same profiler bar.
 - The invisible-but-draggable scrollbar — ticket 22's trace caught the reading ScrollView being driven by `NSScroller trackKnob:` despite `.scrollIndicators(.hidden)`, so a drag near the right edge grabs a scroller nobody can see. Decide whether the reading surface should expose a scrollbar at all (progress hairline already carries position) or make the hidden one non-interactive.
+
+- Skim on iPad — the throttle is a **held hardware key** (ticket 45), and a touch device has
+  no key to hold. Reading, unlike every LLM feature, is not macOS-only, so this is the first
+  reading-surface control that simply has no iPad form. A long-press on the play button and a
+  two-finger hold are both plausible and both collide with existing gestures on the column
+  (ticket 22 put the gesture plane there deliberately). Can't be decided until skim has been
+  held on macOS and the *duration* of a typical hold is known — a 2-second boost and a
+  20-second one want different affordances.
+- Whether 2× is the right number, and whether there is a second gear above it — the ask named
+  2×, and one factor is the right thing to build first, but nothing has yet held it through a
+  slack stretch to say whether it reads as *faster* or merely as *less comfortable*. A 4×, a
+  ramp that accelerates while the key stays down, or a factor that scales off the reader's own
+  WPM (2× of 300 and 2× of 600 are very different pages) are all reachable from the same seam
+  and none is judgeable from the numbers. Note this is **not** the same question as ticket 43's
+  surviving fog about what the bottom-bar number promises — but they will want answering
+  together, since doubling a figure that is already beats-per-minute rather than
+  words-per-minute doubles the over-promise too.
 
 ## Out of scope
 
