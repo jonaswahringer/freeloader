@@ -1,7 +1,7 @@
 # Prototype: the voluntary quiz after the check-in
 
 Type: prototype (HITL)
-Status: claimed 2026-07-27 (agent session, wayfinder)
+Status: **closed** 2026-07-27 — built; generation, scoring and persistence verified live
 Blocked by: — (09 closed)
 
 ## Question
@@ -139,3 +139,85 @@ Related: 09 (the modal, the gates, the grading recipe, the held-boundary invaria
 on `QuizAttempt` existing), 17 (the boundary HOLD this all hangs from).
 Collision watch: `Models.swift`, `RetentionModal.swift` and `ReadingView.swift` are all
 shared with ticket 41 — do not run these two in parallel.
+
+---
+
+## Answer
+
+Built and observed live on The Pragmatic Programmer (commits `27f48a3` — the model, swept
+into a concurrent session's commit — and `889908d`).
+
+### What was decided, against the open questions
+
+1. **The generation prompt.** `QuizController.quizMasterRole` spends almost all of itself on
+   what makes a *distractor* worth reading, because the failure mode here was never a wrong
+   answer, it was a trivial one: test the idea and never the wording; every distractor must
+   be plausible to someone who read the section quickly and half-followed it (a common
+   misreading, an adjacent idea, a claim the section argues against); at least one question
+   per set must have **two** correct options so elimination stops working; the explanation
+   says *why*, not what. Repeats are prevented by sending back the **stems only** of every
+   set already generated for the section — whole sets would grow the prompt by a set each
+   time for no extra signal.
+2. **Reveal all at once, one act.** Per-question reveal would let the first answer teach the
+   second and would make the card jump under the cursor mid-set.
+3. **More card, not another card.** The quiz takes over the retention modal and widens it
+   460 → 560. This is the held-boundary invariant, not a layout taste: retention is presented
+   on the `boundaryReached` seam and owns the pause with `heldBoundary` set underneath, so a
+   quiz inside it inherits that for free, and `plainKeysActive` already stands down because
+   `retention != nil`. A second overlay after the first closed would be a second interruption
+   at one beat and would have to re-derive the pause itself.
+4. **Ticket 09's three verdicts, never a number.** ≥ all credit "Nailed it", ≥ half "Mostly
+   there", else "Worth a look back". No percentage, no "2 of 3" — the reading surface has
+   never shown anyone a score, and taking the easy door must not come back in a colder voice.
+   A wrong pick is marked in faded ink, never red, matching `.revisit`'s refusal to
+   colour-code shame. Partial credit is `(hits − wrong picks) / correct`, floored at zero, so
+   selecting everything scores 0 rather than 100%.
+5. **One `@Model`, one JSON blob** (`ContentBlock` is the precedent): questions, options, key
+   and explanations in `payload`, the reader's picks and score alongside. Enough for ticket
+   41 to redisplay the whole attempt.
+6. **The budget decrements on GENERATION** — the honest reading, since that is when the call
+   was made. The `QuizAttempt` row *is* the budget: `QuizTunables.maxSetsPerSection = 5`
+   counts rows for a (chapter, section), so the cap survives relaunch and a re-read months
+   later, and it cannot drift from what was actually spent. A reader who generates a set and
+   closes the card has spent one of five.
+7. **The 80-word gate is inherited**, as the ticket predicted: both entry points are inside
+   the retention modal, so sections below `minSectionWords` still get no testing of any kind.
+   Noted, not fixed here.
+8. **Re-takes stay with ticket 41** — `promptOncePerSection` means a boundary never asks
+   twice, so the sidebar remains the only route back in.
+
+### Verified live
+
+The whole path ran against the real book, and a real human took the quiz mid-verification
+(the picks in the store are not the agent's):
+
+- **The schema migrated cleanly.** `ZQUIZATTEMPT` exists; 1 book / 237 sections intact, no
+  `VersionedSchema` needed — same result ticket 30's optional attribute got.
+- **Both entry points render**: "Quiz me" sits beside "Not now" at the blank field and beside
+  "Stay here" after a grade, quiet in both places so the written answer stays primary.
+- **The generated set is good**, which was the part most likely to need two attempts and did
+  not: *"The text says the frog's situation is different from the Broken Window Theory
+  discussed earlier. What is that difference?"* with four distractors that all require having
+  understood the section, and one question carrying **two** correct options exactly as the
+  rubric demands.
+- **The scoring is right, checked against the store rather than the screen**: picks
+  `[[0],[1],[0]]` against keys `[0]`, `[0,1]`, `[0]` stored a score of `0.8333` — precisely
+  `(1 + 0.5 + 1)/3`, the half being one of two correct options found on the multi-select —
+  and the card read **MOSTLY THERE**, the `.close` verdict for that band.
+- **`SET 1 OF 5`** rides in the header, the explanations reveal under each question on
+  scoring, and "Different questions" appears with budget left.
+
+**Not verified: a second generation, and the five-set cap.** The click landed after a human
+took the app back (a Define/Explain modal opened over it). The regeneration path is the same
+function as the first call — the only untested parts are the stem-avoidance paragraph and the
+ordinal increment.
+
+### The risk this ticket names is now real and unmeasured
+
+The easy path sits one click from the hard path at the same beat. Nothing here can tell us
+whether the quiz cannibalises free recall — only the walkthrough can, and if it shows the
+reader never writing an answer again, **the thing to pull is the composing-phase entry, not
+the quiz.**
+
+Status: **closed** 2026-07-27 — built and verified live except regeneration; the
+cannibalisation question is the human's to answer.
