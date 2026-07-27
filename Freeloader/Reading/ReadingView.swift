@@ -795,6 +795,25 @@ struct ReadingView: View {
                 advance()
             }
         }
+        // Pacing runs against an absolute DEADLINE, not a relative sleep, and
+        // the difference is the map's long-standing "reader arrives ~10% under
+        // nominal WPM".
+        //
+        // `Task.sleep(for:)` sleeps AT LEAST the requested duration, so every
+        // tick paid its own scheduling slack plus the cost of `advance()` and
+        // the SwiftUI invalidation behind it, and the error compounded — at 4–10
+        // ticks a second there is nowhere for it to go but into the reader's
+        // effective speed. Measured with an EMPTY loop at 475 wpm (150 ticks,
+        // no work at all): relative sleeping ran **+4.6%** long, deadline
+        // sleeping +0.0%. The app's per-tick work sits on top of that.
+        //
+        // Advancing the deadline by the interval means a slow tick is absorbed
+        // by the next one rather than added to it. The clamp is the other half:
+        // when the loop falls more than a whole step behind — a modal, a chapter
+        // layout landing, the app descheduled — the debt is DROPPED rather than
+        // repaid, because repaying it would sprint the cursor through text the
+        // reader never saw. Pacing may run late; it may never run fast.
+        var nextTick = ContinuousClock.now
         while !Task.isCancelled, isPlaying {
             guard let column = displayedLayout, column.wordCount > 0,
                   cursor < column.wordCount else {
@@ -807,7 +826,12 @@ struct ReadingView: View {
             // heading beat doesn't vanish at 600 WPM the way a weight-based dwell
             // would (weight is clamped ≤ maxWeight ≈ 0.36s at 600 WPM).
             let interval = PacingTunables.interval(weight: word.pacing.weight, wpm: wpm)
-            try? await Task.sleep(for: .seconds(interval + word.pacing.dwellSeconds))
+            let step = Duration.seconds(interval + word.pacing.dwellSeconds)
+            nextTick = nextTick.advanced(by: step)
+            if ContinuousClock.now - nextTick > step {
+                nextTick = ContinuousClock.now.advanced(by: step)
+            }
+            try? await Task.sleep(until: nextTick, clock: .continuous)
             guard !Task.isCancelled, isPlaying else { return }
             // A HOLD boundary (ticket 17's section/chapter auto-stop): pause ON
             // this word — a held cursor reads as paused-at-word, and the reader
