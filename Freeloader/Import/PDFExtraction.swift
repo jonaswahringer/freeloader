@@ -378,10 +378,16 @@ enum PDFExtraction {
 
         var kept: [ExtractedLine] = []
         var droppedCount = 0
+        var blankNoticeCount = 0
         for l in lines {
-            if isFurniture(l) { droppedCount += 1 } else { kept.append(l) }
+            if isFurniture(l) { droppedCount += 1 }
+            else if isBlankPageNotice(l.text) { blankNoticeCount += 1 }
+            else { kept.append(l) }
         }
         diags.append("Stripped \(droppedCount) furniture lines (repeat threshold \(repeatThreshold) pages)")
+        if blankNoticeCount > 0 {
+            diags.append("Stripped \(blankNoticeCount) blank-page notices")
+        }
 
         // Heading candidates: font-size/weight outliers vs body. Lines that are
         // mostly symbols (display math set in large fonts) don't qualify.
@@ -541,6 +547,24 @@ enum PDFExtraction {
         text.lowercased()
             .replacingOccurrences(of: #"\d+"#, with: "#", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// "This page intentionally left blank" and its cousins. Print padding for
+    /// signature counts — it says the page is empty, so honouring it means not
+    /// drawing it. Rarely repeats often enough for the furniture heuristic to
+    /// catch, so it gets its own test.
+    static func isBlankPageNotice(_ text: String) -> Bool {
+        let words = text.lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty }
+        // Short standalone line only — never swallow a sentence that happens to
+        // discuss the convention.
+        guard (3...8).contains(words.count) else { return false }
+        let normalized = words.joined(separator: " ")
+        guard normalized.contains("left blank") || normalized.contains("blank page") else {
+            return false
+        }
+        return normalized.contains("intentional") || normalized.contains("deliberate")
     }
 
     private static func isPureNumber(_ text: String) -> Bool {
