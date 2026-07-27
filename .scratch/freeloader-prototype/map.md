@@ -168,8 +168,61 @@ line-crossing rate this doubles, whose Reduce Motion path has no spring to retun
 - [Task: the teleprompter at doubled speed](issues/47-teleprompter-at-2x.md) — blocked by 45.
   Measured, not reasoned — the map's own 21-vs-22 precedent.
 
+### References (added 2026-07-27)
+
+The user hit `[Bro95, McC95, DL99]` in chapter 1 and asked for a way to click it — open the
+resource, or jump to the source. The screenshot sent along with the ask turned out to show a
+**defect**: `[Bro95,` is amber-highlighted, because ticket 26's rule cannot resolve a token
+with digits and keyness cannot veto a key that genuinely is over-represented in this book. A
+citation key is therefore, by construction, the most "important" word in any sentence holding
+one — the same class of thing as the numerals ticket 26 vetoed and stopped one token short of.
+
+Measured against the live store before filing, and the premise held: `Appendix A ›
+Bibliography` survives import as 61 real blocks, and **46 of 47 inline keys resolve** to an
+entry with a naive scan. Resolution is not the risk. The risk is that only 40 of those 61
+blocks start with a key — a running header glued to one, two entries **merged** so `[Ber96]`
+resolves to Basili's work, and 18 blocks mistyped as `quote` by ticket 32's pass. A confidently
+wrong entry is worse than an honest miss. Volume is small and the ticket says so: 59 citation
+occurrences and 65 URLs in one 99K-word book, n=1.
+
+- [Task: citation keys are stealing the sentence's ink](issues/48-citation-words-typed.md) —
+  AFK, unblocked. Types citations and URLs, takes them out of the emphasis competition, ships
+  no UI. Goes first because 45 needs to know which words are citations.
+- [Prototype: the reference card — jump to the source, or open it](issues/49-reference-card.md)
+  — HITL, blocked by 44. Settled with the user: **web search or real URL** (not a Claude
+  précis, not a shelf lookup); **bracketed keys and bare URLs** only; and a **fifth item in the
+  selection menu**, so single-click keeps meaning "move the cursor" and no new gesture is
+  invented. It is the **first outbound door in the app** — no `NSWorkspace.open`, `WKWebView`
+  or `Link` exists anywhere in `Freeloader/` today.
+
 ## Not yet specified
 
+- Footnote and endnote markers as references — deliberately left out of
+  [ticket 49](issues/49-reference-card.md)'s scope, not ruled out. The blocker is upstream and
+  known: `StructureCandidate.Reason.unlabelledBox` already comments that a small-font band "is
+  also exactly where footnotes live", so footnotes exist in the pipeline only as a *source of
+  false boxes* and are never modelled. Superscript information is not known to survive
+  extraction at all. Ticket 38's `CGPDFScanner` recommendation is the path that would expose
+  it, since font size and position per run is exactly what a superscript is — so this is
+  blocked on that landing, not on a decision.
+- Prose cross-references to this book itself — "see the sections on communication", "Chapter
+  4", "page 112". The user was asked and left them out of ticket 49. They differ in kind from a
+  citation: no bracket to pattern-match, so spotting them needs ticket 32's LLM pass, and they
+  never leave the app — they are pure jumps. Cheaper than they look *if* 45 builds the jump
+  half well, and the page half is already ruled out (the PDF page is discarded at the
+  structuring boundary — see the citation-anchor entry below).
+- Repairing the bibliography as a **structure** rather than working around it — measured on the
+  real book: 21 of 61 entry blocks are damaged (a running header the furniture strip missed,
+  two entries merged into one block, 18 typed `quote`). Ticket 49 can dodge all of it by
+  requiring an entry to *start* with the key, which correctly demotes the merged `[Ber96]` to
+  unresolved. The real fix is a bibliography-entry verdict on ticket 32's pass, and whether
+  that is worth a ticket can't be judged until someone has been sent to that appendix and seen
+  how it reads. Ticket 39's argument applies: a destination gets judged once something points
+  at it.
+- What a book with **no** bibliography, or a numbered one (`[1]`, `[12]`), should do — entirely
+  unobserved, because the shelf holds exactly one book. `[12]` already normalizes to a numeral
+  and is already vetoed by ticket 26, so the emphasis half may need nothing; the resolution
+  half is untested. Needs a second book more than it needs a decision.
 - How forgiving search should be *inside* a token — **narrowed by [ticket 35](issues/35-search-matches-words.md)**,
   which replaced ticket 33's raw substring test with a word-start anchor and so answered the
   half of this that was a defect rather than a question. What survives is the original
