@@ -80,7 +80,24 @@ enum ContextAssembler {
             lines.append("They are currently in chapter \(chapter.index + 1), “\(chapter.title)”\(section?.title.map { ", section “\($0)”" } ?? "").")
         }
 
-        // Wiki inventory — files Claude may Read (relative to cwd).
+        // Wiki grounding. The current chapter's trio is INLINED; the rest of the
+        // book stays on disk as Readable files.
+        //
+        // The inlining is a latency fix (measured 2026-07-27). The old prompt
+        // listed every file and told Claude to Read "at minimum the current
+        // chapter's", which made the mandatory grounding cost a tool round trip:
+        // a retention grade ran 6 turns and 13-19s, where the same call with the
+        // trio inlined runs 2 turns and 7.5-10.7s. That trade only works because
+        // a chapter's trio is small — 11-330 words per facet, ~1.1K words for the
+        // three together on the largest real book — so what used to be an agentic
+        // fetch is now a rounding error on the prompt. Inlining is also *stronger*
+        // grounding, not weaker: the notes are guaranteed present rather than
+        // optionally fetched (at medium effort the model was observed skipping the
+        // Read entirely and answering ungrounded).
+        //
+        // The file listing stays for everything else, because a question can
+        // legitimately reach past the current chapter — but Reading is now the
+        // exception, so the common path costs no turns.
         var wikiDirectory: URL?
         if let wikiID = book.wikiID {
             wikiDirectory = BookWiki.directory(for: wikiID)
@@ -88,13 +105,35 @@ enum ContextAssembler {
             if files.isEmpty {
                 lines.append("No wiki notes exist for this book yet; rely on the excerpt and your own knowledge.")
             } else {
-                lines.append("""
-                Background notes on this book are available as markdown files you can Read \
-                (relative paths, one summary/glossary/key-ideas trio per chapter, numbered \
-                by chapter). Read the ones relevant to the question — at minimum the current \
-                chapter's — rather than guessing:
-                """)
-                lines.append(files.map { "- \($0)" }.joined(separator: "\n"))
+                let inlined = BookWiki.Facet.allCases.compactMap {
+                    BookWiki.read(wikiID: wikiID, chapterIndex: chapterIndex, facet: $0)
+                }
+                if inlined.isEmpty {
+                    lines.append("""
+                    Background notes exist for other chapters of this book but not \
+                    this one. Read a listed file below only if the question reaches \
+                    beyond the current chapter.
+                    """)
+                } else {
+                    lines.append("""
+                    Background notes for the current chapter — these are the notes to \
+                    ground your answer in; you do not need to Read them, they are here:
+                    <notes>
+                    \(inlined.joined(separator: "\n\n"))
+                    </notes>
+                    """)
+                }
+                let others = files.filter {
+                    !$0.hasPrefix(String(format: "chapters/%02d-", chapterIndex))
+                }
+                if !others.isEmpty {
+                    lines.append("""
+                    Other chapters' notes are on disk and you can Read them by relative \
+                    path, but only when the question genuinely reaches beyond the current \
+                    chapter — the notes above are usually enough:
+                    \(others.map { "- \($0)" }.joined(separator: "\n"))
+                    """)
+                }
             }
         }
 
