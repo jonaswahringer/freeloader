@@ -1,7 +1,7 @@
 # Prototype: a search row that says which chapter
 
 Type: prototype (HITL)
-Status: open, unclaimed
+Status: **closed** 2026-07-27 — done, verified live
 Blocked by: — (33 and 35 both closed)
 
 ## Question
@@ -104,3 +104,79 @@ Skills: `/frontend-design`, `/ios-taste` (per the map's Notes).
 Related: 33 (the panel, the hit model, the ranking), 35 (what "matches" means), 24 (the
 `LibraryPalette` this panel borrows, and the fake-precision precedent).
 Fog it feeds: PDF page numbers as a citation anchor.
+
+---
+
+## Answer
+
+Built and verified live (commit `8ebc779`). The kicker is now **always chapter-led**, with
+the section as a quieter, truncatable tail behind a `›`.
+
+### The ask was `Chapter_Num Chapter_Name`, and measuring the book says don't
+
+The app does hold a `Chapter.index`. But the extracted titles on the real book read:
+
+```
+0  Front Matter
+1  Chapter 1 · A Pragmatic Philosophy
+…
+8  Chapter 8 · Pragmatic Projects
+9  Appendix A
+10 Appendix B
+```
+
+The heading heuristic captures whatever the printed heading says, and for a numbered book
+that **already includes the book's own number** — which is the number the reader wants,
+because it is the one printed in the object they may be holding. Synthesising `index + 1` on
+top would render `10 · APPENDIX A` (wrong in exactly the place a number is supposed to help,
+since an appendix is not chapter 10) and would say "Chapter 2" twice everywhere else. So no
+number is synthesised. The only generated name left is the house fallback
+(`"Chapter \(index + 1)"`, `NotesList`'s convention) for a chapter whose title came out
+empty — a naming fallback, not a claim about the book's numbering. That is the same refusal
+of fake precision that already killed the page number on this row, twice.
+
+This is the ticket-38 habit paying off again: the premise "no chapter number anywhere" was
+true of the *app* and false of the *data*.
+
+### The open decisions, as resolved
+
+1. **Shape:** one line, chapter then `›` then section, tail-truncated — so the chapter, the
+   thing the row was missing, is never what gets cut. Not two location lines (three tracked
+   uppercase lines is too much chrome for a list whose job is to be scanned), and not a
+   chapter-as-prefix (indistinguishable from the title itself).
+   **The separator matters more than it sounds.** The first build used `·` and it was wrong:
+   the chapter titles *contain* a middle dot, so `CHAPTER 2 · A PRAGMATIC APPROACH · 13
+   ESTIMA…` read as three peers with no visible boundary. `›` reads as containment, which is
+   what the relationship is. Caught by looking at the built row, not by reasoning.
+2. **Numbering:** see above — none synthesised; `Front Matter` renders as itself, correctly
+   carrying no number.
+3. **Repeat per row:** yes, flat list. Sticky chapter grouping reads better for the honest
+   common case, but heading hits deliberately sort *first* across the whole book, so they
+   cannot live under a chapter group without either breaking the ranking or splitting the
+   list into two lists.
+4. **Heading hits:** they no longer say it twice. The snippet IS the title, so a chapter-title
+   hit's kicker is the bare word `CHAPTER`, and a section-title hit's kicker stops at the
+   chapter (`# CHAPTER 6 · WHILE YOU ARE CODING` over *When Should You Refactor?*).
+5. **Section title kept**, because it costs nothing when it fits and truncates first when it
+   doesn't — plus the full breadcrumb on hover, since a 330pt panel cuts it early behind a
+   long chapter title and the row has nowhere else to put it.
+
+### Verified live
+
+Two queries against the real book:
+
+- `estimate` — 2 titles · 35 matches: heading rows read `# CHAPTER 2 · A PRAGMATIC APPROACH`
+  over the section title; body rows read `CHAPTER 2 · A PRAGMATIC APPROACH › 13 ESTIMA…`.
+- `refactor` — 3 titles · 73 matches, and this is the acceptance case: rows from **Chapter 6**,
+  **Front Matter** (`FRONT MATTER › CONTENTS`, correctly numberless) and **Chapter 1** in one
+  list, each identifiable at a glance. The same list before this change would have read
+  `WHAT OTHERS IN THE TRENCHES…`, `CONTENTS`, `TAKE RE…` — three altitudes, no chapter,
+  nothing to tell you which hit was the one you meant.
+
+### Ticket-id collision
+
+A concurrent session shipped unrelated work (`27f48a3`, quote citations as words + a code-block
+HOLD) under the name "ticket 39". Per this map's rule the first-filed ticket keeps the number;
+that work needs its own id on close.
+
+Status: **closed** 2026-07-27 — done, verified live on an 11-chapter book.
