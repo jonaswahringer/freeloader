@@ -179,6 +179,19 @@ final class BookPreparer {
     }
 
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    /// The extraction half, held separately from the warm half above.
+    ///
+    /// These two are genuinely different tasks with different lifetimes — the
+    /// import task ends at persist, the warm task starts there — and the reader
+    /// can ask to stop during either. Keeping one handle per phase is what lets
+    /// `stop(id:)` cancel whichever is running without guessing which that is.
+    private var importTasks: [UUID: Task<Void, Error>] = [:]
+    /// Where the import task leaves the book it made, for the caller to pick up
+    /// on the far side of `await`. A `Task<Book, …>` would say this more
+    /// directly, but `Book` is a SwiftData model and not `Sendable`; the handoff
+    /// happens entirely on the main actor, so a dictionary on the main actor is
+    /// the honest way to express it.
+    private var imported: [UUID: Book] = [:]
     private var startedAt: [UUID: Date] = [:]
     private var stageStartedAt: [UUID: Date] = [:]
     private var measured: [UUID: [PreparationStage: TimeInterval]] = [:]
@@ -207,9 +220,37 @@ final class BookPreparer {
         stageStartedAt[id] = .now
         measured[id] = [:]
 
-        do {
+        // The extraction runs inside a task whose handle is stored BEFORE the
+        // first `await`, and that ordering is the whole point.
+        //
+        // Until this ticket the only handle kept here was the warm task, which
+        // is not created until after persist — so `dismiss(id:)` and
+        // `cancel(bookID:)` had nothing to cancel during the stage that
+        // actually takes the time. Cancelling a 500-page extraction cancelled
+        // literally nothing, which is why the card offered no way to ask.
+        //
+        // What cancellation reaches is worth stating plainly rather than
+        // overselling: `PDFImporter` does its heavy work in a `Task.detached`,
+        // and a detached task does not inherit cancellation, so the extraction
+        // already under way runs to its end on its own thread. What stops is
+        // everything after it — the `Task.checkCancellation()` checkpoints in
+        // `importPDF` fire before the book is inserted, so nothing is persisted
+        // and no warm work begins. From the reader's side the card leaves at
+        // once and no half-book appears on the shelf, which is what they asked
+        // for; the background thread finishing its read is invisible.
+        let work = Task { @MainActor in
             let book = try await PDFImporter.importPDF(at: url, into: context) { stage in
                 Task { @MainActor in self.enter(stage, for: id) }
+            }
+            self.imported[id] = book
+        }
+        importTasks[id] = work
+
+        do {
+            try await work.value
+            importTasks[id] = nil
+            guard let book = imported.removeValue(forKey: id) else {
+                throw CancellationError()
             }
             update(id) {
                 $0.title = book.title
@@ -236,21 +277,34 @@ final class BookPreparer {
     /// mid-prepare. Warm work is pure cache filling, so abandoning it is safe.
     func cancel(bookID: PersistentIdentifier) {
         for entry in active where entry.bookID == bookID {
-            tasks[entry.id]?.cancel()
-            tasks[entry.id] = nil
+            stop(id: entry.id)
             active.removeAll { $0.id == entry.id }
         }
+    }
+
+    /// Cancel whichever phase is running for `id` and forget its handles.
+    /// Called from every exit — the reader's Cancel, a delete, and the normal
+    /// finish — so no dictionary here can outlive the preparation it describes.
+    private func stop(id: UUID) {
+        importTasks[id]?.cancel()
+        importTasks[id] = nil
+        tasks[id]?.cancel()
+        tasks[id] = nil
+        imported[id] = nil
     }
 
     func progress(for book: Book) -> PreparationProgress? {
         active.first { $0.bookID == book.persistentModelID }?.progress
     }
 
-    /// Clear a finished-but-still-shown card. Only failures need this — a
-    /// successful preparation retires itself after `readyHold`.
+    /// The card's one button, whatever it currently says.
+    ///
+    /// "Dismiss" on a failed card and "Cancel" on a running one are the same
+    /// request — *stop showing me this* — and they differ only in whether there
+    /// is still work to call off. Keeping them one entry point means the card
+    /// never has to reason about which verb maps to which teardown.
     func dismiss(id: UUID) {
-        tasks[id]?.cancel()
-        tasks[id] = nil
+        stop(id: id)
         withAnimation(.smooth(duration: 0.3)) {
             active.removeAll { $0.id == id }
         }
@@ -405,7 +459,9 @@ final class BookPreparer {
             $0.progress.phase = phase
             $0.progress.fraction = phase == .ready ? 1 : $0.progress.fraction
         }
+        importTasks[id] = nil
         tasks[id] = nil
+        imported[id] = nil
         startedAt[id] = nil
         stageStartedAt[id] = nil
         measured[id] = nil

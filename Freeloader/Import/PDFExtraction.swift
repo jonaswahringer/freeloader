@@ -19,11 +19,23 @@ enum PDFImportError: LocalizedError {
     case locked
     case scannedOrEmpty
 
+    /// Each message names the problem and then the next move.
+    ///
+    /// These strings are the entire failure surface — they land on the
+    /// preparation card and nowhere else, so a sentence that only diagnoses
+    /// leaves the reader holding a file they now know is unusable and no idea
+    /// what to do about it. Both recoverable cases have a real, boring fix that
+    /// takes about a minute in software already on the machine, so the fix is
+    /// the message. Named menu paths rather than "convert it": a reader who
+    /// knew the term would not have needed telling.
     var errorDescription: String? {
         switch self {
-        case .cannotOpen: "The file could not be opened as a PDF."
-        case .locked: "This PDF is password-protected."
-        case .scannedOrEmpty: "This PDF has no extractable text — scanned/image PDFs aren't supported."
+        case .cannotOpen:
+            "This file isn’t a PDF Freeloader can read. If it opens in Preview, use File ▸ Export as PDF and import that copy instead."
+        case .locked:
+            "This PDF is password-protected. Open it in Preview, enter the password, then choose File ▸ Export as PDF to save a copy without one — that copy will import."
+        case .scannedOrEmpty:
+            "This PDF is pictures of pages, with no text behind them to read. Run text recognition over it first — Preview’s Text Recognition, or Acrobat — and import the result."
         }
     }
 }
@@ -201,6 +213,11 @@ enum PDFExtraction {
         var charsPerPage: [Int] = []
         var styledPages = 0
         for p in 0..<doc.pageCount {
+            // The one place a long import is actually interruptible. Everything
+            // above is setup and everything below is arithmetic; on a 500-page
+            // book this loop *is* the wait, so a Cancel that only gets checked
+            // after it finishes is a Cancel the reader never feels.
+            try Task.checkCancellation()
             guard let page = doc.page(at: p) else { continue }
             let attr = page.attributedString ?? NSAttributedString()
             charsPerPage.append(attr.length)

@@ -88,11 +88,31 @@ struct PreparationCard: View {
                 }
             }
             Spacer(minLength: 0)
-            if case .failed = progress.phase, let onDismiss {
-                Button("Dismiss", action: onDismiss)
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(LibraryPalette.inkQuiet(scheme))
+            // A way out during the wait, not only after it.
+            //
+            // The card used to offer its button only once the work had failed,
+            // which left the one state that can actually last — a 500-page
+            // extraction — as the state with no stop. The reader who has just
+            // realised they dropped the wrong book had to sit through it or
+            // quit the app.
+            //
+            // Cancel and Dismiss are one control wearing two words: both mean
+            // "take this off my shelf", and `BookPreparer.dismiss(id:)` already
+            // does the right thing for either. The verb changes because the
+            // consequence does — one calls off work, the other clears a
+            // finished report — and mislabeling that is how a reader ends up
+            // afraid to press it. The ready state keeps no button at all: it
+            // retires itself in about a second, so a control there would be a
+            // race the reader can only lose.
+            if let onDismiss {
+                switch progress.phase {
+                case .preparing:
+                    quietButton("Cancel", action: onDismiss)
+                case .failed:
+                    quietButton("Dismiss", action: onDismiss)
+                case .ready:
+                    EmptyView()
+                }
             }
         }
         .padding(14)
@@ -117,6 +137,16 @@ struct PreparationCard: View {
         .onAppear { shownStage = progress.stage }
         .onChange(of: progress.stage) { _, _ in holdCaption() }
         .onDisappear { captionHold?.cancel() }
+    }
+
+    /// Deliberately the quietest thing on the card. The bar is what the reader
+    /// is here to watch; an escape hatch that competes with it turns a wait
+    /// into a decision.
+    private func quietButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.borderless)
+            .font(.system(size: 11.5))
+            .foregroundStyle(LibraryPalette.inkQuiet(scheme))
     }
 
     // MARK: Plate — the icon that carries the "something is happening" signal

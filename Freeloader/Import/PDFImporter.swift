@@ -19,22 +19,7 @@ enum PDFImporter {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        let imported = try await Task.detached(priority: .userInitiated) {
-            report(.reading)
-            let doc = try PDFExtraction.extract(url: url)
-            try Task.checkCancellation()
-
-            report(.structuring)
-            let structured = PDFExtraction.structure(doc, fallbackTitle: fallbackTitle)
-            try Task.checkCancellation()
-
-            report(.cover)
-            // Ticket 24: the only moment the source PDF is reachable — the
-            // security scope closes when this function returns and only the
-            // file's *name* is stored. Nil is the ordinary outcome (page 1
-            // isn't a designed cover); the shelf draws a subject cover then.
-            return (structured, CoverExtraction.coverPNG(url: url))
-        }.value
+        let imported = try await extractOffMain(url: url, fallbackTitle: fallbackTitle, report: report)
         let structured = imported.0
 
         try Task.checkCancellation()
@@ -59,6 +44,40 @@ enum PDFImporter {
         )
         try context.save()
         return book
+    }
+
+    /// The heavy half, off the main actor but still *inside* the caller's task.
+    ///
+    /// This was a `Task.detached`, which is why the Cancel button on a
+    /// preparation card could only ever be half-honest: a detached task is by
+    /// definition unstructured, so it does not inherit cancellation, and every
+    /// `Task.checkCancellation()` below was unreachable no matter what the
+    /// reader pressed. The card would vanish and a 500-page extraction would
+    /// keep running on its own thread to no one's benefit.
+    ///
+    /// A `nonisolated` async function gets the same thing detachment was being
+    /// used for — it does not inherit the main actor, so `PDFExtraction`'s
+    /// blocking work runs on the cooperative pool — while remaining a child of
+    /// the caller, so cancellation propagates and the checkpoints fire.
+    private nonisolated static func extractOffMain(
+        url: URL,
+        fallbackTitle: String,
+        report: @escaping @Sendable (PreparationStage) -> Void
+    ) async throws -> (StructuredBook, Data?) {
+        report(.reading)
+        let doc = try PDFExtraction.extract(url: url)
+        try Task.checkCancellation()
+
+        report(.structuring)
+        let structured = PDFExtraction.structure(doc, fallbackTitle: fallbackTitle)
+        try Task.checkCancellation()
+
+        report(.cover)
+        // Ticket 24: the only moment the source PDF is reachable — the
+        // security scope closes when the caller returns and only the file's
+        // *name* is stored. Nil is the ordinary outcome (page 1 isn't a
+        // designed cover); the shelf draws a subject cover then.
+        return (structured, CoverExtraction.coverPNG(url: url))
     }
 
     /// Skip a leading "Front Matter" chapter when opening a fresh book.
