@@ -13,6 +13,12 @@ struct ThreadHistoryList: View {
     let onOpen: (DiscussionThread) -> Void
     let onDelete: (DiscussionThread) -> Void
 
+    /// The thread a context-menu Delete is asking about. A one-answer thread
+    /// is a lookup and deletes on the spot; anything the reader followed up on
+    /// is a conversation they had, and a single stray menu click was enough to
+    /// erase it with no undo anywhere in the app.
+    @State private var pendingDelete: DiscussionThread?
+
     var body: some View {
         if threads.isEmpty {
             VStack(spacing: 9) {
@@ -39,6 +45,31 @@ struct ThreadHistoryList: View {
             }
             .frame(width: 340)
             .frame(maxHeight: 420)
+            .confirmationDialog(
+                "Delete this discussion?",
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { thread in
+                Button("Delete", role: .destructive) {
+                    onDelete(thread)
+                    pendingDelete = nil
+                }
+                Button("Keep", role: .cancel) { pendingDelete = nil }
+            } message: { thread in
+                Text("“\(thread.selectedText)” and its \(thread.messages.count) messages. This can’t be undone.")
+            }
+        }
+    }
+
+    private func requestDelete(_ thread: DiscussionThread) {
+        if thread.messages.count > 1 {
+            pendingDelete = thread
+        } else {
+            onDelete(thread)
         }
     }
 
@@ -73,7 +104,7 @@ struct ThreadHistoryList: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Delete Discussion", role: .destructive) { onDelete(thread) }
+            Button("Delete Discussion", role: .destructive) { requestDelete(thread) }
         }
     }
 

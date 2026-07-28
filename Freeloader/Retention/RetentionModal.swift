@@ -15,11 +15,15 @@ import SwiftUI
 // (RetentionController.Phase): composing → grading (three-dot thinking
 // pulse) → feedback (verdict + encouragement) or failed (kind error + retry).
 //
-// Exits: Esc / scrim-tap / the quiet secondary in ANY phase call `onClose` —
-// the modal never touches `heldBoundary`, `cursor` or the scroll, so closing
-// leaves the page paused on the boundary and the next play resumes past it
-// like a nudged hold. "Keep Reading" on the feedback card calls
-// `onKeepReading`, which closes AND resumes playback in one beat.
+// Exits: Esc and the quiet secondary in ANY phase call `onClose` — the modal
+// never touches `heldBoundary`, `cursor` or the scroll, so closing leaves the
+// page paused on the boundary and the next play resumes past it like a nudged
+// hold. "Keep Reading" on the feedback card calls `onKeepReading`, which
+// closes AND resumes playback in one beat. The scrim is the one exit that is
+// now conditional: it closes an empty, settled card and refuses (with a
+// shake) while the reader still has words in the field, a grade in flight or
+// a quiz underway — this card promises "your answer is safe" in its own
+// failure copy and a scrim tap used to be the thing that deleted it.
 
 struct RetentionModal: View {
     @Environment(\.colorScheme) private var scheme
@@ -33,6 +37,10 @@ struct RetentionModal: View {
 
     @State private var answer = ""
     @State private var appeared = false
+    /// When the grade was sent, so a long wait can start counting itself.
+    @State private var gradingSince: Date?
+    /// Bumped to shake the card when the scrim refuses to close it.
+    @State private var refusals: CGFloat = 0
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -40,13 +48,14 @@ struct RetentionModal: View {
             ReadingPalette.scrim(scheme)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture(perform: onClose)
+                .onTapGesture(perform: dismissFromScrim)
                 .opacity(appeared ? 1 : 0)
 
             card
                 .padding(28)
                 .scaleEffect(appeared ? 1 : 0.965, anchor: .center)
                 .opacity(appeared ? 1 : 0)
+                .modifier(CardShake(travel: refusals))
         }
         .onAppear {
             withAnimation(reduceMotion ? .default : .smooth(duration: 0.25)) {
@@ -54,6 +63,41 @@ struct RetentionModal: View {
             }
             fieldFocused = true
         }
+        .onChange(of: controller.phase) {
+            gradingSince = controller.phase == .grading ? .now : nil
+        }
+    }
+
+    /// This card says "your answer is safe" in its own failure copy while a
+    /// single click on the dimmed page behind it used to delete that answer.
+    /// So the scrim now only closes an EMPTY, idle card: with words in the
+    /// field or a grade in flight it refuses, and Esc / "Not now" stay the
+    /// deliberate ways to let the answer go.
+    private func dismissFromScrim() {
+        guard !wouldLoseWork else {
+            refuse()
+            return
+        }
+        onClose()
+    }
+
+    /// What a click on the scrim would cost. A graded verdict is already
+    /// persisted and a scored quiz has spent what it was going to spend, so
+    /// those close freely; everything the reader is still holding does not —
+    /// including the failed state, where the answer only exists in this field
+    /// and the retry button is the whole reason it's still on screen.
+    private var wouldLoseWork: Bool {
+        if let quiz = controller.quiz { return quiz.isInProgress }
+        switch controller.phase {
+        case .composing: return answer.hasTypedContent
+        case .grading, .failed: return true
+        case .feedback: return false
+        }
+    }
+
+    private func refuse() {
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 0.3)) { refusals += 1 }
     }
 
     // MARK: Card
@@ -143,13 +187,15 @@ struct RetentionModal: View {
 
             hairline
 
+            // No `.onSubmit`: the prompt above asks for "a sentence or two",
+            // the field grows to six lines, and Return submitting it meant the
+            // second sentence could not be typed. ⌘↵ sends, per the button.
             TextField("It seemed to be about…", text: $answer, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5, design: .serif))
                 .foregroundStyle(ReadingPalette.ink(scheme))
                 .lineLimit(2...6)
                 .focused($fieldFocused)
-                .onSubmit(submit)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 14)
 
@@ -159,24 +205,30 @@ struct RetentionModal: View {
                     .help("Skip this one — the page stays right here")
                 quizMeButton
                 Spacer()
+                // Empty-as-skip is right for Esc and for "Not now"; on a button
+                // captioned *Check me* it was the opposite of what it said, and
+                // it closed the modal for the section forever. It just waits
+                // for words now (QuizCard's "Score it" already worked this way).
                 primaryButton("Check me", action: submit)
-                    .keyboardShortcut(.defaultAction)
-                    .help("Have the answer checked against the book (Return)")
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canSubmit)
+                    .opacity(canSubmit ? 1 : 0.4)
+                    .help(canSubmit
+                          ? "Have the answer checked against the book (⌘↵)"
+                          : "Write a sentence first — or skip with Not now")
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
         }
     }
 
-    /// An empty answer is a skip, exactly like "Not now" — never a graded
-    /// blank.
+    private var canSubmit: Bool { answer.hasTypedContent }
+
+    /// Never a graded blank: an empty field is a skip, and the skip is spelled
+    /// "Not now" or Esc.
     private func submit() {
-        let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            onClose()
-            return
-        }
-        controller.submit(trimmed)
+        guard canSubmit else { return }
+        controller.submit(answer.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: Grading (thinking pulse)
@@ -198,13 +250,13 @@ struct RetentionModal: View {
             hairline
 
             HStack(spacing: 10) {
-                thinkingDots
-                Text(controller.hasWiki
-                     ? "Checking with the book’s notes…"
-                     : "Reading it back…")
-                    .font(.system(size: 12, design: .serif))
-                    .italic()
-                    .foregroundStyle(ReadingPalette.inkFaded(scheme))
+                ThinkingDots(reduceMotion: reduceMotion, scheme: scheme)
+                ThinkingLabel(
+                    label: controller.hasWiki
+                        ? "Checking with the book’s notes…"
+                        : "Reading it back…",
+                    since: gradingSince
+                )
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
@@ -217,28 +269,6 @@ struct RetentionModal: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
-        }
-    }
-
-    private var thinkingDots: some View {
-        Group {
-            if reduceMotion {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(ReadingPalette.brand(scheme))
-            } else {
-                PhaseAnimator([0, 1, 2]) { phase in
-                    HStack(spacing: 4) {
-                        ForEach(0..<3, id: \.self) { i in
-                            Circle()
-                                .fill(ReadingPalette.brand(scheme))
-                                .frame(width: 5, height: 5)
-                                .opacity(phase == i ? 1 : 0.35)
-                                .offset(y: phase == i ? -2 : 0)
-                        }
-                    }
-                } animation: { _ in .easeInOut(duration: 0.32) }
-            }
         }
     }
 
@@ -305,10 +335,7 @@ struct RetentionModal: View {
                         .font(.system(size: 13, weight: .semibold, design: .serif))
                         .foregroundStyle(ReadingPalette.ink(scheme))
                 }
-                Text(message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ClaudeFailureBody(failure: ClaudeFailure(rendered: message))
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -325,6 +352,12 @@ struct RetentionModal: View {
                     primaryButton("Try Again", action: controller.retry)
                         .keyboardShortcut(.defaultAction)
                         .help("Send the same answer again")
+                } else {
+                    // Without the CLI there is nothing to retry, so the button
+                    // that would have lied is replaced by the one thing that
+                    // actually helps — and it works precisely when Claude
+                    // doesn't.
+                    ClaudeInstallButton()
                 }
             }
             .padding(.horizontal, 16)

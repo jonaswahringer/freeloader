@@ -30,6 +30,8 @@ struct NoteComposer: View {
 
     @State private var thought = ""
     @State private var appeared = false
+    /// Bumped to shake the card when the scrim refuses to close it.
+    @State private var refusals: CGFloat = 0
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
@@ -37,13 +39,14 @@ struct NoteComposer: View {
             ReadingPalette.scrim(scheme)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture(perform: onCancel)
+                .onTapGesture(perform: dismissFromScrim)
                 .opacity(appeared ? 1 : 0)
 
             card
                 .padding(28)
                 .scaleEffect(appeared ? 1 : 0.965, anchor: .center)
                 .opacity(appeared ? 1 : 0)
+                .modifier(CardShake(travel: refusals))
         }
         .onAppear {
             withAnimation(reduceMotion ? .default : .smooth(duration: 0.25)) {
@@ -51,6 +54,20 @@ struct NoteComposer: View {
             }
             fieldFocused = true
         }
+    }
+
+    /// An empty composer is nothing to lose, so the scrim still dismisses it —
+    /// that is the common case, a highlight the reader thought better of. Once
+    /// there are words in the field, one stray click on the dimmed page would
+    /// have deleted a paragraph with no confirm and nothing saved, so the card
+    /// refuses and shakes. Esc still discards on purpose.
+    private func dismissFromScrim() {
+        guard !thought.hasTypedContent else {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { refusals += 1 }
+            return
+        }
+        onCancel()
     }
 
     private var card: some View {
@@ -74,13 +91,15 @@ struct NoteComposer: View {
                 .fill(ReadingPalette.brand(scheme).opacity(0.13))
                 .frame(height: 1)
 
+            // No `.onSubmit`: the field grows to five lines and a thought
+            // worth pinning is often two sentences, which plain-Return-saves
+            // made impossible to type. ⌘↵ saves, per the button's hint.
             TextField("Add a thought (optional)…", text: $thought, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5, design: .serif))
                 .foregroundStyle(ReadingPalette.ink(scheme))
                 .lineLimit(1...5)
                 .focused($fieldFocused)
-                .onSubmit(save)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
 
@@ -114,8 +133,8 @@ struct NoteComposer: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.defaultAction)
-                .help("Save note (Return)")
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Save note (⌘↵)")
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 14)

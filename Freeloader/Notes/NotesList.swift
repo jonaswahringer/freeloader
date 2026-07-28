@@ -15,6 +15,12 @@ struct NotesList: View {
     let onOpen: (Note) -> Void
     let onDelete: (Note) -> Void
 
+    /// The note a context-menu Delete is asking about. A bare highlight is
+    /// re-makeable in two clicks and deletes on the spot; a note carrying
+    /// WRITING — the reader's own thought, or an answer they chose to keep —
+    /// asks first, because nothing in this app can bring it back.
+    @State private var pendingDelete: Note?
+
     var body: some View {
         if notes.isEmpty {
             VStack(spacing: 9) {
@@ -41,6 +47,31 @@ struct NotesList: View {
             }
             .frame(width: 340)
             .frame(maxHeight: 420)
+            .confirmationDialog(
+                "Delete this note?",
+                isPresented: Binding(
+                    get: { pendingDelete != nil },
+                    set: { if !$0 { pendingDelete = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: pendingDelete
+            ) { note in
+                Button("Delete", role: .destructive) {
+                    onDelete(note)
+                    pendingDelete = nil
+                }
+                Button("Keep", role: .cancel) { pendingDelete = nil }
+            } message: { note in
+                Text("\(note.source == "thread" ? "The saved answer" : "What you wrote here") can’t be brought back.")
+            }
+        }
+    }
+
+    private func requestDelete(_ note: Note) {
+        if note.text.isEmpty {
+            onDelete(note)
+        } else {
+            pendingDelete = note
         }
     }
 
@@ -82,7 +113,7 @@ struct NotesList: View {
         .buttonStyle(.plain)
         .help("Jump to this passage")
         .contextMenu {
-            Button("Delete Note", role: .destructive) { onDelete(note) }
+            Button("Delete Note", role: .destructive) { requestDelete(note) }
         }
     }
 
