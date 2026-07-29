@@ -24,6 +24,8 @@
 
 **Tunables** — `MagnifierTunables`, `PacingTunables`, `ReadingMotion`, `AutoScrollTunables` (`ColumnLayout.swift`), `ScrollWindowModel` statics (band quantum / window buffer), `CheckpointTunables`, `ResumeTunables`, `RetentionTunables`, `WikiTuning`.
 
+**Test fixtures** — `TestPDFs/` holds four generated books (trade non-fiction, software manual, two-column journal preprint, and a labelled specimen sheet), covering headings at four tiers, footnotes, running heads with folios, code listings, tables, equations, vector diagrams and raster plates. They are produced by `Tools/PDFFixtures` (`swift run pdffixtures`) — deterministic, so a change in importer output is a change in the importer. See `TestPDFs/README.md`.
+
 ## Agent provider & models
 
 One provider for everything: **Anthropic Claude, via the Claude Code CLI spawned headless** (`claude -p --output-format json --permission-mode dontAsk`), authenticated by the user's subscription Keychain login — no API key, no server. `ClaudeService` (singleton) finds the binary (UserDefaults `ClaudeBinaryPath` override, then Homebrew/local candidates), feeds prompts via stdin, enforces per-call timeouts with a watchdog kill, and caps concurrency at 2 lanes (one reserved for background wiki, one interactive). `ContextAssembler` is the shared grounding convention: cwd = the book's wiki dir, wiki files listed for the model to `Read`, ±350-word excerpt inline.
