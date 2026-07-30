@@ -1,8 +1,8 @@
 # Prototype: the reference card — jump to the source, or open it
 
 Type: prototype (HITL)
-Status: open
-Blocked by: 48
+Status: open — **unblocked 2026-07-30**, and it absorbed 48's remaining half
+Blocked by: — ([48](48-citation-words-typed.md) closed; see "What 48 handed over" below)
 
 ## Question
 
@@ -33,7 +33,41 @@ would have to leave the page to go find and then find their way back from.
    has no iPad answer; and cursor-arrival, which every modal on this map has refused — nothing
    here interrupts reading uninvited.)
 
-## Measured before filing (2026-07-27, against the live store)
+## What 48 handed over (2026-07-30)
+
+[Ticket 48](48-citation-words-typed.md) was to type citations and URLs so they stopped
+stealing a sentence's emphasis, and this ticket was to hang the reader-facing feature off the
+role it created. **The emphasis defect was measured false** — a digit-bearing token resolves
+`.numeric`, which scores it as *common* and closed-class, so it has been vetoed from the
+highlight competition since ticket 25; and a URL's salience is 0 because ticket 26's second
+revision ignores rarity for unresolved words. So there is nothing to fix and no reason for a
+separate typing ticket: the predicate has exactly one consumer, which is this one.
+
+Four things come across:
+
+1. **Decisions 1 and 2 of 48 are unanswered and are now this ticket's** — one `.reference`
+   role or two (`citation` / `url`), and whether a multi-key bracket is split within a token
+   (`[Bro95,McC95]` arrives as one) or accepted at whole-token granularity.
+2. **A `.reference` role must be admitted to ticket 42's sentence walk, not excluded from
+   it.** 48's acceptance asked for the opposite, reasoning by analogy with `.code` and
+   `.attribution` — but those are whole *blocks*, and a citation sits *inside* a sentence.
+   `sentenceRange` breaks its walk on the first non-`.body` word
+   (`ColumnLayout.swift:673, 685`), so a mid-sentence role would truncate the paused wash at
+   the citation. The same applies to `LayoutWord.magnifies` (`:455`), which would leave one
+   token flat while the words either side of it swell.
+3. **`WordFeatureStore.normalize` is not usable for resolution.** It strips inner punctuation
+   entirely, so `www.pragmaticprogrammer.com` becomes `wwwpragmaticprogrammercom`. Work off
+   the raw token, as `BookSearch` had to (ticket 35).
+4. **There is no book on the shelf to demonstrate this on.** The shelf turned over between
+   2026-07-27 and 2026-07-30: *The Pragmatic Programmer*, the source of every number in the
+   section below, is gone and its PDF is not on this machine. Across the four fixture books
+   now imported there are **zero** bracketed citation keys and **one** URL. `Tools/PDFFixtures`
+   is the way to get a corpus — but it is deterministic on purpose and the pdf-fidelity
+   audit's baselines are pinned to the current four PDFs, so this wants a **fifth fixture
+   book** carrying a bibliography, inline keys and bare URLs, not an edit to an existing one.
+   That fixture is the first piece of work in this ticket.
+
+## Measured before filing (2026-07-27, against the live store — see caveat above)
 
 The premise was measured before the ticket was written, per tickets 37 and 38. **The
 bibliography survives import, and resolution is not the risk.**
