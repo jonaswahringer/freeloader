@@ -195,6 +195,53 @@ occurrences and 65 URLs in one 99K-word book, n=1.
   invented. It is the **first outbound door in the app** — no `NSWorkspace.open`, `WKWebView`
   or `Link` exists anywhere in `Freeloader/` today.
 
+### Markdown books (added 2026-07-30)
+
+The user: *"importing markdown files, either from FS or from a github repository."* Split at
+the natural seam: a fetched repository is a folder of markdown once it is on disk, so one ticket
+owns what a pile of markdown files *means* as a book and the other owns only the fetch.
+
+The pitch writes itself against this map's own history: four tickets (06, 20, 32, 37) are
+damage control for a format that renders structure into ink and discards it, and markdown
+*declares* structure instead — headings, fences, quotes and lists all arrive labelled, and
+`ContentBlockKind` maps nearly 1:1 (markdown tables would be the `table` placeholder's first
+ever producer). The pipeline seam is exactly one struct wide: `importPDF` persists nothing but
+a `StructuredBook`, so this is a second producer, not a fork — and the repair estate must be
+kept *off* declared structure (`Book.structureRefinedAt`, stamped at import, is already the
+switch the gate speaks). The taste-heavy decision is the author's `**bold**` colliding with the
+bolding five tickets of emphasis machinery own; the GitHub half is the app's first inbound
+network door — no `URLSession` exists anywhere in `Freeloader/` today, and the shelf's drop
+target already receives dragged browser URLs and filters them away.
+
+- [Prototype: a markdown book — the second door into `StructuredBook`](issues/50-markdown-import.md)
+  — AFK-shaped work, HITL acceptance; unblocked. Folder→book mapping (ordering, junk filter,
+  heading altitude), inline-markup policy, parser choice under ticket 38's licence discipline.
+- [Prototype: a GitHub repository on the shelf](issues/51-github-repo-import.md) — blocked by
+  50. Zipball vs clone, public-vs-auth scope, the entry gesture, and what provenance a
+  repo-born book stores.
+
+### A book from a link (added 2026-07-30)
+
+The user: *"be able to import html via links"*, with https://aosabook.org/en/ as the
+reference — paste the index, crawl the chapter pages, shelve a book. Measured before filing:
+the site is 4 collections / 67 static chapter pages whose structure is *stated* (`<h2>` is a
+heading because it says so), and the codebase seam is the same one the markdown pair above
+found the same day — `(StructuredBook, Data?)`, everything after `.saving` already
+format-neutral — so this is a *third* producer, filed by a parallel session and wired behind
+ticket 50, which owns the seam refactor and the parser-dependency policy both would
+otherwise race. What it adds over markdown: the crawl (index → sub-pages, the app's first
+`URLSession` alongside ticket 51's), HTML-specific furniture (a banner div repeated on every
+page — the running-header rule one abstraction up), and 21 `<figure>`s per chapter in the
+first format that actually *has* its images. The sharpest open decision is a depth mismatch:
+the user's example mapping (site → Book, volume → Chapter, page → sub-chapter) spends all
+three model levels before reaching the page's own `<h2>` subsections, and makes one chapter
+≈ 200K words — which the wiki and retention lanes cannot digest. Needs grilling before
+building.
+
+- [Prototype: import a book from a web link](issues/52-html-import.md) — HITL, blocked by
+  50. The fetcher, the crawl, the hierarchy decision, and the shelf affordance; figures get
+  a `caption`-block down payment, images themselves stay fog.
+
 ## Not yet specified
 
 - Footnote and endnote markers as references — deliberately left out of
@@ -281,7 +328,7 @@ occurrences and 65 URLs in one 99K-word book, n=1.
 - Whether the fixed ~3.4s CLI floor is worth engineering around at all — ticket 44 measured that a bare `claude -p` round trip costs 3.4s before any model work, still reading ~15K cached preamble tokens despite `--system-prompt` replacing the coding preamble. That floor is now the dominant term in every interactive lane (it is a third of a 10s grade and most of a Define), and it is *per call*, which is what killed the two-phase prewarm. Nothing in the app can remove it — it is the CLI's own startup — so the open question is whether a persistent `claude` process, an `--input-format stream-json` long-lived session, or simply accepting it is the answer. Not worth opening until something else needs the seconds.
 - App Sandbox / distribution story — spawning the `claude` CLI likely conflicts with the App Sandbox; fine unsandboxed for a dev prototype, but signing/notarization/App Store needs a real answer later.
 - iCloud sync of positions/notes/threads across devices.
-- Handling figures, tables, and images lost in reflow (possible original-PDF side view); multi-column PDFs (reading order interleaves) likewise unhandled.
+- Handling figures, tables, and images lost in reflow (possible original-PDF side view); multi-column PDFs (reading order interleaves) likewise unhandled. **Narrowed for HTML by [ticket 52](issues/52-html-import.md):** there the image bytes are one `<img src>` fetch away and `<figcaption>` → `caption` is the ticket's down payment, so what stays fog on that side is a rendered image *block* (a new kind, external storage, a layout treatment) — while for PDFs even the bytes remain out of reach.
 - Accessibility of the reading surface — ticket 22 made the column a single labelled element (the per-word tree cost 81% of scroll CPU and read as disconnected fragments anyway), so there is no spoken-reading support. A real answer probably means an explicit VoiceOver representation of the *current* line/paragraph rather than the whole column, and would need to survive the same profiler bar.
 - The invisible-but-draggable scrollbar — ticket 22's trace caught the reading ScrollView being driven by `NSScroller trackKnob:` despite `.scrollIndicators(.hidden)`, so a drag near the right edge grabs a scroller nobody can see. Decide whether the reading surface should expose a scrollbar at all (progress hairline already carries position) or make the hidden one non-interactive.
 
@@ -301,6 +348,33 @@ occurrences and 65 URLs in one 99K-word book, n=1.
   surviving fog about what the bottom-bar number promises — but they will want answering
   together, since doubling a figure that is already beats-per-minute rather than
   words-per-minute doubles the over-promise too.
+
+- Keeping a repo-born book in sync with its source — [ticket 51](issues/51-github-repo-import.md)
+  stores provenance (URL, ref, fetch date) and deliberately promises nothing with it. A book
+  whose upstream moves is a re-import, and re-import is where the existing fuzzy-re-anchoring
+  fog lives (`anchoredText` is stored for exactly this); positions, notes, threads and the wiki
+  all anchor to a structure the upstream is free to rewrite. Can't be judged until someone has
+  read a repo book long enough for its upstream to change under them. ([Ticket
+  52](issues/52-html-import.md)'s web-born books land in the same fog through the same
+  provenance field — its decision 7.)
+- What an HTML book cannot say yet — [ticket 52](issues/52-html-import.md) keeps MathJax
+  `$…$` spans as literal text, has nowhere to put per-chapter authors (`Book.author` is one
+  string; aosabook credits every chapter separately), and draws its generality line at
+  static same-host HTML — JS-rendered sites and "import any web article" are a different
+  product, not a missing feature. Each is recorded in import diagnostics rather than solved;
+  none is sharp enough to ticket until an imported book makes one hurt.
+- Markdown link targets — [ticket 50](issues/50-markdown-import.md) can only keep a
+  `[text](url)`'s text (blocks store plain strings), and dropping the URL discards exactly what
+  [ticket 49](issues/49-reference-card.md)'s Source door wants. Whether links survive import
+  (a role like ticket 48's, a side table, or nothing) depends on how 50 settles inline markup
+  and on 49's card actually shipping — sharp enough to ticket only after both.
+- A fourth format — EPUB, plain `.txt`. Tickets 50 and 52 turn `StructuredBook` into a seam
+  with three producers (HTML graduated out of this entry into
+  [ticket 52](issues/52-html-import.md) the day it was written), which makes each next one
+  cheaper — EPUB in particular is "a zip of HTML plus a declared spine", so 52's tag-to-block
+  mapping would carry most of it. Whether the shelf should say which format a book came from
+  becomes a question the moment two formats can produce the same title. Wanted only when
+  someone holds a book the existing doors can't take.
 
 ## Out of scope
 
