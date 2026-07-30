@@ -47,6 +47,22 @@ struct ExtractedLine {
     var mono: Bool
     var italic: Bool
     var page: Int
+    /// The line's box on the page, in PDF user space (origin bottom-left).
+    /// This is the signal every furniture, column, footnote and paragraph
+    /// decision is made from — see `linesFrom`. `.null` means the line came
+    /// from a page whose geometry could not be read, and every rule that
+    /// depends on it must fall back to the text-only heuristics.
+    var frame: CGRect = .null
+    /// Index of the text column this line belongs to, left to right. Single
+    /// column books are all zero.
+    var column: Int = 0
+    /// True for lines in the note band at the foot of a column. They are
+    /// content, so they are kept — but they are lifted out of the body flow,
+    /// because a note set at the foot of the page belongs after the prose, not
+    /// spliced into the middle of the sentence that referenced it.
+    var isFootnote: Bool = false
+
+    var hasGeometry: Bool { !frame.isNull }
 }
 
 struct ExtractedDocument {
@@ -226,7 +242,7 @@ enum PDFExtraction {
                 PDFFontScan.faces(page: $0, kitText: attr.string)
             }
             if faces != nil { styledPages += 1 }
-            lines.append(contentsOf: linesFrom(attr, page: p, faces: faces))
+            lines.append(contentsOf: linesFrom(attr, pdfPage: page, page: p, faces: faces))
         }
         if doc.pageCount > 0 {
             let percent = styledPages * 100 / doc.pageCount
@@ -262,6 +278,25 @@ enum PDFExtraction {
     ///   nil this falls back to PDFKit's own traits — which is the pre-ticket-38
     ///   behaviour, and on most books means "no italics, no monospace, ever".
     private static func linesFrom(
+        _ attr: NSAttributedString, pdfPage: PDFPage, page: Int, faces: [PDFFace]? = nil
+    ) -> [ExtractedLine] {
+        // Geometry first. `selectionsByLine()` returns the same text
+        // `attributedString` does — verified byte-for-byte across all four
+        // fixture books, 94 pages — but partitioned into lines that each carry
+        // a box. Those boxes are what let us tell a running head from a
+        // heading, a footnote from body prose, and a left column from a right
+        // one, none of which the text alone can distinguish.
+        if let boxed = geometricLines(attr, pdfPage: pdfPage, page: page, faces: faces) {
+            return boxed
+        }
+        return flowLines(attr, page: page, faces: faces)
+    }
+
+    /// The pre-geometry path: split on newlines, no boxes. Kept as the fallback
+    /// for any page whose selection geometry cannot be read or cannot be
+    /// aligned to the attributed string — better a book with weaker structure
+    /// than no book at all.
+    private static func flowLines(
         _ attr: NSAttributedString, page: Int, faces: [PDFFace]? = nil
     ) -> [ExtractedLine] {
         var result: [ExtractedLine] = []
@@ -315,6 +350,185 @@ enum PDFExtraction {
         return result
     }
 
+    // MARK: - Geometry
+
+    /// Per-UTF-16-offset styles for a page, so a line's dominant style is a
+    /// lookup rather than a re-walk of the font runs.
+    private static func styleTable(_ attr: NSAttributedString, faces: [PDFFace]?) -> [RunStyle] {
+        var table = [RunStyle](
+            repeating: RunStyle(size: 12, bold: false, mono: false, italic: false),
+            count: attr.length
+        )
+        attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
+            let font = value as? PlatformFont
+            // PDFKit still owns the SIZE — it is the signal every heading
+            // heuristic is tuned against, and it is the one it gets right.
+            // Ticket 38's scan owns italic/mono/bold, because those are the
+            // ones PDFKit cannot see at all.
+            let size = font?.pointSize ?? 12
+            let kitBold = isBold(font), kitMono = isMono(font), kitItalic = isItalic(font)
+            for offset in range.location..<(range.location + range.length) {
+                let face = faces.flatMap { $0.indices.contains(offset) ? $0[offset] : nil }
+                table[offset] = RunStyle(
+                    size: size,
+                    bold: face?.bold ?? kitBold,
+                    mono: face?.mono ?? kitMono,
+                    italic: face?.italic ?? kitItalic
+                )
+            }
+        }
+        return table
+    }
+
+    private static func isWhitespace(_ unit: UTF16.CodeUnit) -> Bool {
+        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0xA0
+    }
+
+    /// Lines with boxes, in reading order. Returns nil — meaning "use the
+    /// text-only fallback" — when the page has no selectable geometry, or when
+    /// the by-line text cannot be walked against the attributed string. The
+    /// alignment is strict on purpose: a silently misaligned style table would
+    /// put italics and monospace on the wrong words, which is worse than the
+    /// weaker structure the fallback produces.
+    private static func geometricLines(
+        _ attr: NSAttributedString, pdfPage: PDFPage, page: Int, faces: [PDFFace]?
+    ) -> [ExtractedLine]? {
+        let media = pdfPage.bounds(for: .mediaBox)
+        guard media.width > 0,
+              let selection = pdfPage.selection(for: media) else { return nil }
+        let lineSelections = selection.selectionsByLine()
+        guard !lineSelections.isEmpty else { return nil }
+
+        let styles = styleTable(attr, faces: faces)
+        let full = Array(attr.string.utf16)
+        var cursor = 0
+        var result: [ExtractedLine] = []
+
+        for lineSelection in lineSelections {
+            let units = Array((lineSelection.string ?? "").utf16)
+            var first = -1, last = -1
+            for unit in units where !isWhitespace(unit) {
+                while cursor < full.count, isWhitespace(full[cursor]) { cursor += 1 }
+                guard cursor < full.count, full[cursor] == unit else { return nil }
+                if first < 0 { first = cursor }
+                last = cursor
+                cursor += 1
+            }
+            guard first >= 0 else { continue }
+
+            var counts: [RunStyle: Int] = [:]
+            for offset in first...last where styles.indices.contains(offset) {
+                counts[styles[offset], default: 0] += 1
+            }
+            let dominant = counts.max { $0.value < $1.value }?.key
+                ?? RunStyle(size: 12, bold: false, mono: false, italic: false)
+            // Indentation for code now comes from the line's x-offset, not from
+            // whatever spaces survived in the text, so `preserveIndentation` is
+            // no longer the only signal — see `codeIndent(for:)`.
+            let text = normalize(lineSelection.string ?? "", preserveIndentation: dominant.mono)
+            guard !text.isEmpty else { continue }
+
+            result.append(ExtractedLine(
+                text: text, size: dominant.size, bold: dominant.bold,
+                mono: dominant.mono, italic: dominant.italic, page: page,
+                frame: lineSelection.bounds(for: pdfPage)
+            ))
+        }
+        guard !result.isEmpty else { return nil }
+        return readingOrder(markFootnotes(result), pageWidth: media.width)
+    }
+
+    /// A footnote band is small type at the foot of a column, below the last
+    /// line set at body size. That is exactly how a press sets one, and unlike
+    /// "is it smaller than the body?" on its own it does not swallow captions,
+    /// small caps or a chapter's opening line.
+    private static func markFootnotes(_ lines: [ExtractedLine]) -> [ExtractedLine] {
+        var weight: [CGFloat: Int] = [:]
+        for line in lines { weight[(line.size * 2).rounded() / 2, default: 0] += line.text.count }
+        guard let modal = weight.max(by: { $0.value < $1.value })?.key else { return lines }
+
+        var lines = lines
+        // Columns are not assigned yet, so band by x-origin: lines starting at
+        // roughly the same left edge belong to the same measure.
+        let columnKey = { (line: ExtractedLine) in (line.frame.minX / 40).rounded() }
+        var lastBodyY: [CGFloat: CGFloat] = [:]
+        for line in lines where line.size >= modal * 0.95 {
+            let key = columnKey(line)
+            lastBodyY[key] = min(lastBodyY[key] ?? .greatestFiniteMagnitude, line.frame.minY)
+        }
+        for index in lines.indices {
+            let line = lines[index]
+            guard line.size <= modal * 0.92 else { continue }
+            // A note's continuation lines are indented past the marker, so take
+            // the lowest body baseline from any nearby measure, not just this
+            // line's own bucket.
+            let nearby = [columnKey(line), columnKey(line) - 1, columnKey(line) + 1]
+                .compactMap { lastBodyY[$0] }
+            guard let floor = nearby.min(), line.frame.maxY < floor else { continue }
+            lines[index].isFootnote = true
+        }
+        return lines
+    }
+
+    /// Two-column pages are read left column top-to-bottom, then right column —
+    /// not in the order the text layer happens to store them. Full-width lines
+    /// (titles, wide figures, rules) split the page into bands, and each band
+    /// is ordered independently, so a spanning title stays above the columns it
+    /// introduces instead of being sorted into one of them.
+    private static func readingOrder(_ all: [ExtractedLine], pageWidth: CGFloat) -> [ExtractedLine] {
+        // Notes come after the page's prose. Each column keeps its own stack —
+        // the two stacks sit at the same height, so ordering them by y alone
+        // shuffles the left column's notes into the right column's.
+        let notes = all.filter(\.isFootnote).sorted {
+            let leftA = $0.frame.midX < pageWidth / 2, leftB = $1.frame.midX < pageWidth / 2
+            if leftA != leftB { return leftA }
+            return $0.frame.maxY > $1.frame.maxY
+        }
+        let lines = all.filter { !$0.isFootnote }
+        guard !lines.isEmpty else { return notes }
+        let mid = pageWidth / 2
+        let margin = pageWidth * 0.02
+        func spans(_ line: ExtractedLine) -> Bool {
+            line.frame.minX < mid - margin && line.frame.maxX > mid + margin
+        }
+        let spanning = lines.filter(spans)
+        let left = lines.filter { !spans($0) && $0.frame.midX < mid }
+        let right = lines.filter { !spans($0) && $0.frame.midX >= mid }
+
+        // Two columns only when both sides carry real weight and the page is
+        // not mostly full-measure text. A one-column book trips neither test.
+        let sided = left.count + right.count
+        let twoColumn = sided >= lines.count / 2
+            && left.count >= lines.count / 5
+            && right.count >= lines.count / 5
+            && spanning.count <= lines.count / 4
+        guard twoColumn else {
+            return lines.sorted { $0.frame.maxY > $1.frame.maxY } + notes
+        }
+
+        var ordered: [ExtractedLine] = []
+        var bandLeft: [ExtractedLine] = [], bandRight: [ExtractedLine] = []
+        func flushBand() {
+            ordered.append(contentsOf: bandLeft.sorted { $0.frame.maxY > $1.frame.maxY }
+                .map { var l = $0; l.column = 0; return l })
+            ordered.append(contentsOf: bandRight.sorted { $0.frame.maxY > $1.frame.maxY }
+                .map { var l = $0; l.column = 1; return l })
+            bandLeft.removeAll(); bandRight.removeAll()
+        }
+        for line in lines.sorted(by: { $0.frame.maxY > $1.frame.maxY }) {
+            if spans(line) {
+                flushBand()
+                ordered.append(line)
+            } else if line.frame.midX < mid {
+                bandLeft.append(line)
+            } else {
+                bandRight.append(line)
+            }
+        }
+        flushBand()
+        return ordered + notes
+    }
+
     private static let ligatures: [(String, String)] = [
         ("\u{FB00}", "ff"), ("\u{FB01}", "fi"), ("\u{FB02}", "fl"),
         ("\u{FB03}", "ffi"), ("\u{FB04}", "ffl"), ("\u{00A0}", " "),
@@ -364,6 +578,85 @@ enum PDFExtraction {
         return name.contains("italic") || name.contains("oblique")
     }
 
+    /// Indices of lines that sit in a page's top or bottom margin band —
+    /// running heads and folios. A band is the outermost *row* of a page (lines
+    /// sharing a y range, so a head on the left and its folio on the right come
+    /// as one unit), separated from the text block by a gap several times the
+    /// leading, and set no larger than body text.
+    ///
+    /// The bottom band is stripped only when it reads like a folio. Footnotes
+    /// also sit below the text block, and they are content.
+    private static func marginBandLines(_ lines: [ExtractedLine], bodySize: CGFloat) -> Set<Int> {
+        var furniture = Set<Int>()
+        var byPage: [Int: [Int]] = [:]
+        for (index, line) in lines.enumerated() where line.hasGeometry {
+            byPage[line.page, default: []].append(index)
+        }
+
+        for (_, indices) in byPage {
+            guard indices.count >= 4 else { continue }
+            // Group into rows: lines whose vertical extents overlap.
+            let ordered = indices.sorted { lines[$0].frame.maxY > lines[$1].frame.maxY }
+            var rows: [[Int]] = []
+            for index in ordered {
+                let frame = lines[index].frame
+                if var last = rows.last,
+                   let top = last.first,
+                   frame.maxY > lines[top].frame.minY {
+                    last.append(index)
+                    rows[rows.count - 1] = last
+                } else {
+                    rows.append([index])
+                }
+            }
+            guard rows.count >= 3 else { continue }
+
+            var gaps: [CGFloat] = []
+            for k in 1..<rows.count {
+                let above = rows[k - 1].map { lines[$0].frame.minY }.min() ?? 0
+                let below = rows[k].map { lines[$0].frame.maxY }.max() ?? 0
+                if above > below { gaps.append(above - below) }
+            }
+            guard !gaps.isEmpty else { continue }
+            let leading = gaps.sorted()[gaps.count / 2]
+            let isolation = max(leading * 3, 16)
+
+            func rowIsSmall(_ row: [Int]) -> Bool {
+                row.allSatisfy { lines[$0].size <= bodySize * 1.05 }
+                    && row.reduce(0) { $0 + lines[$1].text.count } <= 120
+            }
+
+            if let top = rows.first, rows.count > 1 {
+                let topBottom = top.map { lines[$0].frame.minY }.min() ?? 0
+                let nextTop = rows[1].map { lines[$0].frame.maxY }.max() ?? 0
+                if rowIsSmall(top) && topBottom - nextTop > isolation {
+                    furniture.formUnion(top)
+                }
+            }
+            if let bottom = rows.last, rows.count > 1 {
+                let bottomTop = bottom.map { lines[$0].frame.maxY }.max() ?? 0
+                let prevBottom = rows[rows.count - 2].map { lines[$0].frame.minY }.min() ?? 0
+                let looksLikeFolio = bottom.allSatisfy { isFolio(lines[$0].text) }
+                if looksLikeFolio && rowIsSmall(bottom) && prevBottom - bottomTop > isolation {
+                    furniture.formUnion(bottom)
+                }
+            }
+        }
+        return furniture
+    }
+
+    /// "7", "vii", "Page 7 of 31", "7 / 28", "7 of 17" — a page number, however
+    /// the press chose to word it.
+    private static func isFolio(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if isPureNumber(trimmed) { return true }
+        guard trimmed.count <= 24 else { return false }
+        return trimmed.range(
+            of: #"^(page\s*)?\d+\s*(of|/)\s*\d+$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
     // MARK: - Structuring
 
     static func structure(_ doc: ExtractedDocument, fallbackTitle: String) -> StructuredBook {
@@ -384,20 +677,33 @@ enum PDFExtraction {
         for l in lines { pagesForKey[furnitureKey(l.text), default: []].insert(l.page) }
         let repeatThreshold = max(3, pageCount / 8)
 
-        func isFurniture(_ l: ExtractedLine) -> Bool {
-            if isPureNumber(l.text) { return true }
+        // Furniture by position, which is what furniture actually is. The
+        // text-repetition rule cannot see a letter-spaced running head — the
+        // tracking survives as literal spaces, so "T H E   F E R R I T E
+        // R U N T I M E" never keys the same as itself — and on a short book
+        // the threshold is never reached anyway. A head sits outside the text
+        // block with a gap far larger than the leading; that is unambiguous.
+        let bandFurniture = marginBandLines(lines, bodySize: bodySize)
+
+        func isFurniture(_ index: Int, _ l: ExtractedLine) -> Bool {
+            if bandFurniture.contains(index) { return true }
+            // A bare number is a folio only out in the margin band. Applied to
+            // the whole page it silently eats real content — a year on its own
+            // line under a quote, a value in a chart, a folio in a contents
+            // entry — so it is deliberately not a document-wide rule.
+            if isPureNumber(l.text) && !l.hasGeometry { return true }
             guard l.text.count < 100 else { return false }
             let pages = pagesForKey[furnitureKey(l.text)]?.count ?? 0
             if pages >= repeatThreshold { return true }
-            if l.size < bodySize * 0.75 && pages >= 3 { return true }
+            if l.size < bodySize * 0.75 && pages >= 3 && !l.hasGeometry { return true }
             return false
         }
 
         var kept: [ExtractedLine] = []
         var droppedCount = 0
         var blankNoticeCount = 0
-        for l in lines {
-            if isFurniture(l) { droppedCount += 1 }
+        for (index, l) in lines.enumerated() {
+            if isFurniture(index, l) { droppedCount += 1 }
             else if isBlankPageNotice(l.text) { blankNoticeCount += 1 }
             else { kept.append(l) }
         }
@@ -557,7 +863,47 @@ enum PDFExtraction {
         guard a.hasSuffix("-"), let first = b.first, first.isLetter else {
             return a + " " + b
         }
-        return first.isLowercase ? String(a.dropLast()) + b : a + b
+        guard first.isLowercase else { return a + b }
+        return keepsHyphen(a, b) ? a + b : String(a.dropLast()) + b
+    }
+
+    /// Is this a word in its own right? Used to tell a real hyphen from one the
+    /// hyphenator inserted at a line break.
+    private static let wordCache = NSCache<NSString, NSNumber>()
+    private static func isStandaloneWord(_ candidate: String) -> Bool {
+        let word = candidate.trimmingCharacters(in: CharacterSet.letters.inverted)
+        guard word.count >= 3, word.allSatisfy(\.isLetter) else { return false }
+        let key = word.lowercased() as NSString
+        if let cached = wordCache.object(forKey: key) { return cached.boolValue }
+        #if canImport(AppKit)
+        let misspelled = NSSpellChecker.shared.checkSpelling(of: key as String, startingAt: 0)
+        let known = misspelled.location == NSNotFound
+        #else
+        let checker = UITextChecker()
+        let range = NSRange(location: 0, length: (key as String).utf16.count)
+        let known = checker.rangeOfMisspelledWord(
+            in: key as String, range: range, startingAt: 0, wrap: false, language: "en"
+        ).location == NSNotFound
+        #endif
+        wordCache.setObject(NSNumber(value: known), forKey: key)
+        return known
+    }
+
+    /// Should the hyphen at a line break survive the join?
+    ///
+    /// A press hyphenates to fill a line, so most line-final hyphens are
+    /// scaffolding and must go — "mea-surement" is one word. But a hyphen that
+    /// was already in the word lands at a line break too, and dropping it turns
+    /// "waist-high" into "waisthigh" and "sand-gravel" into "sandgravel".
+    ///
+    /// Spelling the joined form is not enough on its own: "reharmonised" is not
+    /// in the dictionary and would keep a hyphen it never had. What separates
+    /// the two cases is whether *both halves stand alone* — "waist" and "high"
+    /// do, "rehar" and "monised" do not.
+    private static func keepsHyphen(_ head: String, _ tail: String) -> Bool {
+        guard let lastWord = head.dropLast().split(separator: " ").last,
+              let firstWord = tail.split(separator: " ").first else { return false }
+        return isStandaloneWord(String(lastWord)) && isStandaloneWord(String(firstWord))
     }
 
     private static func furnitureKey(_ text: String) -> String {
@@ -600,7 +946,9 @@ enum PDFExtraction {
             if current.isEmpty {
                 current = t
             } else if current.hasSuffix("-"), let first = t.first, first.isLowercase {
-                current.removeLast()
+                // Either way the two halves are one word and close up; the only
+                // question is whether the hyphen belongs to it.
+                if !keepsHyphen(current, t) { current.removeLast() }
                 current += t
             } else {
                 current += " " + t
@@ -721,7 +1069,8 @@ enum PDFExtraction {
                 } else if !items.isEmpty {
                     let prev = items[items.count - 1].text
                     if prev.hasSuffix("-"), let first = l.text.first, first.isLowercase {
-                        items[items.count - 1].text = String(prev.dropLast()) + l.text
+                        let head = keepsHyphen(prev, l.text) ? prev : String(prev.dropLast())
+                        items[items.count - 1].text = head + l.text
                     } else {
                         items[items.count - 1].text = prev + " " + l.text
                     }
