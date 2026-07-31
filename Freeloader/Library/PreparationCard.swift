@@ -207,7 +207,7 @@ struct PreparationCard: View {
             // timer because its waits run to minutes; on a three-second wait a
             // ticking number invites the reader to watch the number instead of
             // the work, and makes five seconds feel like thirty.
-            Text((shownStage ?? progress.stage).caption)
+            Text((shownStage ?? progress.stage).caption(for: preparation.format))
                 .font(.system(size: 11.5))
                 .foregroundStyle(PreparationPalette.inkQuiet(warmth: warmth, scheme))
                 .contentTransition(.opacity)
@@ -244,7 +244,7 @@ struct PreparationCard: View {
     private var accessibilityLabel: String {
         switch progress.phase {
         case .preparing:
-            "\(preparation.title). \(progress.stage.caption). \(Int(progress.fraction * 100)) percent."
+            "\(preparation.title). \(progress.stage.caption(for: preparation.format)). \(Int(progress.fraction * 100)) percent."
         case .ready: "\(preparation.title). Ready to read."
         case .failed(let reason): "\(preparation.title). Could not be prepared. \(reason)"
         }

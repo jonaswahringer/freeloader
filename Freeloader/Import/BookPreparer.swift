@@ -62,11 +62,18 @@ enum PreparationStage: String, CaseIterable, Sendable {
     /// naming them honestly is most of the win. Nothing rotates on a timer,
     /// because a verb that changes while the work does not is the same lie as a
     /// fake progress bar, just prettier.
-    var caption: String {
+    func caption(for format: ImportFormat) -> String {
         switch self {
-        case .reading: "Reading the pages"
-        case .structuring: "Finding the chapters"
-        case .cover: "Looking at the cover"
+        case .reading:
+            switch format {
+            case .markdown: "Reading the Markdown"
+            case .html: "Fetching the chapters"
+            case .pdf: "Reading the pages"
+            }
+        case .structuring:
+            format == .pdf ? "Finding the chapters" : "Placing the chapters"
+        case .cover:
+            format == .pdf ? "Looking at the cover" : "Setting up the cover"
         case .saving: "Putting it on the shelf"
         case .typesetting: "Setting the type"
         }
@@ -108,24 +115,25 @@ struct PreparationProgress: Equatable, Sendable {
 /// Weights are a rolling average so one weird PDF can't distort the bar
 /// permanently.
 enum StageWeights {
-    private static let key = "PreparationStageDurations"
+    private static let keyPrefix = "PreparationStageDurations"
+    private static let legacyKey = "PreparationStageDurations"
     /// Weight of the newest sample in the rolling average.
     private static let smoothing = 0.35
 
-    static func record(_ durations: [PreparationStage: TimeInterval]) {
-        var stored = raw
+    static func record(_ durations: [PreparationStage: TimeInterval], for format: ImportFormat) {
+        var stored = raw(for: format)
         for (stage, seconds) in durations where seconds > 0 {
             let previous = stored[stage.rawValue]
             stored[stage.rawValue] = previous.map {
                 $0 * (1 - smoothing) + seconds * smoothing
             } ?? seconds
         }
-        UserDefaults.standard.set(stored, forKey: key)
+        UserDefaults.standard.set(stored, forKey: key(for: format))
     }
 
     /// Normalised share of the bar per stage.
-    static var shares: [PreparationStage: Double] {
-        let measured = raw
+    static func shares(for format: ImportFormat) -> [PreparationStage: Double] {
+        let measured = raw(for: format)
         guard !measured.isEmpty else {
             return Dictionary(
                 uniqueKeysWithValues: PreparationStage.allCases.map { ($0, $0.nominalWeight) }
@@ -145,8 +153,8 @@ enum StageWeights {
     }
 
     /// Fraction complete once every stage strictly before `stage` is done.
-    static func fraction(before stage: PreparationStage) -> Double {
-        let shares = shares
+    static func fraction(before stage: PreparationStage, for format: ImportFormat) -> Double {
+        let shares = shares(for: format)
         var sum = 0.0
         for candidate in PreparationStage.allCases {
             if candidate == stage { break }
@@ -155,8 +163,19 @@ enum StageWeights {
         return min(max(sum, 0), 1)
     }
 
-    private static var raw: [String: Double] {
-        UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+    private static func key(for format: ImportFormat) -> String {
+        "\(keyPrefix).\(format.rawValue)"
+    }
+
+    private static func raw(for format: ImportFormat) -> [String: Double] {
+        if let stored = UserDefaults.standard.dictionary(forKey: key(for: format)) as? [String: Double] {
+            return stored
+        }
+        // Preserve the existing PDF calibration once, then keep every format
+        // separate. A 40ms Markdown run must never teach a PDF bar that page
+        // extraction is cheap.
+        guard format == .pdf else { return [:] }
+        return UserDefaults.standard.dictionary(forKey: legacyKey) as? [String: Double] ?? [:]
     }
 }
 
@@ -171,6 +190,7 @@ final class BookPreparer {
 
     struct Preparation: Identifiable, Equatable {
         let id: UUID
+        let format: ImportFormat
         /// Best title we have. The filename until `.saving`, the real title after.
         var title: String
         var progress: PreparationProgress
@@ -192,13 +212,17 @@ final class BookPreparer {
     /// happens entirely on the main actor, so a dictionary on the main actor is
     /// the honest way to express it.
     private var imported: [UUID: Book] = [:]
+    /// HTML index imports persist several normal shelf books at once. Kept
+    /// separately from the single-book handoff above so the existing PDF and
+    /// Markdown API remains exactly source-compatible.
+    private var importedBatches: [UUID: [Book]] = [:]
     private var startedAt: [UUID: Date] = [:]
     private var stageStartedAt: [UUID: Date] = [:]
     private var measured: [UUID: [PreparationStage: TimeInterval]] = [:]
 
     // MARK: Import
 
-    /// Import a PDF and prepare it far enough to open instantly. Returns the
+    /// Import a supported source and prepare it far enough to open instantly. Returns the
     /// book once it is persisted — which is BEFORE the warm stages finish, so
     /// the caller can start wiki generation without waiting on typesetting.
     @discardableResult
@@ -206,12 +230,14 @@ final class BookPreparer {
         url: URL, into context: ModelContext
     ) async -> Result<Book, Error> {
         let id = UUID()
+        let format = ImportFormat.forURL(url) ?? .pdf
         // Animated so the card's insert/remove transitions have a context —
         // without one it pops in and out, which undercuts a surface whose
         // whole job is to make a wait feel considered.
         withAnimation(.smooth(duration: 0.35)) {
             active.append(Preparation(
             id: id,
+            format: format,
             title: url.deletingPathExtension().lastPathComponent,
             progress: PreparationProgress(stage: .reading, phase: .preparing, fraction: 0)
             ))
@@ -239,7 +265,7 @@ final class BookPreparer {
         // once and no half-book appears on the shelf, which is what they asked
         // for; the background thread finishing its read is invisible.
         let work = Task { @MainActor in
-            let book = try await PDFImporter.importPDF(at: url, into: context) { stage in
+            let book = try await importBook(format: format, at: url, into: context) { stage in
                 Task { @MainActor in self.enter(stage, for: id) }
             }
             self.imported[id] = book
@@ -273,6 +299,71 @@ final class BookPreparer {
         }
     }
 
+    /// The collection-shaped HTML sibling to `importAndPrepare`. It returns
+    /// every persisted volume so the URL-entry surface can start wiki/subject
+    /// work for each one; the existing single-book API remains for file import.
+    @discardableResult
+    func importHTMLAndPrepare(
+        url: URL,
+        parentCollection: LibraryCollection? = nil,
+        into context: ModelContext
+    ) async -> Result<[Book], Error> {
+        let id = UUID()
+        withAnimation(.smooth(duration: 0.35)) {
+            active.append(Preparation(
+                id: id,
+                format: .html,
+                title: url.host ?? url.deletingPathExtension().lastPathComponent,
+                progress: PreparationProgress(stage: .reading, phase: .preparing, fraction: 0)
+            ))
+        }
+        startedAt[id] = .now
+        stageStartedAt[id] = .now
+        measured[id] = [:]
+
+        let work = Task { @MainActor in
+            let books = try await HTMLImporter.importHTML(
+                at: url, parentCollection: parentCollection, into: context
+            ) { stage in
+                Task { @MainActor in self.enter(stage, for: id) }
+            }
+            self.importedBatches[id] = books
+        }
+        importTasks[id] = work
+
+        do {
+            try await work.value
+            importTasks[id] = nil
+            guard let books = importedBatches.removeValue(forKey: id), !books.isEmpty else {
+                throw CancellationError()
+            }
+            update(id) {
+                $0.title = books.count == 1 ? books[0].title : "\(books.count) books readying"
+                $0.bookID = books.first?.persistentModelID
+            }
+            let warmTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                // One source card represents a collection, so it holds until
+                // every new volume is ready rather than claiming completion
+                // after only the first shelf book has been prepared.
+                self.enter(.typesetting, for: id)
+                for book in books {
+                    await self.warm(book: book, id: nil)
+                    guard !Task.isCancelled else { return }
+                }
+                self.finish(id, phase: .ready)
+            }
+            tasks[id] = warmTask
+            return .success(books)
+        } catch is CancellationError {
+            finish(id, phase: .failed("Cancelled"))
+            return .failure(CancellationError())
+        } catch {
+            finish(id, phase: .failed(error.localizedDescription))
+            return .failure(error)
+        }
+    }
+
     /// Stop preparing a book — a second import started, or it was deleted
     /// mid-prepare. Warm work is pure cache filling, so abandoning it is safe.
     func cancel(bookID: PersistentIdentifier) {
@@ -291,6 +382,7 @@ final class BookPreparer {
         tasks[id]?.cancel()
         tasks[id] = nil
         imported[id] = nil
+        importedBatches[id] = nil
     }
 
     func progress(for book: Book) -> PreparationProgress? {
@@ -307,6 +399,27 @@ final class BookPreparer {
         stop(id: id)
         withAnimation(.smooth(duration: 0.3)) {
             active.removeAll { $0.id == id }
+        }
+    }
+
+    /// The only format branch in preparation. Both branches produce and
+    /// persist through the same StructuredBook seam; all later warm/wiki/
+    /// subject work is intentionally format-blind.
+    private func importBook(
+        format: ImportFormat,
+        at url: URL,
+        into context: ModelContext,
+        report: @escaping @Sendable (PreparationStage) -> Void
+    ) async throws -> Book {
+        switch format {
+        case .pdf:
+            try await PDFImporter.importPDF(at: url, into: context, report: report)
+        case .markdown:
+            try await MarkdownImporter.importMarkdown(at: url, into: context, report: report)
+        case .html:
+            // A site index can create several books, so it belongs to the
+            // explicit batch API above rather than this single-book handoff.
+            throw HTMLImportError.unsupportedHTML("Use the collection HTML import path")
         }
     }
 
@@ -443,7 +556,7 @@ final class BookPreparer {
         stageStartedAt[id] = now
         update(id) {
             $0.progress.stage = stage
-            $0.progress.fraction = StageWeights.fraction(before: stage)
+            $0.progress.fraction = StageWeights.fraction(before: stage, for: $0.format)
         }
     }
 
@@ -452,8 +565,9 @@ final class BookPreparer {
            let stage = active.first(where: { $0.id == id })?.progress.stage {
             measured[id, default: [:]][stage] = Date.now.timeIntervalSince(started)
         }
-        if phase == .ready, let durations = measured[id] {
-            StageWeights.record(durations)
+        if phase == .ready, let durations = measured[id],
+           let format = active.first(where: { $0.id == id })?.format {
+            StageWeights.record(durations, for: format)
         }
         update(id) {
             $0.progress.phase = phase
@@ -462,6 +576,7 @@ final class BookPreparer {
         importTasks[id] = nil
         tasks[id] = nil
         imported[id] = nil
+        importedBatches[id] = nil
         startedAt[id] = nil
         stageStartedAt[id] = nil
         measured[id] = nil

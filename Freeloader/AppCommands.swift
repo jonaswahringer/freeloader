@@ -43,7 +43,7 @@ struct ReadingCommandsKey: FocusedValueKey {
 /// stays available while a book is open — it is the one library action that
 /// makes sense from anywhere.
 struct LibraryCommandActions {
-    var importPDF: (() -> Void)?
+    var importBook: (() -> Void)?
 }
 
 struct LibraryCommandsKey: FocusedValueKey {
@@ -74,9 +74,9 @@ struct FreeloaderCommands: Commands {
         // replacing would take New Window (⌘N) down with it, and a second
         // window on a second book is a reasonable thing to want.
         CommandGroup(after: .newItem) {
-            Button("Import PDF…") { library?.importPDF?() }
+            Button("Import Book…") { library?.importBook?() }
                 .keyboardShortcut("o", modifiers: .command)
-                .disabled(library?.importPDF == nil)
+                .disabled(library?.importBook == nil)
         }
 
         // Every shortcut here carries a modifier, and that is not a style

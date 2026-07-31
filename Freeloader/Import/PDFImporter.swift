@@ -25,25 +25,12 @@ enum PDFImporter {
         try Task.checkCancellation()
         report(.saving)
 
-        let book = Book(
-            title: structured.title,
-            author: structured.author,
+        return try StructuredBookPersistence.persist(
+            structured,
             sourceFileName: url.lastPathComponent,
-            coverImageData: imported.1
+            coverImageData: imported.1,
+            into: context
         )
-        context.insert(book)
-        for (ci, ch) in structured.chapters.enumerated() {
-            let chapter = Chapter(index: ci, title: ch.title)
-            chapter.sections = ch.sections.enumerated().map { si, s in
-                BookSection(index: si, title: s.title, blocks: s.blocks)
-            }
-            book.chapters.append(chapter)
-        }
-        book.readingPosition = ReadingPosition(
-            chapterIndex: firstContentChapterIndex(structured)
-        )
-        try context.save()
-        return book
     }
 
     /// The heavy half, off the main actor but still *inside* the caller's task.
@@ -78,11 +65,5 @@ enum PDFImporter {
         // *name* is stored. Nil is the ordinary outcome (page 1 isn't a
         // designed cover); the shelf draws a subject cover then.
         return (structured, CoverExtraction.coverPNG(url: url))
-    }
-
-    /// Skip a leading "Front Matter" chapter when opening a fresh book.
-    private static func firstContentChapterIndex(_ book: StructuredBook) -> Int {
-        if book.chapters.count > 1, book.chapters[0].title == "Front Matter" { return 1 }
-        return 0
     }
 }

@@ -31,6 +31,10 @@ final class Book {
     /// or nil if it never has. Optional so existing stores migrate; the pass
     /// runs once per book and this is what stops it re-running every launch.
     var structureRefinedAt: Date?
+    /// The collection that contains this book, if any. Nil is intentional: a
+    /// book may live at the library root, and deleting a collection returns its
+    /// books to that root rather than deleting reading history with the folder.
+    var collection: LibraryCollection?
     @Relationship(deleteRule: .cascade, inverse: \Chapter.book)
     var chapters: [Chapter] = []
     @Relationship(deleteRule: .cascade, inverse: \ReadingPosition.book)
@@ -62,6 +66,92 @@ final class Book {
         self.addedAt = addedAt
         self.sourceFileName = sourceFileName
         self.coverImageData = coverImageData
+    }
+
+    /// Moves a book into a collection or to the library root (`nil`). Keeping
+    /// this tiny operation on the leaf gives collection UI one honest write
+    /// path instead of scattered relationship-array mutations.
+    func move(to collection: LibraryCollection?) {
+        self.collection = collection
+    }
+}
+
+/// A folder-like composite in the library tree. It contains both leaf books
+/// and other `LibraryCollection`s; its optional parent makes root collections
+/// possible without inventing a hidden sentinel row.
+@Model
+final class LibraryCollection {
+    var title: String
+    var createdAt: Date
+    /// Nil means this collection is at the library root.
+    var parent: LibraryCollection?
+    /// Containers are membership, not ownership. A collection deletion must
+    /// never delete a nested collection; the UI reparents direct children to
+    /// the deleted collection's parent, and this nullifying rule is the safe
+    /// fallback for any deletion performed outside that UI.
+    @Relationship(deleteRule: .nullify, inverse: \LibraryCollection.parent)
+    var childCollections: [LibraryCollection] = []
+    /// Books are leaves, not owned content. Removing or deleting this folder
+    /// leaves the books in the root library with their history intact.
+    @Relationship(deleteRule: .nullify, inverse: \Book.collection)
+    var books: [Book] = []
+
+    init(title: String, createdAt: Date = .now, parent: LibraryCollection? = nil) {
+        self.title = title
+        self.createdAt = createdAt
+        self.parent = parent
+    }
+
+    /// The one collection move operation. A target of nil means "move to
+    /// root". The destination may not be this collection or anything below
+    /// it, preserving the forest invariant even when a UI offers a flat list
+    /// of destinations.
+    func move(to destination: LibraryCollection?) throws {
+        guard canMove(to: destination) else { throw CollectionMoveError.cycle }
+        parent = destination
+    }
+
+    /// Whether `destination` is a legal parent for this collection. Exposed so
+    /// pickers can disable invalid destinations before a move is attempted.
+    func canMove(to destination: LibraryCollection?) -> Bool {
+        guard let destination else { return true }
+        return !destination.hasAncestor(self)
+    }
+
+    /// Expresses nesting in terms of the same cycle-safe move operation.
+    func add(_ child: LibraryCollection) throws {
+        try child.move(to: self)
+    }
+
+    /// Keeps a book move symmetrical with a child-collection move while the
+    /// book itself remains a leaf (and therefore cannot create a cycle).
+    func add(_ book: Book) {
+        book.move(to: self)
+    }
+
+    /// Walk only parent links: `childCollections` can be unloaded while a
+    /// picker is open, but every candidate's parent chain is enough to decide
+    /// whether it is a descendant. Repeating identities indicate corrupt
+    /// legacy data; treat that as unsafe rather than looping forever.
+    private func hasAncestor(_ candidate: LibraryCollection) -> Bool {
+        var cursor: LibraryCollection? = self
+        var visited = Set<ObjectIdentifier>()
+        while let current = cursor {
+            if current === candidate { return true }
+            guard visited.insert(ObjectIdentifier(current)).inserted else { return true }
+            cursor = current.parent
+        }
+        return false
+    }
+}
+
+enum CollectionMoveError: LocalizedError {
+    case cycle
+
+    var errorDescription: String? {
+        switch self {
+        case .cycle: "A collection can’t contain itself or one of its descendants."
+        }
     }
 }
 

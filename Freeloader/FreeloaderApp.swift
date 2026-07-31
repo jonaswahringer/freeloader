@@ -21,6 +21,7 @@ struct FreeloaderApp: App {
     let store: Store = {
         let schema = Schema([
             Book.self,
+            LibraryCollection.self,
             Chapter.self,
             BookSection.self,
             ReadingPosition.self,
