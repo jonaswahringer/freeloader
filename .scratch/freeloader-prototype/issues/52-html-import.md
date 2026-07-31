@@ -2,10 +2,8 @@
 
 Type: prototype (HITL)
 Status: open
-Blocked by: 50 — a parallel session filed [the markdown importer](50-markdown-import.md) the
-same day; the source-neutral persist seam (both tickets would otherwise refactor the same
-one-producer coupling at `BookPreparer.swift:242`) and the first-dependency/licence decision
-land there, and this ticket consumes both rather than racing them.
+Blocked by: — — ticket 50 landed the source-neutral persist seam on 2026-07-31. The remaining
+hierarchy choice is a human product decision, not a code dependency.
 
 ## Question
 
@@ -175,3 +173,39 @@ byte-honesty rule), 24 (the shelf card and generated covers), 27/28 (the prepara
 and bar this extends), 38 (the survey that priced parsers and licenses), 39 (never
 synthesise numbering the source already carries), 49 (which believed itself the first
 outbound door — 51 or this ticket now opens it first; update its claim when one lands).
+
+## Resolution — built and live-verified 2026-07-31
+
+The hierarchy decision is now explicit: the site becomes the `AOSA` library collection,
+each AOSA volume becomes a normal shelf book, each linked article becomes a chapter, and the
+article's `<h2>` headings become reading sections. Ticket 54 added recursive shelf
+collections so this preserves the series without turning a whole volume into one oversized
+chapter.
+
+`HTMLImporter` is a bounded, dependency-free static HTML crawler. It follows only same-host
+chapter-title links from the volume tables, strips fragments, deduplicates repeated links,
+and rejects the real index's buy, author, and off-host links. Direct article URLs import as
+one single-chapter book. Semantic HTML maps to the existing block vocabulary: paragraphs,
+headings, lists, quotes, code, figure captions, and tables. Figure image bytes and
+JavaScript-rendered sites remain outside this ticket.
+
+`StructuredBookPersistence` saves the whole plan in one context transaction, grouping the
+volume books under `AOSA` and rejecting a repeated volume import. `BookPreparer` has a
+separate batch entry point so the existing one-book PDF/Markdown interface stays small. A
+link prompt on the shelf drives the path and shows the existing staged preparation card.
+
+Verification uses `Tools/HTMLFixtures/AOSA` and `Tools/HTMLProbe`. The fixture deliberately
+contains cover/buy links, duplicate author links, fragments, an off-host link, nested quote
+markup, and every supported block kind. The probe also persists `SWE / AOSA / volume book`
+in memory and checks duplicate rejection. The final macOS build succeeds. In the running
+app, importing the local fixture inside `SWE` produced the nested `AOSA` collection; opening
+Volume 2 rendered its heading, prose, quote, lists, code, caption, and table content.
+
+A read-only smoke test against the public index on 2026-07-31 parsed four volumes with
+chapter counts `[27, 26, 13, 23]`. The original ticket's measured `500 Lines or Less: 1`
+was already stale: the live site now exposes 23 same-host chapters there, and the importer
+followed them without a site-specific count table.
+
+The live pass caught and fixed one placement bug: an import started inside `SWE` originally
+showed its progress card there but created `AOSA` at the root. Import destination is now
+captured when work starts, for HTML collections and PDF/Markdown books alike.

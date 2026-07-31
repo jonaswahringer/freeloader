@@ -124,3 +124,33 @@ Related: 51 (the fetch this unblocks), 06 (the first door, whose persist half be
 must stay off — `structureRefinedAt` is the switch), 24 (generated covers), 27/28 (stages,
 weights, and the failure card), 25/26/29 (the emphasis machinery decision 3 protects), 48/49
 (where markdown links want to go), 38 (the licence discipline for any parser dependency).
+
+## Resolution — built 2026-07-31
+
+Markdown is now the second door into the same stored reading model as PDF. A new
+`StructuredBookPersistence` boundary owns `Book`/`Chapter`/`BookSection` creation, and both
+importers use it. Markdown stamps `structureRefinedAt` at persist time, so the PDF repair lane
+does not spend quota second-guessing declared structure.
+
+The importer deliberately uses a small deterministic parser instead of adding a dependency. It
+supports UTF-8 files and folders; YAML title/author; `SUMMARY.md` and `mkdocs.yml` ordering with
+numeric/alphabetic fallback; junk files and directories; ATX chapters and sections; fenced code,
+quotes, lists, tables, paragraphs, and image-alt captions. Headings below the model's two stored
+levels become body leads. Inline bold/italic syntax and link destinations are removed because the
+block model cannot represent author styling or targets without colliding with bionic emphasis;
+the visible link text remains.
+
+`BookPreparer` now dispatches by source format and stores timing calibration separately for PDF
+and Markdown, preserving the existing PDF measurements. The file panel and drag target accept
+`.md` files and folders, the command is `Import Book…`, and the shelf names PDFs and Markdown
+honestly.
+
+A deterministic fixture and one-command `Tools/MarkdownProbe` guard chapter order and every
+typed block kind. The probe also asserts that inline Markdown and link destinations do not leak
+into stored text. The macOS Debug build succeeds. Live app verification imported the fixture
+folder as *A Declared Book* by Ada Markdown with three ordered chapters and opened it in the real
+reader. That live pass caught and fixed doubled raw-regex escapes which had initially left
+`[text](URL)` visible; the strengthened probe now covers the failure.
+
+Not built here: GitHub fetching (ticket 51), author inline-style fidelity, link targets, or image
+bytes. Those remain explicit follow-ups rather than silent data promises.

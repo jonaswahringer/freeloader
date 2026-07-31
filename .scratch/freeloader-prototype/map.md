@@ -85,6 +85,7 @@ Reading-flow refinements after the first walkthrough; all sit on the infinite-sc
 - [Prototype: preserve & render content structure](issues/20-content-structure-layout.md) — done pending taste pass, all three parts. Extraction (commit 62e8664): `BookSection.blocks: [ContentBlock]` (paragraph/bulletList/numberedList/box/quote/code + caption/table placeholders), verified on all 3 real books; key finding: PDFKit font substitution loses mono/italic names on some books, so code detection has a size+punctuation fallback. Rendering + pacing (commit 50ca89f): amber-gutter list markers, faint parchment-inset box cards with tracked amber label headers, italic left-ruled quotes, verbatim mono code panels with no bionic bolding; boxes get a heading-style entry beat, code is pause-at-block-then-skip (playback-only — click/scrub/selection into code still work; `PacingTunables.skipCodeBlocks`). Legacy sections with empty blocks fall back to paragraph-splitting; **re-import required to see real structure**. Watch: quote cursor capsule can sit a hair off (frames measured non-italic).
 - [Prototype: checkpoint system for low-friction back-navigation](issues/19-checkpoint-back-navigation.md) — done pending taste pass: flat recency stack (depth 5, 24-word dedupe gap) over paragraph/section/chapter crossings, HOLD engagement, pause, scroll-grab, ≥24-word scrubs, note/resume jumps; left arrow + Back button walk back (animated landing, paused, matching 16), right arrow/Forward restores browser-history style; session-only by design. Deferred: idle-timeout drops; coarse anchors can be evicted by paragraph runs on long unattended reads (recorded tradeoff) (commit 3469b19).
 - [Prototype: make the library feel like a shelf, not a file list](issues/24-library-home-view.md) — done pending taste pass: the home screen was a stock `List` in system chrome ("it looks very boring", walkthrough 2026-07-25). Now a **cool** shelf (`LibraryPalette`, 218°) deliberately contrasting the warm reading page, so every warm thing on screen is a book; one continue-reading hero card over a quiet list, chapter-granular progress ("Chapter 4 of 11" — a percentage would be fake precision and word-accurate progress means flattening every book's blocks on the render path), hover-revealed delete (answers the walkthrough's "too loud?"), skeleton-shelf empty state, inline import card. Hero Continue passes `resumeAnswered` so ticket 16 doesn't ask the same question twice. Covers are hybrid: real page-1 cover captured **at import** (the PDF is unreachable after — only `sourceFileName` is kept) behind a *measured* gate — the first thresholds were reasoned and rejected 4 of 9 genuine covers, re-calibrated on 45 rendered pages to ink ≥ 0.22 + ≤ 60 words + spread ≥ 0.06, now 9/9; otherwise a warm generated panel with a subject icon from a keyword pass upgraded once per book by a `haiku` read of the wiki. Existing books can't be back-filled (generated covers until re-import); migration verified live against the real store (commit pending).
+- [Prototype: collections on the shelf](issues/54-library-collections.md) — **built and live-verified 2026-07-31.** Recursive Composite storage; books as leaves; root collections and subcollections; path-labelled safe moves; cycle rejection; content-preserving deletion; empty state; directional zoom and breadcrumbs. The real acceptance path `SWE` → `AOSA` → volume book was driven in the app, and imports now keep the collection from which they were started.
 - [Task: measure and fix the remaining scroll jank](issues/22-scroll-jank-measured.md) — done, **measured** (the first profiled ticket on this map): the jank was never our rendering. `xctrace` Time Profiler over a 20s scroll showed the main thread pegged at 82–99% with **81% of all samples inside SwiftUI's accessibility machinery** — a `.gesture` modifier re-derives accessibility attachments across every node beneath it on each view-graph update, and ColumnView's two gestures sat above ~400 windowed glyphs. Fixed by attaching the gestures to a childless `Color.clear` input plane (above the content, below the selection menu, same hit area and coordinates) and collapsing the content to one `.accessibilityElement(children: .ignore)`. Main-thread CPU 11,337ms → 3,238ms per 20s scroll (57% → 16% duty cycle), a11y share 81% → 4.9%; user confirms it's smooth. Ticket 21's invalidation work is why our own view code is 0.1% of the profile, but it was never the bottleneck. Tradeoff: the column is now one VoiceOver element (fog below).
 
 ## Open tickets
@@ -226,8 +227,9 @@ network door — no `URLSession` exists anywhere in `Freeloader/` today, and the
 target already receives dragged browser URLs and filters them away.
 
 - [Prototype: a markdown book — the second door into `StructuredBook`](issues/50-markdown-import.md)
-  — AFK-shaped work, HITL acceptance; unblocked. Folder→book mapping (ordering, junk filter,
-  heading altitude), inline-markup policy, parser choice under ticket 38's licence discipline.
+  — built and live-verified 2026-07-31. Shared source-neutral persistence seam; deterministic
+  file/folder parser; declared structure skips repair; per-format progress calibration; fixture
+  probe; file panel/drop/menu wired. Inline styling and link targets remain explicit fog.
 - [Prototype: a GitHub repository on the shelf](issues/51-github-repo-import.md) — blocked by
   50. Zipball vs clone, public-vs-auth scope, the entry gesture, and what provenance a
   repo-born book stores.
@@ -244,15 +246,17 @@ ticket 50, which owns the seam refactor and the parser-dependency policy both wo
 otherwise race. What it adds over markdown: the crawl (index → sub-pages, the app's first
 `URLSession` alongside ticket 51's), HTML-specific furniture (a banner div repeated on every
 page — the running-header rule one abstraction up), and 21 `<figure>`s per chapter in the
-first format that actually *has* its images. The sharpest open decision is a depth mismatch:
-the user's example mapping (site → Book, volume → Chapter, page → sub-chapter) spends all
-three model levels before reaching the page's own `<h2>` subsections, and makes one chapter
-≈ 200K words — which the wiki and retention lanes cannot digest. Needs grilling before
-building.
+first format that actually *has* its images. The depth mismatch is resolved through ticket
+54's recursive shelf collections: site → Library Collection, volume → Book, linked page →
+Chapter, page `<h2>` → BookSection. This keeps wiki and retention work chapter-sized while
+preserving the fact that all volumes belong to AOSA.
 
-- [Prototype: import a book from a web link](issues/52-html-import.md) — HITL, blocked by
-  50. The fetcher, the crawl, the hierarchy decision, and the shelf affordance; figures get
-  a `caption`-block down payment, images themselves stay fog.
+- [Prototype: import a book from a web link](issues/52-html-import.md) — **built and
+  live-verified 2026-07-31.** A static same-host index becomes a collection, each volume a
+  book, each linked page a chapter, and each `<h2>` a section. The AOSA-shaped fixture and
+  probe cover duplicate author/buy/off-host links, semantic blocks, direct article imports,
+  nested persistence, and duplicate rejection. The shelf link prompt and batch preparation
+  path work live. Figure captions ship; image bytes and JavaScript sites stay fog.
 
 ## Not yet specified
 
