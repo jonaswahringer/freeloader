@@ -18,6 +18,20 @@ import SwiftUI
 // single word via `highlighting(wordIndex:color:)` without rebuilding the
 // paragraph, and can split paragraphs across pages by word boundary.
 
+/// Type sizes for the blocks that are NOT set at the reading size, as a
+/// fraction of it.
+///
+/// Shared because two passes have to agree on them exactly: `ChapterBuilder`
+/// draws the glyphs at this size and `ChapterLayoutEngine` measures the frames
+/// they sit in. Where the two disagree, every word after the first sits in a box
+/// wider or narrower than its own ink.
+enum ReadingTypeScale {
+    /// Notes at the foot of the page, and legends under a plate.
+    static let aside: CGFloat = 0.82
+    /// Verbatim code lines.
+    static let code: CGFloat = 0.92
+}
+
 // MARK: - Bionic rendering (pure functions, callable off-main)
 
 enum Bionic {
@@ -34,11 +48,15 @@ enum Bionic {
 
     /// Emphasis face for a built text unit (ticket 20). `.body` is the default
     /// bionic serif; `.quote` is the same bionic anchoring in an italic serif
-    /// with softened ink — the indented, quiet quote treatment. Code is NOT
-    /// built here (it must never be bionic-bolded — see `buildCodeLine`).
+    /// with softened ink — the indented, quiet quote treatment; `.aside` is the
+    /// upright equivalent, for the matter a press sets a size down from the
+    /// prose and expects the eye to skip unless it wants it — a note at the foot
+    /// of the page, a legend under a plate. Code is NOT built here (it must
+    /// never be bionic-bolded — see `buildCodeLine`).
     enum Emphasis {
         case body
         case quote
+        case aside
     }
 
     /// Builds a bionic paragraph plus per-word character ranges.
@@ -51,11 +69,13 @@ enum Bionic {
         terms: TermWeights = .none
     ) -> BuiltParagraph {
         // Quotes read quieter: the bold anchor uses the faded ink, the tail a
-        // further-softened ink, and the whole run is italic serif.
-        let ink = emphasis == .quote
-            ? ReadingPalette.inkFaded(scheme) : ReadingPalette.ink(scheme)
-        let faded = emphasis == .quote
-            ? ReadingPalette.inkFaded(scheme).opacity(0.82) : ReadingPalette.inkFaded(scheme)
+        // further-softened ink, and the whole run is italic serif. Asides are
+        // quieter still, and upright.
+        let ink = emphasis == .body
+            ? ReadingPalette.ink(scheme) : ReadingPalette.inkFaded(scheme)
+        let faded = emphasis == .body
+            ? ReadingPalette.inkFaded(scheme)
+            : ReadingPalette.inkFaded(scheme).opacity(emphasis == .quote ? 0.82 : 0.7)
         let italic = emphasis == .quote
         var result = AttributedString()
         var wordRanges: [Range<Int>] = []
@@ -98,7 +118,7 @@ enum Bionic {
         // (and gives it a non-empty word frame to sit on) without printing ink.
         let text = line.isEmpty ? " " : line
         var attr = AttributedString(text)
-        attr.font = .system(size: size * 0.92, design: .monospaced)
+        attr.font = .system(size: size * ReadingTypeScale.code, design: .monospaced)
         attr.foregroundColor = faded
         // No bold anchor at all, so the measurer must not put one back.
         return BuiltParagraph(
@@ -704,11 +724,26 @@ actor ChapterBuilder {
                         )
                     )
                 }
-            case .paragraph, .box, .caption, .table:
-                // Box body, plain paragraphs, and the caption/table placeholder
-                // cases all render as ordinary bionic prose (the box gets its
-                // card chrome from the layout pass; caption/table are harmless
-                // paragraph-like fallbacks until real extraction exists).
+            case .footnote, .caption:
+                // A size down from the prose and quieter with it, so the eye
+                // can pass over a note or a legend without being stopped by it —
+                // and so the reader can tell, without reading a word, that this
+                // is not the sentence they were in. The note's number rides in
+                // `marker` and is drawn in the gutter, like a list's bullet.
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: item.marker,
+                        paragraph: Bionic.buildParagraph(
+                            item.text, size: size * ReadingTypeScale.aside,
+                            scheme: scheme, emphasis: .aside, mode: mode, terms: terms
+                        )
+                    )
+                }
+            case .paragraph, .box, .table:
+                // Box body, plain paragraphs, and the table placeholder case all
+                // render as ordinary bionic prose (the box gets its card chrome
+                // from the layout pass; table is a harmless paragraph-like
+                // fallback until real extraction exists).
                 items = block.items.map { item in
                     BuiltItem(
                         marker: nil,

@@ -6,9 +6,10 @@ let mode = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "structu
 let doc = try PDFExtraction.extract(url: url)
 if mode == "lines" {
     for l in doc.lines {
-        print(String(format: "p%02d c%d y=%6.1f x=%6.1f sz=%4.1f %@%@%@ |%@|",
+        print(String(format: "p%02d c%d y=%6.1f x=%6.1f sz=%4.1f %@%@%@%@ |%@|",
             l.page + 1, l.column, l.frame.minY, l.frame.minX, l.size,
             l.bold ? "B" : "-", l.italic ? "I" : "-", l.mono ? "M" : "-",
+            l.isFootnote ? "F" : "-",
             l.text.prefix(90) as CVarArg))
     }
     exit(0)
