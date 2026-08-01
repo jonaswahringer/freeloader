@@ -566,6 +566,30 @@ struct ColumnView: View {
                 .foregroundStyle(ReadingPalette.brand(scheme).opacity(0.85))
                 .frame(width: max(f.width - 10, 4), height: f.height, alignment: .trailing)
                 .position(x: max(f.width - 10, 4) / 2, y: f.midY)
+        case .kicker(let label):
+            // A plate's number, set above its legend in the same small caps a
+            // box wears — the two are the same gesture, one with a card and one
+            // without.
+            Text(label.uppercased())
+                .font(.system(size: layout.spec.fontSize * 0.6, weight: .semibold))
+                .tracking(1.8)
+                .foregroundStyle(ReadingPalette.brand(scheme))
+                .lineLimit(1)
+                .frame(width: f.width, height: f.height, alignment: .topLeading)
+                .position(x: f.midX, y: f.midY)
+        case .noteRule:
+            Rectangle()
+                .fill(ReadingPalette.boxBorder(scheme))
+                .frame(width: f.width, height: 1)
+                .position(x: f.midX, y: f.minY)
+        case .noteMarker(let marker):
+            // Right-aligned in its gutter, a hair above the note's first line —
+            // the number is a reference, and it sits like one.
+            Text(marker)
+                .font(.system(size: layout.spec.asideSize * 0.95, design: .serif))
+                .foregroundStyle(ReadingPalette.brand(scheme).opacity(0.75))
+                .frame(width: max(f.width - 6, 4), height: f.height, alignment: .trailing)
+                .position(x: max(f.width - 6, 4) / 2, y: f.midY)
         }
     }
 

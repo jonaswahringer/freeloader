@@ -92,6 +92,12 @@ final class QuizController {
         case taking
         case scored(verdict: RetentionVerdict, marks: [QuizMark])
         case failed(String)
+        /// The five-set budget for this section is spent. Deliberately NOT
+        /// `.failed`: nothing went wrong, and the card that renders failures
+        /// puts an alert glyph over "Couldn't write the questions" — which
+        /// told a reader who had just done five sets of voluntary practice
+        /// that they had broken something.
+        case exhausted
     }
 
     private(set) var phase: Phase = .generating
@@ -146,11 +152,18 @@ final class QuizController {
             && phase != .generating
     }
 
+    /// Whether closing the card right now would throw something away: a call
+    /// in flight, or a set the reader has started picking through. A scored
+    /// set has already spent everything it was going to spend.
+    var isInProgress: Bool {
+        phase == .generating || phase == .taking
+    }
+
     // MARK: Generation
 
     func generate() {
         guard setsRemaining > 0 else {
-            phase = .failed("That's all five sets for this section.")
+            phase = .exhausted
             return
         }
         phase = .generating

@@ -287,7 +287,9 @@ enum StructurePass {
             let short = block.items.filter { $0.text.count <= 80 }.count
             guard block.items.count >= 4, short >= block.items.count * 3 / 4 else { return nil }
             return .listShaped
-        case .code, .quote, .caption, .table:
+        case .code, .quote, .caption, .table, .footnote:
+            // A note band names itself: it is set apart on the page and opens on
+            // its own number. Nothing an LLM can add to that.
             return nil
         }
     }

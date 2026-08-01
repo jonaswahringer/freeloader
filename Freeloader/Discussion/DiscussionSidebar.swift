@@ -132,7 +132,11 @@ struct DiscussionSidebar: View {
             Image(systemName: "bubble.left.and.bubble.right")
                 .font(.system(size: 22))
                 .foregroundStyle(.tertiary)
-            Text("Nothing here yet")
+            // Names the thing the toolbar button and the header both name. The
+            // sibling lists say "No discussions yet" / "No notes yet"; a panel
+            // called Your Record saying "Nothing here yet" was the only one of
+            // the three that didn't say what was missing.
+            Text("No record yet")
                 .font(.system(size: 13, weight: .semibold, design: .serif))
                 .foregroundStyle(LibraryPalette.ink(scheme))
             Text("Look a passage up, or answer a check-in at the end of a section.")
@@ -201,6 +205,9 @@ private struct RecordRow: View {
     let onJump: () -> Void
     let onDelete: () -> Void
 
+    /// Set by a Delete on a multi-turn thread — see `requestDelete`.
+    @State private var confirming = false
+
     var body: some View {
         // Tap reopens (ticket 08's behaviour, position untouched); the jump is
         // a separate, smaller affordance — decision 3. Reopening a thread must
@@ -236,6 +243,29 @@ private struct RecordRow: View {
         .buttonStyle(.plain)
         .overlay(alignment: .topTrailing) { jumpButton }
         .contextMenu { menu }
+        .confirmationDialog(
+            "Delete this discussion?",
+            isPresented: $confirming,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive, action: onDelete)
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("“\(entry.question)” and the \(turnCount) messages that followed. This can’t be undone.")
+        }
+    }
+
+    /// A one-answer lookup deletes on the spot — it is a row, and re-asking it
+    /// costs one click. A thread the reader followed up on is a conversation
+    /// they had with the book, and the context menu sits one slip away from
+    /// the row's own tap target, with no undo behind it.
+    private var turnCount: Int {
+        guard case .thread(let thread) = entry.payload else { return 0 }
+        return thread.messages.count
+    }
+
+    private func requestDelete() {
+        if turnCount > 1 { confirming = true } else { onDelete() }
     }
 
     private var kicker: some View {
@@ -295,7 +325,7 @@ private struct RecordRow: View {
     private var menu: some View {
         switch entry.payload {
         case .thread:
-            Button("Delete Discussion", role: .destructive, action: onDelete)
+            Button("Delete Discussion", role: .destructive, action: requestDelete)
         case .retention:
             // Decision 6, and it is a feature rather than a side effect: the
             // once-per-section gate reads exactly this table, so deleting the

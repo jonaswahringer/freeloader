@@ -260,6 +260,19 @@ struct ReadingView: View {
     /// Last scroll offset centering commanded — lets a per-word tick skip the
     /// glide when the cursor hasn't left its line (target unchanged).
     @State private var lastCenteredY: CGFloat = -1
+    /// Bumped every time a scroll comes to rest. Only a counter, so the
+    /// debounce below can be a `.task(id:)` that a *newer* settle cancels —
+    /// which is exactly the shape "wait until they've actually stopped" wants.
+    @State private var scrollSettles = 0
+    /// Where the VIEWPORT is in the chapter, quantized to `progressSteps`.
+    ///
+    /// The precise rect deliberately lives in a non-observable box so a scroll
+    /// never re-evaluates this body (tickets 21/22). This is the one thing the
+    /// bottom bar genuinely needs back from it, so it is paid for in the same
+    /// currency the render window is: an Equatable projection that only writes
+    /// when the hairline would visibly move — ~120 evaluations for scrolling a
+    /// whole chapter, rather than one per frame.
+    @State private var viewportStep = 0
 
     // Ticket 08: selection → Define/Explain → threaded modal.
     /// Global word range of the reader's selection in the current chapter.
@@ -528,6 +541,12 @@ struct ReadingView: View {
                 historyButton
             }
         }
+        // The menu bar's half of the keyboard map (see `AppCommands.swift`).
+        // Published as a FOCUSED SCENE value rather than through a shared
+        // observable so a second window reading a second book publishes its
+        // own set, and the Reading menu greys itself out the moment the shelf
+        // is what's frontmost.
+        .focusedSceneValue(\.readingCommands, readingCommands)
         .onAppear {
             restore()
             reportOpenChapter()
@@ -711,8 +730,13 @@ struct ReadingView: View {
     private func scrollToCursor(_ column: ChapterLayout, animated: Bool) {
         guard let frame = column.frame(ofWord: cursor) else { return }
         let target = max(frame.midY - viewportHeight * 0.3, 0)
-        if animated {
-            withAnimation(reduceMotion ? .default : ReadingMotion.autoScroll) {
+        // Reduce Motion means NO slide, not a shorter one. `.default` is still
+        // a ~0.35s eased travel of the whole viewport, which is precisely the
+        // motion the setting exists to refuse — and it fired on every landing.
+        // `centerOnCursor` has always got this right; these two are now
+        // consistent with it.
+        if animated, !reduceMotion {
+            withAnimation(ReadingMotion.autoScroll) {
                 scrollPosition.scrollTo(y: target)
             }
         } else {
@@ -771,8 +795,14 @@ struct ReadingView: View {
         let target = min(
             max(current + CGFloat(direction) * viewportHeight * 0.85, 0), maxOffset
         )
-        withAnimation(reduceMotion ? .default : ReadingMotion.autoScroll) {
+        // See `scrollToCursor`: a paged chevron is a full-viewport slide, so
+        // Reduce Motion jumps it rather than easing it.
+        if reduceMotion {
             scrollPosition.scrollTo(y: target)
+        } else {
+            withAnimation(ReadingMotion.autoScroll) {
+                scrollPosition.scrollTo(y: target)
+            }
         }
     }
 
@@ -897,9 +927,26 @@ struct ReadingView: View {
     }
 
     private func togglePlay() {
-        // Restart a finished chapter from the top.
+        // The end of a chapter, and the reader pressed play. What they meant
+        // is "keep going" — so when there IS a next chapter, that is where
+        // this goes. It used to teleport them to the top of the chapter they
+        // had just finished, which is the one place they definitely did not
+        // want to be, and it did so unrecoverably: no confirmation, and no
+        // checkpoint, so LEFT ARROW could not undo it either.
+        //
+        // Turning the page lands PAUSED (`.onChange(of: chapterIndex)` clears
+        // playback) rather than sweeping straight on: the next chapter's
+        // layout has not arrived yet, and a cursor that starts walking into
+        // text that isn't on screen is worse than one nudge.
         if !isPlaying, let column = displayedLayout,
            cursor >= column.wordCount - 1, column.wordCount > 1 {
+            if canGoToNextChapter {
+                goToNextChapter()
+                return
+            }
+            // The last chapter: restarting is still the only thing left to
+            // offer, but now it is undoable — Back returns to the final word.
+            dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
             cursor = 0
             scrollPosition.scrollTo(edge: .top)
         }
@@ -1046,6 +1093,52 @@ struct ReadingView: View {
         pos.updatedAt = .now
     }
 
+    /// Reading by SCROLLING used to lose the reader's place entirely.
+    ///
+    /// `persistPosition()` writes `cursor`, and `cursor` only ever moved on a
+    /// pacing tick, a click-to-scrub or a landing. So a reader who never
+    /// presses Space — trackpad, chevrons, arrow keys — could read twenty
+    /// screens, quit, and find the saved position still parked at the chapter
+    /// top, with the resume prompt offering them a place they left an hour ago.
+    /// The file header has promised this mapping since ticket 14 ("maps a
+    /// scroll offset back to a word"); this is where the promise gets kept.
+    ///
+    /// The cursor is only MOVED when it has left the viewport entirely. A
+    /// reader who nudged the page a line to see the next sentence has not
+    /// changed their place, and yanking the amber cursor for that would be the
+    /// app arguing with them; a reader who is twenty screens away has, and the
+    /// cursor parked off-screen is no longer describing anything.
+    ///
+    /// Never while pacing plays, or the teleprompter's own rides would be read
+    /// back as reader intent and the two would fight each other one settle at a
+    /// time. Never mid-jump either: `present(_:)` lands cross-chapter jumps
+    /// with a deferred scroll, and adopting a half-landed viewport would
+    /// silently overwrite the target the reader asked for.
+    private func adoptScrolledPosition() async {
+        guard scrollSettles > 0 else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
+        guard !isPlaying, !isCentering, modalCardsClosed else { return }
+        guard pendingJump == nil, pendingResumeJump == nil,
+              pendingSearchJump == nil, pendingCheckpointJump == nil else { return }
+        guard let column = displayedLayout, column.wordCount > 0 else { return }
+        let visible = viewport.rect
+        guard visible.height > 0 else { return }
+        guard let frame = column.frame(ofWord: cursor), !visible.intersects(frame) else {
+            return
+        }
+        let landed = column.wordIndex(nearestToY: visible.midY)
+        let clamped = min(max(landed, 0), column.wordCount - 1)
+        guard clamped != cursor else { return }
+        // Unanimated on purpose: the cursor is arriving from off-screen, and a
+        // spring across half a chapter would read as a glitch rather than a
+        // move. Nudged off headings for the same reason every other landing is
+        // (`applyResume`) — a cursor resting on ticket 17's synthetic heading
+        // word resumes into the title treatment instead of into prose.
+        cursor = nudgedAwayFromHeading(clamped, in: column)
+        persistPosition()
+    }
+
     // MARK: Reading surface (the scrollable column)
 
     @ViewBuilder
@@ -1105,13 +1198,27 @@ struct ReadingView: View {
                 } action: { _, rect in
                     viewport.rect = rect
                 }
+                // The bottom bar's second, quieter tick (see `viewportTick`).
+                // Quantized to `progressSteps` so this — the one scroll signal
+                // that DOES reach this body — writes only when the tick would
+                // visibly move.
+                .onScrollGeometryChange(for: Int.self) { geo in
+                    progressStep(ofY: geo.visibleRect.midY, in: column)
+                } action: { _, step in
+                    viewportStep = step
+                }
                 // Manual-scroll handoff: `.interacting` is the reader actively
                 // dragging (programmatic centering rides are `.animating`, so
                 // we never trip on our own scroll). Grabbing the view during
                 // playback releases centering and pauses — resuming re-captures.
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting { releaseCenteringToReader() }
+                    // Settling is the signal that the reader has arrived
+                    // somewhere, which is when their place is worth writing
+                    // down — see `adoptScrolledPosition`.
+                    if phase == .idle { scrollSettles &+= 1 }
                 }
+                .task(id: scrollSettles) { await adoptScrolledPosition() }
                 .id(column.chapterID)
             } else {
                 // Cold chapter jump: header appears instantly, text fades in
@@ -1130,10 +1237,8 @@ struct ReadingView: View {
             Capsule()
                 .fill(ReadingPalette.brand(scheme).opacity(0.35))
                 .frame(width: 44, height: 2)
-            if book != nil, chapterIndex + 1 < sortedChapters.count {
-                Button {
-                    chapterIndex += 1
-                } label: {
+            if canGoToNextChapter {
+                Button(action: goToNextChapter) {
                     HStack(spacing: 8) {
                         Text("Next Chapter")
                             .font(.system(size: 15, weight: .semibold, design: .serif))
@@ -1172,6 +1277,86 @@ struct ReadingView: View {
         .frame(maxWidth: min(fontSize * 34, 720), alignment: .leading)
     }
 
+    // MARK: Chapter navigation
+
+    /// Turning the page, as one named action rather than three `chapterIndex`
+    /// arithmetic sites. Previous Chapter did not exist at all before the menu
+    /// bar asked for it: the footer offered Next, the toolbar menu offered a
+    /// flat list, and going back one chapter meant finding your own title in
+    /// that list.
+    private var canGoToNextChapter: Bool {
+        book != nil && chapterIndex + 1 < sortedChapters.count
+    }
+
+    private var canGoToPreviousChapter: Bool {
+        book != nil && chapterIndex > 0 && !sortedChapters.isEmpty
+    }
+
+    private func goToNextChapter() {
+        guard canGoToNextChapter else { return }
+        chapterIndex += 1
+    }
+
+    private func goToPreviousChapter() {
+        guard canGoToPreviousChapter else { return }
+        chapterIndex -= 1
+    }
+
+    // MARK: The two live variables (pace, type size)
+
+    /// One slider notch of WPM, from a key or a menu item. Clamped to the
+    /// slider's own range so the keyboard can never reach a speed the popover
+    /// cannot show.
+    private func adjustWPM(by delta: Double) {
+        wpm = (wpm + delta).clamped(to: PacingTunables.range)
+    }
+
+    /// One point of type size, same contract as `adjustWPM`.
+    private func adjustFontSize(by delta: CGFloat) {
+        fontSize = (fontSize + delta).clamped(to: ReadingTypeTunables.range)
+    }
+
+    /// What the menu bar may do right now (see `AppCommands.swift`).
+    ///
+    /// Built by assignment rather than in one call, because every member is a
+    /// conditional and the initializer form of that is exactly the kind of
+    /// expression this file's type-checker budget cannot afford (see
+    /// `hiddenShortcuts`).
+    ///
+    /// A `nil` member is the menu item disabling itself, so the reasons are
+    /// spelled here once instead of being re-derived in `FreeloaderCommands`:
+    /// nothing plays before a column exists, Back/Forward mean nothing with an
+    /// empty checkpoint stack, there is no previous chapter at index 0, and a
+    /// value already at the end of its range has nowhere to go.
+    private var readingCommands: ReadingCommandActions {
+        var actions = ReadingCommandActions(isPlaying: isPlaying)
+        // A modal card owns the screen and the keyboard while it is up; the
+        // menu must not reach around it.
+        guard modalCardsClosed else { return actions }
+
+        if canGoToNextChapter { actions.nextChapter = goToNextChapter }
+        if canGoToPreviousChapter { actions.previousChapter = goToPreviousChapter }
+        if book != nil { actions.find = focusSearch }
+
+        guard displayedLayout != nil else { return actions }
+        actions.togglePlay = togglePlay
+        if canStepBack { actions.back = stepBack }
+        if checkpoints.canGoForward { actions.forward = jumpForward }
+        if wpm < PacingTunables.range.upperBound {
+            actions.faster = { adjustWPM(by: PacingTunables.sliderStep) }
+        }
+        if wpm > PacingTunables.range.lowerBound {
+            actions.slower = { adjustWPM(by: -PacingTunables.sliderStep) }
+        }
+        if fontSize < ReadingTypeTunables.range.upperBound {
+            actions.biggerText = { adjustFontSize(by: 1) }
+        }
+        if fontSize > ReadingTypeTunables.range.lowerBound {
+            actions.smallerText = { adjustFontSize(by: -1) }
+        }
+        return actions
+    }
+
     // MARK: Bottom bar (progress hairline + pacing controls)
 
     private var chapterProgress: Double {
@@ -1179,10 +1364,83 @@ struct ReadingView: View {
         return Double(cursor) / Double(column.wordCount - 1)
     }
 
-    /// True while nothing modal owns the screen.
-    private var modalsClosed: Bool {
+    /// Granularity of `viewportStep` — how finely a manual scroll is allowed to
+    /// invalidate this body. 120 steps across a ≤720pt hairline is a 6pt move
+    /// per write: fine enough to read as continuous, coarse enough that flicking
+    /// through a whole chapter costs a hundred-odd body evaluations rather than
+    /// one per frame.
+    private static let progressSteps = 120
+
+    private func progressStep(ofY y: CGFloat, in column: ChapterLayout) -> Int {
+        guard column.wordCount > 1 else { return 0 }
+        // Measured in WORDS, not points, so the tick and the cursor hairline
+        // are on the same scale — a column's points-per-word varies with
+        // headings, code panels and box cards, and comparing a y-fraction
+        // against a word-fraction would make the two disagree by a chapter's
+        // worth of chrome.
+        let index = column.wordIndex(nearestToY: y)
+        let fraction = Double(index) / Double(column.wordCount - 1)
+        let step = Int((fraction * Double(Self.progressSteps)).rounded())
+        return min(max(step, 0), Self.progressSteps)
+    }
+
+    private var viewportProgress: Double {
+        Double(viewportStep) / Double(Self.progressSteps)
+    }
+
+    /// Where to draw the second, quieter tick — or nil when there is nothing to
+    /// say. A hairline driven by `cursor` alone gives a manually-scrolling
+    /// reader NO positional feedback at all (the scroll indicators are hidden),
+    /// so the viewport gets its own mark whenever it has wandered away from the
+    /// cursor. It is deliberately not merged into the amber bar with a `max`:
+    /// scrolling BACKWARDS is the case that most needs an answer, and a bar
+    /// that only ever grows cannot give one.
+    ///
+    /// It disappears while pacing plays, because there the viewport rides the
+    /// cursor and a second mark would just be a duplicate of the first.
+    private var viewportTick: Double? {
+        guard displayedLayout != nil, !isPlaying else { return nil }
+        let progress = viewportProgress
+        guard abs(progress - chapterProgress) > 0.012 else { return nil }
+        return progress
+    }
+
+    /// The number a paced reader actually wants, and the one input the app has
+    /// that a paper book never will: remaining words ÷ the speed they chose.
+    /// Nil at the end of a chapter, where "~0 min left" is noise.
+    private var timeLeftLabel: String? {
+        guard let column = displayedLayout, column.wordCount > 1, wpm > 0 else {
+            return nil
+        }
+        let remaining = max(column.wordCount - 1 - cursor, 0)
+        guard remaining > 0 else { return nil }
+        // Rounded up rather than to nearest: a minute that is nearly over
+        // should still read as a minute, never as zero.
+        let minutes = max(Int((Double(remaining) / wpm).rounded(.up)), 1)
+        guard minutes >= 60 else { return "~\(minutes) min left" }
+        let (hours, rest) = (minutes / 60, minutes % 60)
+        return rest == 0 ? "~\(hours) hr left" : "~\(hours) hr \(rest) min left"
+    }
+
+    /// True while nothing modal owns the SCREEN — a card the reader has to
+    /// answer before the page is theirs again.
+    private var modalCardsClosed: Bool {
         discussion == nil && noteTarget == nil && resumePrompt == nil
             && retention == nil
+    }
+
+    /// True while nothing at all is layered over the page — the modal cards
+    /// above, plus the four popovers.
+    ///
+    /// The popovers were the omission that mattered. The Pace popover's only
+    /// control is a Slider, and nudging a focused slider with the arrow keys is
+    /// how every Mac user expects to reach a value precisely — but ←/→ were
+    /// still claimed by the checkpoint stack and ↑/↓ by page scrolling, so the
+    /// standard gesture threw the reader somewhere else in the book instead of
+    /// changing the number they were looking at.
+    private var modalsClosed: Bool {
+        modalCardsClosed && !showPaceControls && !showTypeControls
+            && !showNotes && !showHistory
     }
 
     /// Plain-key shortcuts (Space/arrows) belong to the page only while no
@@ -1209,10 +1467,15 @@ struct ReadingView: View {
     /// affordable) and under a modal, which owns the screen; both come back the
     /// moment they close, still paused, which is right.
     ///
+    /// Gated on `modalCardsClosed` rather than on the wider `modalsClosed`: a
+    /// popover does not own the screen, and the wash is a promise about where
+    /// the Back CONTROL lands, which stays true while one is open even though
+    /// the bare Left Arrow has been handed back to it.
+    ///
     /// Cheap by construction: playback returns nil at the first term, so a
     /// sweeping cursor never walks a sentence. The walk happens once, on stop.
     var pausedSentence: Range<Int>? {
-        guard !isPlaying, selection == nil, modalsClosed,
+        guard !isPlaying, selection == nil, modalCardsClosed,
               let column = displayedLayout else { return nil }
         return column.sentenceRange(containing: cursor)
     }
@@ -1230,11 +1493,24 @@ struct ReadingView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            // A whisper of progress under the page.
+            // A whisper of progress under the page: the amber run is the
+            // CURSOR's place in the chapter; the small ink mark, when it
+            // appears, is where the reader has scrolled the viewport to.
             GeometryReader { geo in
-                Capsule()
-                    .fill(ReadingPalette.brand(scheme).opacity(0.4))
-                    .frame(width: max(geo.size.width * chapterProgress, 2), height: 2)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(ReadingPalette.brand(scheme).opacity(0.4))
+                        .frame(width: max(geo.size.width * chapterProgress, 2), height: 2)
+                    if let tick = viewportTick {
+                        Capsule()
+                            .fill(ReadingPalette.ink(scheme).opacity(0.5))
+                            .frame(width: 4, height: 2)
+                            .offset(x: min(
+                                max(geo.size.width * tick - 2, 0),
+                                max(geo.size.width - 4, 0)
+                            ))
+                    }
+                }
             }
             .frame(width: min(fontSize * 34, 720, max(pageArea.width, 60)), height: 2)
             .opacity(displayedLayout == nil ? 0 : 1)
@@ -1255,14 +1531,19 @@ struct ReadingView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // Every tooltip on this bar names its key. They are hover-only
+                // and therefore not discovery, but a reader who has found the
+                // control has found the shortcut too — and the menu bar now
+                // carries the same map somewhere permanently visible.
                 .help(pausedSentenceStart != nil
-                    ? "Back to the start of this sentence" : "Back to last checkpoint")
+                    ? "Back to the start of this sentence (←)"
+                    : "Back to last checkpoint (←)")
                 .opacity(canStepBack ? 1 : 0.3)
                 .disabled(!canStepBack)
                 .keyboardShortcut(plainKeysActive
                     ? KeyboardShortcut(.leftArrow, modifiers: []) : nil)
 
-                controlButton("chevron.up", help: "Scroll back") { scrollByViewport(-1) }
+                controlButton("chevron.up", help: "Scroll back (↑)") { scrollByViewport(-1) }
                     .keyboardShortcut(plainKeysActive
                         ? KeyboardShortcut(.upArrow, modifiers: []) : nil)
 
@@ -1276,13 +1557,13 @@ struct ReadingView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(plainKeysActive
                     ? KeyboardShortcut(.space, modifiers: []) : nil)
-                .help(isPlaying ? "Pause pacing" : "Start pacing")
+                .help(isPlaying ? "Pause pacing (Space)" : "Start pacing (Space)")
 
-                controlButton("chevron.down", help: "Scroll ahead") { scrollByViewport(1) }
+                controlButton("chevron.down", help: "Scroll ahead (↓)") { scrollByViewport(1) }
                     .keyboardShortcut(plainKeysActive
                         ? KeyboardShortcut(.downArrow, modifiers: []) : nil)
 
-                controlButton("arrow.uturn.forward", help: "Forward again") { jumpForward() }
+                controlButton("arrow.uturn.forward", help: "Forward again (→)") { jumpForward() }
                     .opacity(checkpoints.canGoForward ? 1 : 0.3)
                     .disabled(!checkpoints.canGoForward)
                     .keyboardShortcut(plainKeysActive
@@ -1303,7 +1584,11 @@ struct ReadingView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Reading pace")
+                // WPM is the app's central variable, and until now the only
+                // way to it was to click this label and drag a slider. The
+                // bare keys are the fix; the tooltip is where a reader who
+                // clicked finds out they exist.
+                .help("Reading pace (− and =)")
                 .popover(isPresented: $showPaceControls, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Pace")
@@ -1327,18 +1612,41 @@ struct ReadingView: View {
                     .padding(16)
                 }
 
-                if displayedLayout != nil {
-                    Text("\(Int((chapterProgress * 100).rounded()))%")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(ReadingPalette.inkFaded(scheme))
-                        .padding(.leading, 8)
-                }
+                progressReadout
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 4)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().strokeBorder(ReadingPalette.brand(scheme).opacity(0.18)))
+        }
+    }
+
+    /// Three small facts where there used to be one bare percentage.
+    ///
+    /// "37%" is chapter-scoped and says nothing about the book, and the reading
+    /// view never told you which chapter you were in at all — `currentMeta`'s
+    /// kicker is the BOOK's title for a real book, so the page's own header is
+    /// no help. "Ch 4 of 11" is the cheapest sentence that fixes that.
+    ///
+    /// The time estimate is the one number this app can give that a paper book
+    /// cannot, and it costs nothing: the remaining words and the reader's own
+    /// chosen speed are both already here.
+    @ViewBuilder
+    private var progressReadout: some View {
+        if displayedLayout != nil {
+            HStack(spacing: 10) {
+                if book != nil, !sortedChapters.isEmpty {
+                    Text("Ch \(chapterIndex + 1) of \(sortedChapters.count)")
+                }
+                Text("\(Int((chapterProgress * 100).rounded()))%")
+                if let timeLeftLabel {
+                    Text(timeLeftLabel)
+                }
+            }
+            .font(.system(size: 12))
+            .monospacedDigit()
+            .foregroundStyle(ReadingPalette.inkFaded(scheme))
+            .padding(.leading, 8)
         }
     }
 
@@ -2289,30 +2597,115 @@ extension ReadingView {
     var hiddenShortcuts: some View {
         searchShortcuts
         copyShortcut
+        paceShortcuts
+        escapeShortcut
     }
 
-    /// Zero-size key bindings behind the page. The app has no menu bar at all
-    /// (`FreeloaderApp` declares no `.commands`), so ⌘F is bound the way the
-    /// arrow keys and Space already are — locally, on a button. Gated on no
-    /// modal being open, exactly like `plainKeysActive`, so a composer that
-    /// wants the keyboard keeps it.
+    /// Zero-size key bindings behind the page. ⌘F is bound the way the arrow
+    /// keys and Space already are — locally, on a button — and stays that way
+    /// now that the menu bar exists: the menu's own ⌘F reaches the same
+    /// `focusSearch`, and a duplicate binding is harmless where a *replaced*
+    /// one would have to re-derive this gate.
+    ///
+    /// ⌘G / ⇧⌘G are here rather than in the menu because they are only ever
+    /// meaningful with the panel open, and a permanently-greyed pair of Find
+    /// Again items is worse than none.
     @ViewBuilder
     var searchShortcuts: some View {
         if book != nil {
             Button("Find in Book", action: focusSearch)
-                .keyboardShortcut(modalsClosed
+                .keyboardShortcut(modalCardsClosed
                     ? KeyboardShortcut("f", modifiers: .command) : nil)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
 
-            Button("Close Search", action: closeSearch)
-                .keyboardShortcut(showSearch && modalsClosed
-                    ? KeyboardShortcut.cancelAction : nil)
+            Button("Find Next") { findAgain(1) }
+                .keyboardShortcut(showSearch && modalCardsClosed
+                    ? KeyboardShortcut("g", modifiers: .command) : nil)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+
+            Button("Find Previous") { findAgain(-1) }
+                .keyboardShortcut(showSearch && modalCardsClosed
+                    ? KeyboardShortcut("g", modifiers: [.command, .shift]) : nil)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
+    }
+
+    /// Bare `−` and `=` for the reading pace.
+    ///
+    /// WPM is the variable this whole app is built around, and the only route
+    /// to it was clicking a 40pt label and dragging a slider — a gesture you
+    /// cannot make without stopping reading. The keys use the slider's own step
+    /// so the two agree exactly, and `=` rather than `+` because `+` is Shift-`=`
+    /// and a modifier has no business on a key you press while reading. (⌘+ and
+    /// ⌘− belong to type size on the menu bar, which is the pairing every other
+    /// Mac app uses.)
+    @ViewBuilder
+    var paceShortcuts: some View {
+        Button("Read Slower") { adjustWPM(by: -PacingTunables.sliderStep) }
+            .keyboardShortcut(plainKeysActive
+                ? KeyboardShortcut("-", modifiers: []) : nil)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+
+        Button("Read Faster") { adjustWPM(by: PacingTunables.sliderStep) }
+            .keyboardShortcut(plainKeysActive
+                ? KeyboardShortcut("=", modifiers: []) : nil)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+
+    /// Escape, which used to close the search panel and nothing else.
+    ///
+    /// A live selection with its pill menu floating over the page could ONLY be
+    /// dismissed by clicking empty space — which on a full column of prose can
+    /// mean hunting for a gap. Escape is the key every Mac user already reaches
+    /// for, and it now means the same thing here it means everywhere: put back
+    /// the most recent layer, one press at a time.
+    ///
+    /// Order is innermost-outwards. The popovers are listed first for
+    /// completeness rather than necessity — a popover is its own key window and
+    /// AppKit dismisses it before this button ever sees the event — so in
+    /// practice this reads as: selection, then search.
+    @ViewBuilder
+    var escapeShortcut: some View {
+        Button("Dismiss", action: dismissTopmost)
+            .keyboardShortcut(modalCardsClosed && hasDismissibleLayer
+                ? KeyboardShortcut.cancelAction : nil)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+
+    /// Stands down entirely while the record panel is open, because that panel
+    /// binds its own `.cancelAction` on its close button (`DiscussionSidebar`)
+    /// and two live Escape bindings in one window is a coin toss, not a
+    /// feature. Search never collides the same way — the two panels share one
+    /// slot and cannot both be open.
+    var hasDismissibleLayer: Bool {
+        guard !showRecord else { return false }
+        return showPaceControls || showTypeControls || selection != nil
+            || selectionMenuShown || showSearch
+    }
+
+    func dismissTopmost() {
+        if showPaceControls || showTypeControls {
+            showPaceControls = false
+            showTypeControls = false
+            return
+        }
+        if selection != nil || selectionMenuShown {
+            clearSelection()
+            return
+        }
+        if showSearch { closeSearch() }
     }
 
     /// ⌘C on a live selection (ticket 34), bound the same local way ⌘F is —
@@ -2355,6 +2748,29 @@ extension ReadingView {
             }
         }
         searchFieldFocused = true
+    }
+
+    /// ⌘G / ⇧⌘G — walk the result list from the PAGE, without going back to
+    /// the field. Unlike the panel's ↑/↓ (which only move the highlight, so the
+    /// reader can look before they leap), Find Again lands: that is what the key
+    /// means in every other Mac app, and a Find Again that only moved a
+    /// selection in a list the reader isn't looking at would do nothing visible
+    /// at all.
+    ///
+    /// The first press after a fresh query opens the SELECTED hit rather than
+    /// the one after it — `landedHitID` is nil until something has actually been
+    /// jumped to, so there is no "current match" to step past yet. Clamping at
+    /// the ends (rather than wrapping) means the last press is a no-op instead
+    /// of a silent teleport back to the top of the book.
+    func findAgain(_ delta: Int) {
+        guard showSearch, !search.results.hits.isEmpty else { return }
+        if search.landedHitID != nil {
+            let before = search.selectedHitIndex
+            search.moveSelection(by: delta)
+            guard search.selectedHitIndex != before else { return }
+        }
+        guard let hit = search.selectedHit else { return }
+        jump(to: hit)
     }
 
     /// Closing leaves the cursor exactly where the last landing put it — the

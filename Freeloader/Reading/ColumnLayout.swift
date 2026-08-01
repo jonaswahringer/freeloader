@@ -355,6 +355,10 @@ enum PacingTunables {
     /// Entry beat (seconds) the cursor rests on a code listing's first line
     /// before it skips past the block — "here's some code" (figure-style).
     static let codeEntryDwell = 0.7
+    /// Entry beat (seconds) on the first word of a note at the foot of the page.
+    /// Longer than a box's: the reader has just been taken out of the sentence
+    /// they were in, and the beat is what tells them so.
+    static let noteEntryDwell = 0.6
     /// When true (default), the pacing cursor jumps from a code block's first
     /// line straight to the word after the block instead of sweeping every
     /// line. The reader reads the code at leisure; a click lands the cursor
@@ -482,6 +486,16 @@ struct LayoutDecoration: Sendable, Identifiable {
     enum Kind: Sendable {
         case box(label: String?)
         case quote
+        /// A plate's or table's number ("PLATE I.", "FIGURE 2.1"), set above the
+        /// legend it belongs to. Chrome rather than a word for the same reason a
+        /// box's label is: it names the block, it isn't a sentence in it.
+        case kicker(String)
+        /// The short hairline a press rules above the notes at the foot of a
+        /// page — the one mark that says "the page has ended and this is the
+        /// apparatus".
+        case noteRule
+        /// A note's number, set in the gutter beside the note it opens.
+        case noteMarker(String)
         /// A quote's citation (ticket 32). Drawn as chrome rather than flowed
         /// as words, following the box label: an attribution is not prose, and
         /// the pacing cursor should not sweep it as if the reader were meant
@@ -760,7 +774,11 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     /// Type size of a quote's citation — smaller than the quote it credits.
     var attributionSize: CGFloat { fontSize * 0.78 }
     /// Line advance for a verbatim code line (no wrapping/paragraph spacing).
-    var codeLineHeight: CGFloat { (fontSize * 0.92) * 1.5 }
+    var codeLineHeight: CGFloat { (fontSize * ReadingTypeScale.code) * 1.5 }
+    /// Type size of a note at the foot of the page, or a plate's legend.
+    var asideSize: CGFloat { fontSize * ReadingTypeScale.aside }
+    /// Gutter a note's number is set in, to the left of the note's own measure.
+    var noteGutter: CGFloat { fontSize * 1.4 }
 }
 
 extension ColumnLayoutSpec {
@@ -952,8 +970,9 @@ actor ChapterLayoutEngine {
         }
 
         // Verbatim code lines are set in the same monospace face ChapterBuilder
-        // built them with (size × 0.92), so measured widths match what's drawn.
-        let monoRegular = monoFont(size: spec.fontSize * 0.92)
+        // built them with (size × ReadingTypeScale.code), so measured widths
+        // match what is drawn.
+        let monoRegular = monoFont(size: spec.fontSize * ReadingTypeScale.code)
         // Ticket 39: a citation is set smaller and italic, so it needs its own
         // metric — the body measure would leave every glyph in a frame wider
         // than the ink drawn inside it.
@@ -969,6 +988,52 @@ actor ChapterLayoutEngine {
                 string: line.isEmpty ? " " : line, attributes: [.font: monoRegular]
             ))
         }
+
+        // Notes and legends are bionic prose like any other, just set smaller —
+        // so they need the same bold/regular measure, taken with their own pair
+        // of fonts.
+        let asideRegular = serifFont(size: spec.asideSize, weight: .regular)
+        let asideBold = serifFont(size: spec.asideSize, weight: .bold)
+        var asideWidths: [WidthKey: CGFloat] = [:]
+        func measureAside(_ word: String, boldCount: Int) -> CGFloat {
+            let key = WidthKey(word: word, boldCount: boldCount)
+            if let w = asideWidths[key] { return w }
+            let attr = NSMutableAttributedString(
+                string: word, attributes: [.font: asideRegular]
+            )
+            if boldCount > 0,
+               let boldEnd = word.index(
+                   word.startIndex, offsetBy: boldCount, limitedBy: word.endIndex
+               ) {
+                let boldRange = NSRange(word.startIndex..<boldEnd, in: word)
+                if boldRange.length > 0 {
+                    attr.addAttribute(.font, value: asideBold, range: boldRange)
+                }
+            }
+            let w = lineWidth(attr)
+            asideWidths[key] = w
+            return w
+        }
+
+        /// The metrics one flowing unit is measured and stacked with. Body prose
+        /// uses the reading size; an aside its own smaller one.
+        struct FlowMetrics {
+            let measure: (String, Int) -> CGFloat
+            let lineHeight: CGFloat
+            let lineAdvance: CGFloat
+            let gap: CGFloat
+        }
+        let bodyMetrics = FlowMetrics(
+            measure: measure, lineHeight: lineHeight, lineAdvance: lineAdvance, gap: gap
+        )
+        let asideLineHeight = ceil(asideRegular.ascender - asideRegular.descender)
+        let asideMetrics = FlowMetrics(
+            measure: measureAside,
+            lineHeight: asideLineHeight,
+            lineAdvance: asideLineHeight + spec.lineSpacing * 0.8,
+            gap: lineWidth(NSAttributedString(string: " ", attributes: [.font: asideRegular]))
+                + spec.asideSize * 0.28
+        )
 
         // Header / title metrics (measured with the fonts the view uses).
         let titleFont = serifFont(size: spec.fontSize * 1.9, weight: .bold)
@@ -1031,15 +1096,18 @@ actor ChapterLayoutEngine {
         @discardableResult
         func flowUnit(
             _ paragraph: BuiltParagraph, indentX: CGFloat, width: CGFloat,
-            sectionIndex: Int, unitEnd: Bool, entryDwell: Double
+            sectionIndex: Int, unitEnd: Bool, entryDwell: Double,
+            metrics: FlowMetrics? = nil
         ) -> Bool {
+            let metrics = metrics ?? bodyMetrics
+            let lineHeight = metrics.lineHeight
             let slices = wordSlices(of: paragraph)
             guard !slices.isEmpty else { return false }
             var x: CGFloat = 0
             var lineStartWord = words.count
             var firstWord = true
             for (i, slice) in slices.enumerated() {
-                let w = measure(slice.plain, boldCount: slice.boldCount)
+                let w = metrics.measure(slice.plain, slice.boldCount)
                 if x > 0, x + w > width {
                     lines.append(LayoutLine(
                         minY: y, maxY: y + lineHeight,
@@ -1048,7 +1116,7 @@ actor ChapterLayoutEngine {
                     lineIndex += 1
                     lineStartWord = words.count
                     x = 0
-                    y += lineAdvance
+                    y += metrics.lineAdvance
                 }
                 words.append(LayoutWord(
                     id: words.count, text: slice.text, plain: slice.plain,
@@ -1064,7 +1132,7 @@ actor ChapterLayoutEngine {
                     salience: slice.salience
                 ))
                 firstWord = false
-                x += w + gap
+                x += w + metrics.gap
             }
             lines.append(LayoutLine(
                 minY: y, maxY: y + lineHeight, wordRange: lineStartWord..<words.count
@@ -1225,10 +1293,79 @@ actor ChapterLayoutEngine {
 
             for block in section.blocks {
                 switch block.kind {
-                case .paragraph, .caption, .table:
-                    // Plain prose, full width. (caption/table are placeholder
-                    // cases with no real extractor output yet — a harmless
-                    // paragraph-like fallback so nothing crashes if they appear.)
+                case .caption:
+                    // A legend for something the importer could not bring across
+                    // — a plate, a chart. Set on the block measure, a size down,
+                    // under its own number so "Plate I." reads as the label it is
+                    // instead of a stray numeral at the head of a sentence.
+                    let indent = spec.blockIndent
+                    let legendWidth = spec.columnWidth - indent
+                    y += spec.paragraphSpacing * 0.4
+                    if let label = block.label {
+                        decorations.append(LayoutDecoration(
+                            id: decorationID, kind: .kicker(label),
+                            frame: CGRect(
+                                x: indent, y: y,
+                                width: legendWidth, height: spec.boxLabelHeight
+                            )
+                        ))
+                        decorationID += 1
+                        y += spec.boxLabelHeight
+                    }
+                    for (i, item) in block.items.enumerated() {
+                        flowUnit(
+                            item.paragraph, indentX: indent, width: legendWidth,
+                            sectionIndex: sectionIndex, unitEnd: true,
+                            entryDwell: i == 0 ? PacingTunables.boxEntryDwell : 0,
+                            metrics: asideMetrics
+                        )
+                        if i < block.items.count - 1 { y += spec.lineSpacing }
+                    }
+                    y += spec.paragraphSpacing
+
+                case .footnote:
+                    // The apparatus at the foot of the page: a short rule, then
+                    // each note a size down with its number in the gutter. The
+                    // rule is the whole point — without it a note reads as the
+                    // next paragraph of the argument, which is exactly what it
+                    // is not.
+                    let gutter = spec.noteGutter
+                    let noteWidth = spec.columnWidth - gutter
+                    y += spec.paragraphSpacing * 0.6
+                    decorations.append(LayoutDecoration(
+                        id: decorationID, kind: .noteRule,
+                        frame: CGRect(
+                            x: 0, y: y, width: max(spec.columnWidth * 0.22, 40), height: 1
+                        )
+                    ))
+                    decorationID += 1
+                    y += spec.lineSpacing
+                    for (i, item) in block.items.enumerated() {
+                        let itemTop = y
+                        let produced = flowUnit(
+                            item.paragraph, indentX: gutter, width: noteWidth,
+                            sectionIndex: sectionIndex, unitEnd: true,
+                            entryDwell: i == 0 ? PacingTunables.noteEntryDwell : 0,
+                            metrics: asideMetrics
+                        )
+                        if produced, let marker = item.marker {
+                            decorations.append(LayoutDecoration(
+                                id: decorationID, kind: .noteMarker(marker),
+                                frame: CGRect(
+                                    x: 0, y: itemTop,
+                                    width: gutter, height: asideLineHeight
+                                )
+                            ))
+                            decorationID += 1
+                        }
+                        if i < block.items.count - 1 { y += spec.lineSpacing * 0.9 }
+                    }
+                    y += spec.paragraphSpacing
+
+                case .paragraph, .table:
+                    // Plain prose, full width. (table is a placeholder case with
+                    // no real extractor output yet — a harmless paragraph-like
+                    // fallback so nothing crashes if it appears.)
                     for item in block.items {
                         flowUnit(
                             item.paragraph, indentX: 0, width: spec.columnWidth,

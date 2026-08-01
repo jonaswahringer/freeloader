@@ -52,8 +52,20 @@ enum LibraryPalette {
             : Color(hue: seed, saturation: 0.38, brightness: 0.16)
     }
 
+    /// Secondary ink — subtitles, section labels, the line that explains why a
+    /// scanned PDF won't import.
+    ///
+    /// The light-mode alpha is 0.70 rather than the 0.60 it started at, and the
+    /// difference is legibility rather than taste. `ink` in light mode is a very
+    /// dark slate on a near-white field, so every hundredth of alpha comes
+    /// straight off the contrast ratio; at 0.60 this text measured around 3.4:1,
+    /// and anything that dimmed it further (a stacked `.opacity` on the call
+    /// site) dropped it under 3:1 — below WCAG AA for body-sized text. 0.70 buys
+    /// the margin back while still reading as clearly quieter than `ink`, which
+    /// is the only job this colour has. Dark mode is left alone: light text on a
+    /// dark field is already the easier direction.
     static func inkQuiet(_ scheme: ColorScheme) -> Color {
-        ink(scheme).opacity(scheme == .dark ? 0.55 : 0.60)
+        ink(scheme).opacity(scheme == .dark ? 0.55 : 0.70)
     }
 
     /// Hairlines, empty progress tracks, card borders.

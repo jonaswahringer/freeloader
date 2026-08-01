@@ -86,8 +86,19 @@ struct SearchPanel: View {
                 .font(.system(size: 14))
                 .foregroundStyle(LibraryPalette.ink(scheme))
                 .focused($fieldFocused)
+                // ↑/↓ walk the list WITHOUT leaving the field, which is the
+                // whole point: the reader keeps typing hand and search hand in
+                // one place, sees the next match's snippet, and only commits
+                // with Return. Bound here rather than on the list because the
+                // field is where the keyboard already is after a query — and
+                // a single-line field has nothing useful of its own to do with
+                // a vertical arrow.
+                .onKeyPress(.upArrow) { moveSelection(-1) }
+                .onKeyPress(.downArrow) { moveSelection(1) }
+                // Return opens the SELECTED hit, not hit #1. Pressing it twice
+                // used to do nothing at all, because "first" never moved.
                 .onSubmit {
-                    if let first = controller.results.hits.first { onOpen(first) }
+                    if let hit = controller.selectedHit { onOpen(hit) }
                 }
             if !controller.query.isEmpty {
                 Button {
@@ -114,24 +125,48 @@ struct SearchPanel: View {
         .padding(.horizontal, 16)
     }
 
+    private func moveSelection(_ delta: Int) -> KeyPress.Result {
+        guard !controller.results.hits.isEmpty else { return .ignored }
+        controller.moveSelection(by: delta)
+        return .handled
+    }
+
     /// One honest line. It never claims completeness it doesn't have: while the
     /// corpus is still being read it says so with a count, and when the result
     /// list has been clipped it says how much it is not showing rather than
     /// letting the reader scroll to a false bottom.
+    ///
+    /// The right-hand "3 of 57" is the other half of that honesty: the totals
+    /// said how much there was to walk but never where in it the reader stood,
+    /// which is the only question you have once you start walking. It counts
+    /// the ROWS, not `totalBodyMatches` — the list is what ↑/↓ move through,
+    /// and claiming "3 of 4,812" beside a list that stops at 200 would be the
+    /// exact false bottom the line above works to avoid.
     @ViewBuilder
     private var status: some View {
-        Group {
-            if controller.isIndexing {
-                Text("Reading the book — \(controller.indexedChapters) of \(controller.totalChapters) chapters")
-            } else if controller.query.trimmingCharacters(in: .whitespaces).count
-                        < SearchTunables.minQueryLength {
-                Text("Type at least \(SearchTunables.minQueryLength) letters")
-            } else if controller.results.hits.isEmpty {
-                Text("No matches")
-            } else if controller.results.isClipped {
-                Text("First \(SearchTunables.maxBodyHits) of \(controller.results.totalBodyMatches) matches")
-            } else {
-                Text(matchSummary)
+        HStack(spacing: 8) {
+            Group {
+                if controller.isIndexing {
+                    Text("Reading the book — \(controller.indexedChapters) of \(controller.totalChapters) chapters")
+                } else if controller.query.trimmingCharacters(in: .whitespaces).count
+                            < SearchTunables.minQueryLength {
+                    Text("Type at least \(SearchTunables.minQueryLength) letters")
+                } else if controller.results.hits.isEmpty {
+                    Text("No matches")
+                } else if controller.results.isClipped {
+                    Text("First \(SearchTunables.maxBodyHits) of \(controller.results.totalBodyMatches) matches")
+                } else {
+                    Text(matchSummary)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+
+            if !controller.results.hits.isEmpty {
+                Spacer(minLength: 4)
+                Text("\(controller.selectedHitIndex + 1) of \(controller.results.hits.count)")
+                    .fixedSize()
+                    .foregroundStyle(LibraryPalette.accent(scheme).opacity(0.85))
             }
         }
         .font(.system(size: 11))
@@ -155,22 +190,46 @@ struct SearchPanel: View {
     }
 
     private var list: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(controller.results.hits) { hit in
-                    SearchResultRow(
-                        hit: hit,
-                        scheme: scheme,
-                        isLanded: controller.landedHitID == hit.id,
-                        onOpen: { onOpen(hit) }
-                    )
-                    Divider()
-                        .overlay(LibraryPalette.hairline(scheme))
-                        .padding(.leading, 16)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(controller.results.hits.enumerated()), id: \.element.id) { index, hit in
+                        SearchResultRow(
+                            hit: hit,
+                            scheme: scheme,
+                            isLanded: controller.landedHitID == hit.id,
+                            isSelected: controller.selectedHitIndex == index,
+                            // Clicking a row is also a way of moving the
+                            // list's cursor — otherwise the next ↑ would jump
+                            // back to wherever the keyboard had left it.
+                            onOpen: {
+                                controller.selectedHitIndex = index
+                                onOpen(hit)
+                            }
+                        )
+                        .id(hit.id)
+                        Divider()
+                            .overlay(LibraryPalette.hairline(scheme))
+                            .padding(.leading, 16)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            // A highlight the reader cannot see is not a selection. In a
+            // 200-row list, ↑/↓ walk off the visible slice within a few
+            // presses, so the list follows.
+            .onChange(of: controller.selectedHitIndex) { _, index in
+                guard controller.results.hits.indices.contains(index) else { return }
+                let id = controller.results.hits[index].id
+                if reduceMotion {
+                    proxy.scrollTo(id, anchor: .center)
+                } else {
+                    withAnimation(ReadingMotion.controls) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
                 }
             }
         }
-        .scrollContentBackground(.hidden)
     }
 }
 
@@ -178,6 +237,11 @@ private struct SearchResultRow: View {
     let hit: SearchHit
     let scheme: ColorScheme
     let isLanded: Bool
+    /// Where the keyboard is. Drawn as an accent rule down the leading edge
+    /// rather than as another fill, so it reads as a *pointer* and stays
+    /// legible on the row that is both selected and landed — which is the
+    /// common case the moment Return is pressed.
+    let isSelected: Bool
     let onOpen: () -> Void
 
     var body: some View {
@@ -211,9 +275,18 @@ private struct SearchResultRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(
-                isLanded ? LibraryPalette.card(scheme) : Color.clear
-            )
+            .background(alignment: .leading) {
+                ZStack(alignment: .leading) {
+                    if isLanded || isSelected {
+                        LibraryPalette.card(scheme)
+                    }
+                    if isSelected {
+                        Rectangle()
+                            .fill(LibraryPalette.accent(scheme))
+                            .frame(width: 2)
+                    }
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

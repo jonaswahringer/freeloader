@@ -25,6 +25,10 @@ struct QuizCard: View {
     /// Close and read on — the quiz's equivalent of "Keep Reading".
     let onKeepReading: () -> Void
 
+    /// When the current generation started, so a long wait counts itself
+    /// instead of pulsing silently (`ThinkingLabel`).
+    @State private var generatingSince: Date?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             switch quiz.phase {
@@ -32,11 +36,16 @@ struct QuizCard: View {
             case .taking: taking
             case .scored(let verdict, let marks): scored(verdict, marks)
             case .failed(let message): failure(message)
+            case .exhausted: exhausted
             }
         }
         .animation(
             reduceMotion ? .default : .smooth(duration: 0.25), value: quiz.phase
         )
+        .onAppear { if quiz.phase == .generating { generatingSince = .now } }
+        .onChange(of: quiz.phase) {
+            generatingSince = quiz.phase == .generating ? .now : nil
+        }
     }
 
     // MARK: Generating
@@ -46,11 +55,8 @@ struct QuizCard: View {
             header("QUICK QUIZ", trailing: nil)
             hairline
             HStack(spacing: 10) {
-                QuizThinkingDots(reduceMotion: reduceMotion, scheme: scheme)
-                Text("Writing three questions…")
-                    .font(.system(size: 12, design: .serif))
-                    .italic()
-                    .foregroundStyle(ReadingPalette.inkFaded(scheme))
+                ThinkingDots(reduceMotion: reduceMotion, scheme: scheme)
+                ThinkingLabel(label: "Writing three questions…", since: generatingSince)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
@@ -128,10 +134,7 @@ struct QuizCard: View {
                         .font(.system(size: 13, weight: .semibold, design: .serif))
                         .foregroundStyle(ReadingPalette.ink(scheme))
                 }
-                Text(message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ClaudeFailureBody(failure: ClaudeFailure(rendered: message))
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -144,7 +147,41 @@ struct QuizCard: View {
                 if quiz.canRegenerate {
                     primaryButton("Try Again", action: quiz.generate)
                         .keyboardShortcut(.defaultAction)
+                } else if !ClaudeService.shared.isAvailable {
+                    ClaudeInstallButton()
                 }
+            }
+        }
+    }
+
+    // MARK: Out of sets
+    //
+    // A budget, not a breakage — so it gets the card's warm register and no
+    // alert glyph. The only thing that has happened here is that the reader
+    // practised this section five times.
+
+    private var exhausted: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                kicker("QUICK QUIZ")
+                Text("That’s all \(QuizTunables.maxSetsPerSection) sets for this section")
+                    .font(.system(size: 14, weight: .semibold, design: .serif))
+                    .foregroundStyle(ReadingPalette.ink(scheme))
+                Text("You’ve been through this one thoroughly. The next section gets a fresh set.")
+                    .font(.system(size: 12.5, design: .serif))
+                    .foregroundStyle(ReadingPalette.inkFaded(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 18)
+            hairline
+            footer {
+                quietButton("Stay here", action: onClose)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                primaryButton("Keep Reading", action: onKeepReading)
+                    .keyboardShortcut(.defaultAction)
             }
         }
     }
@@ -158,6 +195,20 @@ struct QuizCard: View {
         let questions = quiz.set?.questions ?? []
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 20) {
+                if marks == nil, questions.contains(where: { $0.correct.count > 1 }) {
+                    // Said ONCE for the set, not per question. The rubric
+                    // guarantees at least one multi-answer question in every
+                    // set, so this sentence tells the reader nothing they
+                    // couldn't already assume — whereas hanging it under the
+                    // question that happens to have two answers would hand
+                    // away exactly the thing the multi-select is there to
+                    // prevent (answering by elimination).
+                    Text("Choose all that apply — some questions have more than one answer.")
+                        .font(.system(size: 11.5, design: .serif))
+                        .italic()
+                        .foregroundStyle(ReadingPalette.inkFaded(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
                     questionBlock(index: index, question: question, mark: marks?[index])
                 }
@@ -237,12 +288,17 @@ struct QuizCard: View {
         .disabled(revealed)
     }
 
+    /// SQUARES, not circles. Every question here is a genuine set toggle with
+    /// partial credit (`QuizController.toggle` / `credit`), and a radio button
+    /// is a promise that picking a second option will unpick the first — so
+    /// the round glyphs were quietly telling readers to under-pick a question
+    /// whose whole point is that they shouldn't.
     private func glyph(picked: Bool, isCorrect: Bool?) -> String {
         guard let isCorrect else {
-            return picked ? "checkmark.circle.fill" : "circle"
+            return picked ? "checkmark.square.fill" : "square"
         }
-        if isCorrect { return "checkmark.circle.fill" }
-        return picked ? "xmark.circle" : "circle"
+        if isCorrect { return "checkmark.square.fill" }
+        return picked ? "xmark.square" : "square"
     }
 
     private func tint(picked: Bool, isCorrect: Bool?) -> Color {
@@ -326,31 +382,5 @@ struct QuizCard: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// The check-in's thinking pulse, lifted so both cards use one animation.
-struct QuizThinkingDots: View {
-    let reduceMotion: Bool
-    let scheme: ColorScheme
-
-    var body: some View {
-        if reduceMotion {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(ReadingPalette.brand(scheme))
-        } else {
-            PhaseAnimator([0, 1, 2]) { phase in
-                HStack(spacing: 4) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle()
-                            .fill(ReadingPalette.brand(scheme))
-                            .frame(width: 5, height: 5)
-                            .opacity(phase == i ? 1 : 0.35)
-                            .offset(y: phase == i ? -2 : 0)
-                    }
-                }
-            } animation: { _ in .easeInOut(duration: 0.32) }
-        }
     }
 }

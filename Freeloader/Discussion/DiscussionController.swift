@@ -89,9 +89,17 @@ final class DiscussionController {
 
     /// Stops waiting for an in-flight reply (the CLI process winds down on
     /// its own watchdog; we just drop the result).
+    ///
+    /// Two callers now: the modal being torn down, and the reader pressing
+    /// Stop on a wait that has gone on too long. The second is why the phase
+    /// returns to `.idle` rather than staying `.thinking` forever — a stopped
+    /// wait must hand the composer back, not leave three dots pulsing over a
+    /// task nobody is listening to. The question stays in the transcript: it
+    /// WAS asked, and pretending otherwise would edit the reader's history.
     func cancel() {
         task?.cancel()
         task = nil
+        if phase == .thinking { phase = .idle }
     }
 
     private func ask(_ question: String) {

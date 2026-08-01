@@ -19,11 +19,23 @@ enum PDFImportError: LocalizedError {
     case locked
     case scannedOrEmpty
 
+    /// Each message names the problem and then the next move.
+    ///
+    /// These strings are the entire failure surface — they land on the
+    /// preparation card and nowhere else, so a sentence that only diagnoses
+    /// leaves the reader holding a file they now know is unusable and no idea
+    /// what to do about it. Both recoverable cases have a real, boring fix that
+    /// takes about a minute in software already on the machine, so the fix is
+    /// the message. Named menu paths rather than "convert it": a reader who
+    /// knew the term would not have needed telling.
     var errorDescription: String? {
         switch self {
-        case .cannotOpen: "The file could not be opened as a PDF."
-        case .locked: "This PDF is password-protected."
-        case .scannedOrEmpty: "This PDF has no extractable text — scanned/image PDFs aren't supported."
+        case .cannotOpen:
+            "This file isn’t a PDF Freeloader can read. If it opens in Preview, use File ▸ Export as PDF and import that copy instead."
+        case .locked:
+            "This PDF is password-protected. Open it in Preview, enter the password, then choose File ▸ Export as PDF to save a copy without one — that copy will import."
+        case .scannedOrEmpty:
+            "This PDF is pictures of pages, with no text behind them to read. Run text recognition over it first — Preview’s Text Recognition, or Acrobat — and import the result."
         }
     }
 }
@@ -35,6 +47,22 @@ struct ExtractedLine {
     var mono: Bool
     var italic: Bool
     var page: Int
+    /// The line's box on the page, in PDF user space (origin bottom-left).
+    /// This is the signal every furniture, column, footnote and paragraph
+    /// decision is made from — see `linesFrom`. `.null` means the line came
+    /// from a page whose geometry could not be read, and every rule that
+    /// depends on it must fall back to the text-only heuristics.
+    var frame: CGRect = .null
+    /// Index of the text column this line belongs to, left to right. Single
+    /// column books are all zero.
+    var column: Int = 0
+    /// True for lines in the note band at the foot of a column. They are
+    /// content, so they are kept — but they are lifted out of the body flow,
+    /// because a note set at the foot of the page belongs after the prose, not
+    /// spliced into the middle of the sentence that referenced it.
+    var isFootnote: Bool = false
+
+    var hasGeometry: Bool { !frame.isNull }
 }
 
 struct ExtractedDocument {
@@ -50,11 +78,11 @@ struct ExtractedDocument {
 // typed blocks. Taxonomy settled on: paragraph (default), bulletList /
 // numberedList (item boundaries preserved, not reflowed together), box
 // (heuristic-detected callouts/sidebars — Tips, warnings), quote (indented
-// italic runs — epigraphs), code (mono-font line runs, no reflow). `caption`
-// and `table` are placeholder cases carried in the taxonomy now per the
-// ticket's decision so the model doesn't need to churn again when figure/
-// table handling is eventually built; nothing in this pipeline produces them
-// yet (detection absent, exactly as scoped).
+// italic runs — epigraphs), code (mono-font line runs, no reflow), caption
+// (a labelled figure/plate/table legend), footnote (the note band at the foot
+// of a page). `table` is the one placeholder case left, carried in the
+// taxonomy per the ticket's decision so the model doesn't need to churn again
+// when table handling is eventually built.
 
 enum ContentBlockKind: String, Codable, CaseIterable, Hashable, Sendable {
     case paragraph
@@ -65,6 +93,10 @@ enum ContentBlockKind: String, Codable, CaseIterable, Hashable, Sendable {
     case code
     case caption
     case table
+    /// The notes set at the foot of a page. One item per note, its number in
+    /// `marker` — the same superscript glyph the in-text reference now carries,
+    /// so the two read as a pair rather than as two loose digits.
+    case footnote
 }
 
 /// One item within a block: a list entry (marker + text), a code line
@@ -100,7 +132,7 @@ extension ContentBlock {
     static func flatten(_ blocks: [ContentBlock]) -> String {
         blocks.map { block -> String in
             switch block.kind {
-            case .bulletList, .numberedList:
+            case .bulletList, .numberedList, .footnote:
                 return block.items.map { item in
                     [item.marker, item.text].compactMap { $0 }.joined(separator: " ")
                 }.joined(separator: "\n")
@@ -117,7 +149,11 @@ extension ContentBlock {
                 let body = block.items.map(\.text).joined(separator: "\n\n")
                 if let attribution = block.label { return body + "\n— " + attribution }
                 return body
-            case .paragraph, .caption, .table:
+            case .caption:
+                let body = block.items.map(\.text).joined(separator: " ")
+                if let label = block.label { return label + " " + body }
+                return body
+            case .paragraph, .table:
                 return block.items.map(\.text).joined(separator: "\n\n")
             }
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -136,12 +172,13 @@ extension ContentBlock {
     static func approxWordCount(_ blocks: [ContentBlock]) -> Int {
         var total = 0
         for block in blocks {
-            if block.kind == .box, let label = block.label {
+            if block.kind == .box || block.kind == .caption, let label = block.label {
                 total += wordCount(label)
             }
             for item in block.items {
                 if let marker = item.marker,
-                   block.kind == .bulletList || block.kind == .numberedList {
+                   block.kind == .bulletList || block.kind == .numberedList
+                    || block.kind == .footnote {
                     total += wordCount(marker)
                 }
                 total += wordCount(item.text)
@@ -198,9 +235,15 @@ enum PDFExtraction {
         let cgDoc = CGPDFDocument(url as CFURL)
 
         var lines: [ExtractedLine] = []
+        var pageWidths: [Int: CGFloat] = [:]
         var charsPerPage: [Int] = []
         var styledPages = 0
         for p in 0..<doc.pageCount {
+            // The one place a long import is actually interruptible. Everything
+            // above is setup and everything below is arithmetic; on a 500-page
+            // book this loop *is* the wait, so a Cancel that only gets checked
+            // after it finishes is a Cancel the reader never feels.
+            try Task.checkCancellation()
             guard let page = doc.page(at: p) else { continue }
             let attr = page.attributedString ?? NSAttributedString()
             charsPerPage.append(attr.length)
@@ -209,8 +252,12 @@ enum PDFExtraction {
                 PDFFontScan.faces(page: $0, kitText: attr.string)
             }
             if faces != nil { styledPages += 1 }
-            lines.append(contentsOf: linesFrom(attr, page: p, faces: faces))
+            pageWidths[p] = page.bounds(for: .mediaBox).width
+            lines.append(contentsOf: linesFrom(attr, pdfPage: page, page: p, faces: faces))
         }
+        // Note bands and reading order are settled here, with the whole book in
+        // hand, because both of them turn on the body size — see `paginated`.
+        lines = paginated(lines, widths: pageWidths)
         if doc.pageCount > 0 {
             let percent = styledPages * 100 / doc.pageCount
             print("[import] font scan: \(styledPages)/\(doc.pageCount) pages styled (\(percent)%)")
@@ -245,6 +292,25 @@ enum PDFExtraction {
     ///   nil this falls back to PDFKit's own traits — which is the pre-ticket-38
     ///   behaviour, and on most books means "no italics, no monospace, ever".
     private static func linesFrom(
+        _ attr: NSAttributedString, pdfPage: PDFPage, page: Int, faces: [PDFFace]? = nil
+    ) -> [ExtractedLine] {
+        // Geometry first. `selectionsByLine()` returns the same text
+        // `attributedString` does — verified byte-for-byte across all four
+        // fixture books, 94 pages — but partitioned into lines that each carry
+        // a box. Those boxes are what let us tell a running head from a
+        // heading, a footnote from body prose, and a left column from a right
+        // one, none of which the text alone can distinguish.
+        if let boxed = geometricLines(attr, pdfPage: pdfPage, page: page, faces: faces) {
+            return boxed
+        }
+        return flowLines(attr, page: page, faces: faces)
+    }
+
+    /// The pre-geometry path: split on newlines, no boxes. Kept as the fallback
+    /// for any page whose selection geometry cannot be read or cannot be
+    /// aligned to the attributed string — better a book with weaker structure
+    /// than no book at all.
+    private static func flowLines(
         _ attr: NSAttributedString, page: Int, faces: [PDFFace]? = nil
     ) -> [ExtractedLine] {
         var result: [ExtractedLine] = []
@@ -298,6 +364,413 @@ enum PDFExtraction {
         return result
     }
 
+    // MARK: - Geometry
+
+    /// Per-UTF-16-offset styles for a page, so a line's dominant style is a
+    /// lookup rather than a re-walk of the font runs.
+    private static func styleTable(_ attr: NSAttributedString, faces: [PDFFace]?) -> [RunStyle] {
+        var table = [RunStyle](
+            repeating: RunStyle(size: 12, bold: false, mono: false, italic: false),
+            count: attr.length
+        )
+        attr.enumerateAttribute(.font, in: NSRange(location: 0, length: attr.length)) { value, range, _ in
+            let font = value as? PlatformFont
+            // PDFKit still owns the SIZE — it is the signal every heading
+            // heuristic is tuned against, and it is the one it gets right.
+            // Ticket 38's scan owns italic/mono/bold, because those are the
+            // ones PDFKit cannot see at all.
+            let size = font?.pointSize ?? 12
+            let kitBold = isBold(font), kitMono = isMono(font), kitItalic = isItalic(font)
+            for offset in range.location..<(range.location + range.length) {
+                let face = faces.flatMap { $0.indices.contains(offset) ? $0[offset] : nil }
+                table[offset] = RunStyle(
+                    size: size,
+                    bold: face?.bold ?? kitBold,
+                    mono: face?.mono ?? kitMono,
+                    italic: face?.italic ?? kitItalic
+                )
+            }
+        }
+        return table
+    }
+
+    private static func isWhitespace(_ unit: UTF16.CodeUnit) -> Bool {
+        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x0D || unit == 0xA0
+    }
+
+    /// Lines with boxes, in reading order. Returns nil — meaning "use the
+    /// text-only fallback" — when the page has no selectable geometry, or when
+    /// the by-line text cannot be walked against the attributed string. The
+    /// alignment is strict on purpose: a silently misaligned style table would
+    /// put italics and monospace on the wrong words, which is worse than the
+    /// weaker structure the fallback produces.
+    private static func geometricLines(
+        _ attr: NSAttributedString, pdfPage: PDFPage, page: Int, faces: [PDFFace]?
+    ) -> [ExtractedLine]? {
+        let media = pdfPage.bounds(for: .mediaBox)
+        guard media.width > 0,
+              let selection = pdfPage.selection(for: media) else { return nil }
+        let lineSelections = selection.selectionsByLine()
+        guard !lineSelections.isEmpty else { return nil }
+
+        let styles = styleTable(attr, faces: faces)
+        let full = Array(attr.string.utf16)
+        var cursor = 0
+        var result: [ExtractedLine] = []
+
+        for lineSelection in lineSelections {
+            let units = Array((lineSelection.string ?? "").utf16)
+            var first = -1, last = -1
+            for unit in units where !isWhitespace(unit) {
+                while cursor < full.count, isWhitespace(full[cursor]) { cursor += 1 }
+                guard cursor < full.count, full[cursor] == unit else { return nil }
+                if first < 0 { first = cursor }
+                last = cursor
+                cursor += 1
+            }
+            guard first >= 0 else { continue }
+
+            var counts: [RunStyle: Int] = [:]
+            for offset in first...last where styles.indices.contains(offset) {
+                counts[styles[offset], default: 0] += 1
+            }
+            let dominant = counts.max { $0.value < $1.value }?.key
+                ?? RunStyle(size: 12, bold: false, mono: false, italic: false)
+            // Indentation for code now comes from the line's x-offset, not from
+            // whatever spaces survived in the text, so `preserveIndentation` is
+            // no longer the only signal — see `codeIndent(for:)`.
+            let text = normalize(lineSelection.string ?? "", preserveIndentation: dominant.mono)
+            guard !text.isEmpty else { continue }
+
+            result.append(ExtractedLine(
+                text: text, size: dominant.size, bold: dominant.bold,
+                mono: dominant.mono, italic: dominant.italic, page: page,
+                frame: lineSelection.bounds(for: pdfPage)
+            ))
+        }
+        guard !result.isEmpty else { return nil }
+        return mergeSameLine(result)
+    }
+
+    /// Marks each page's note band and puts its lines in reading order, once the
+    /// whole book has been read.
+    ///
+    /// Both of those decisions turn on the body size, and the body size is a
+    /// property of the BOOK, not of a page. Page 23 of *Tidewater* is a plate,
+    /// six lines of prose, a legend and a four-line note — taken alone, its most
+    /// common type size is the note's, so a per-page answer calls the notes body
+    /// and the body an outlier, and the note is spliced into the sentence that
+    /// referenced it.
+    private static func paginated(
+        _ lines: [ExtractedLine], widths: [Int: CGFloat]
+    ) -> [ExtractedLine] {
+        let bodySize = modalSize(of: lines)
+        var byPage: [Int: [ExtractedLine]] = [:]
+        for line in lines { byPage[line.page, default: []].append(line) }
+        var result: [ExtractedLine] = []
+        for page in byPage.keys.sorted() {
+            let pageLines = byPage[page] ?? []
+            // A page with no geometry came through `flowLines`, where the text
+            // layer's own order is all there is.
+            guard let width = widths[page], pageLines.contains(where: \.hasGeometry) else {
+                result += pageLines
+                continue
+            }
+            result += readingOrder(
+                referenceMarkers(in: markFootnotes(pageLines, bodySize: bodySize)),
+                pageWidth: width
+            )
+        }
+        return result
+    }
+
+    /// The type size the book is set in: the size bucket carrying the most
+    /// characters.
+    static func modalSize(of lines: [ExtractedLine]) -> CGFloat {
+        var weight: [CGFloat: Int] = [:]
+        for line in lines { weight[(line.size * 2).rounded() / 2, default: 0] += line.text.count }
+        return weight.max { $0.value < $1.value }?.key ?? 12
+    }
+
+    /// Rejoins pieces of one printed line that `selectionsByLine` handed back
+    /// separately.
+    ///
+    /// PDFKit splits on the text layer's own runs, not on what the eye reads as
+    /// a line: a list marker set in a gutter ("1." at x=74, its text at x=94, on
+    /// the same baseline) arrives as two lines, and the numbered list downstream
+    /// sees a paragraph that is just "1." followed by an unmarked one. Same for
+    /// a letter-spaced name split across two runs.
+    ///
+    /// Only pieces close enough to be one line join — a column gutter is several
+    /// times wider than the widest inter-word gap, so two-column pages, where
+    /// the left and right columns genuinely do share baselines, are untouched.
+    private static func mergeSameLine(_ lines: [ExtractedLine]) -> [ExtractedLine] {
+        guard lines.count > 1 else { return lines }
+        var result: [ExtractedLine] = []
+        // Gathered into baselines first and only then ordered left to right.
+        // Sorting on "same baseline OR further up the page" in one comparison
+        // is not an ordering at all — it isn't transitive, and Swift's sort is
+        // entitled to return anything for a comparator like that.
+        for row in baselines(of: lines) {
+            var group: [ExtractedLine] = []
+            for line in row.sorted(by: { $0.frame.minX < $1.frame.minX }) {
+                if let previous = group.last {
+                    let gap = line.frame.minX - previous.frame.maxX
+                    if gap < -1 || gap > max(previous.size, line.size) * 1.4 {
+                        joined(group).map { result.append($0) }
+                        group = []
+                    }
+                }
+                group.append(line)
+            }
+            joined(group).map { result.append($0) }
+        }
+        return result
+    }
+
+    /// Folds the pieces of one printed line into a single line, taking its style
+    /// from whichever style covers the most characters — the same "dominant run
+    /// wins" rule `geometricLines` applies within a piece. A marker in the
+    /// gutter must not make the sentence beside it bold, and an inline code span
+    /// must not turn its paragraph into a listing.
+    private static func joined(_ pieces: [ExtractedLine]) -> ExtractedLine? {
+        guard var line = pieces.first else { return nil }
+        guard pieces.count > 1 else { return line }
+        var weight: [RunStyle: Int] = [:]
+        for piece in pieces {
+            weight[
+                RunStyle(size: piece.size, bold: piece.bold, mono: piece.mono, italic: piece.italic),
+                default: 0
+            ] += piece.text.count
+        }
+        if let dominant = weight.max(by: { $0.value < $1.value })?.key {
+            line.size = dominant.size
+            line.bold = dominant.bold
+            line.mono = dominant.mono
+            line.italic = dominant.italic
+        }
+        line.text = pieces.map(\.text).joined(separator: " ")
+        line.frame = pieces.dropFirst().reduce(line.frame) { $0.union($1.frame) }
+        return line
+    }
+
+    /// The page's lines grouped into printed rows, top to bottom: pieces whose
+    /// vertical centres agree to within a point are on one baseline, whatever
+    /// order the text layer stored them in.
+    private static func baselines(of lines: [ExtractedLine]) -> [[ExtractedLine]] {
+        var rows: [[ExtractedLine]] = []
+        for line in lines.sorted(by: { $0.frame.midY > $1.frame.midY }) {
+            if let last = rows.last, let anchor = last.first,
+               abs(anchor.frame.midY - line.frame.midY) <= 1 {
+                rows[rows.count - 1].append(line)
+            } else {
+                rows.append([line])
+            }
+        }
+        return rows
+    }
+
+    /// A footnote band is small type at the foot of a column, below the last
+    /// line set at body size, opening on a note's own number. That is exactly
+    /// how a press sets one, and unlike "is it smaller than the body?" on its
+    /// own it does not swallow captions, small caps or a chapter's opening line.
+    private static func markFootnotes(
+        _ lines: [ExtractedLine], bodySize modal: CGFloat
+    ) -> [ExtractedLine] {
+        var lines = lines
+        // Columns are not assigned yet, so band by x-origin: lines starting at
+        // roughly the same left edge belong to the same measure.
+        let columnKey = { (line: ExtractedLine) in (line.frame.minX / 40).rounded() }
+        var lastBodyY: [CGFloat: CGFloat] = [:]
+        for line in lines where line.size >= modal * 0.95 {
+            let key = columnKey(line)
+            lastBodyY[key] = min(lastBodyY[key] ?? .greatestFiniteMagnitude, line.frame.minY)
+        }
+        var candidates: [CGFloat: [Int]] = [:]
+        for index in lines.indices {
+            let line = lines[index]
+            // Mono is a listing, whatever else is true of it. A page that is
+            // mostly one code block has every line of it below the last line of
+            // prose, and small — the shape of a note band exactly.
+            guard !line.mono, line.size <= modal * 0.92 else { continue }
+            // A note's continuation lines are indented past the marker, so take
+            // the lowest body baseline from any nearby measure, not just this
+            // line's own bucket.
+            let nearby = [columnKey(line), columnKey(line) - 1, columnKey(line) + 1]
+                .compactMap { lastBodyY[$0] }
+            guard let floor = nearby.min(), line.frame.maxY < floor else { continue }
+            candidates[columnKey(line), default: []].append(index)
+        }
+        // The band opens where the first note claims its number. Anything small
+        // set above that — a figure legend, a caption under a plate — is below
+        // the prose too, and is not a note.
+        for (_, column) in candidates {
+            let ordered = column.sorted { lines[$0].frame.maxY > lines[$1].frame.maxY }
+            guard let opening = ordered.firstIndex(where: { noteMarker(lines[$0].text) != nil })
+            else { continue }
+            for index in ordered[opening...] { lines[index].isFootnote = true }
+        }
+        return lines
+    }
+
+    /// The number a note claims for itself, at the head of its first line
+    /// ("2 Vantry died in February 2021…"), along with the superscript form the
+    /// reader will see. Symbol markers are recognised too, since a press that
+    /// numbers per page often sets them as `*`, `†`, `‡` instead.
+    private static func noteMarker(_ text: String) -> (raw: String, glyph: String, digits: String?)? {
+        var digits = ""
+        var symbols = ""
+        for character in text {
+            if character.isNumber, symbols.isEmpty { digits.append(character) }
+            else if "*†‡§¶".contains(character), digits.isEmpty { symbols.append(character) }
+            else { break }
+        }
+        guard digits.count <= 3, symbols.count <= 3 else { return nil }
+        let head = digits.isEmpty ? symbols : digits
+        guard !head.isEmpty else { return nil }
+        // A marker is followed by the note itself, never by more of a word or a
+        // number ("1874--1961" opens a series entry, not a note).
+        var rest = text.dropFirst(head.count)
+        if rest.first == "." || rest.first == ")" { rest = rest.dropFirst() }
+        guard let next = rest.first, next == " " else { return nil }
+        let raw = String(text.prefix(text.count - rest.count)) + " "
+        let glyph = digits.isEmpty ? symbols : String(digits.map { superscriptDigits[$0] ?? $0 })
+        return (raw: raw, glyph: glyph, digits: digits.isEmpty ? nil : digits)
+    }
+
+    private static let superscriptDigits: [Character: Character] = [
+        "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+        "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+    ]
+
+    /// Lifts a note's in-text reference out of the word it is set against:
+    /// "fourteen inches.2" becomes "fourteen inches.²".
+    ///
+    /// A PDF's text layer flattens the superscript away, so the digit arrives
+    /// glued to the sentence and every consumer downstream — bionic bolding,
+    /// the pacing cursor, an LLM reading the excerpt — takes it for part of the
+    /// word. The only trustworthy way to tell that digit from the tail of a
+    /// version number is to ask whether a note ON THIS PAGE actually claims it,
+    /// which is why this runs per page, after the note band is marked.
+    private static func referenceMarkers(in lines: [ExtractedLine]) -> [ExtractedLine] {
+        var claimed = Set<String>()
+        for line in lines where line.isFootnote {
+            if let digits = noteMarker(line.text)?.digits { claimed.insert(digits) }
+        }
+        guard !claimed.isEmpty else { return lines }
+        var lines = lines
+        for index in lines.indices where !lines[index].isFootnote {
+            lines[index].text = superscripted(lines[index].text, claimed: claimed)
+        }
+        return lines
+    }
+
+    private static func superscripted(_ text: String, claimed: Set<String>) -> String {
+        guard text.contains(where: \.isNumber) else { return text }
+        let chars = Array(text)
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            guard chars[i].isNumber, i > 0 else {
+                out.append(chars[i]); i += 1; continue
+            }
+            var end = i
+            while end < chars.count, chars[end].isNumber { end += 1 }
+            let digits = String(chars[i..<end])
+            if claimed.contains(digits), isReference(chars, start: i, end: end) {
+                out += digits.map { superscriptDigits[$0] ?? $0 }
+            } else {
+                out += digits
+            }
+            i = end
+        }
+        return out
+    }
+
+    /// A reference rides directly on the end of a word — on its last letter, or
+    /// on the punctuation that closes it. Anything with a space, a hyphen or
+    /// another digit in front of it is a number in its own right: a year, a
+    /// quantity, "Release 4.2", "AG-2026-114".
+    private static func isReference(_ chars: [Character], start: Int, end: Int) -> Bool {
+        if end < chars.count, chars[end].isLetter { return false }   // H2O, Fe2
+        let before = chars[start - 1]
+        if before.isLetter {
+            // A whole word in front of it, not a symbol: "model M1" and "R2"
+            // are names with a number in them, "wall3" is a reference.
+            var letters = 0, index = start - 1
+            while index >= 0, chars[index].isLetter { letters += 1; index -= 1 }
+            return letters >= 3
+        }
+        guard ".,;:!?\u{201D}\u{2019}\")]".contains(before) else { return false }
+        // "4.2" — the punctuation is a decimal point, not the end of a word.
+        return start >= 2 && !chars[start - 2].isNumber
+    }
+
+    /// Two-column pages are read left column top-to-bottom, then right column —
+    /// not in the order the text layer happens to store them. Full-width lines
+    /// (titles, wide figures, rules) split the page into bands, and each band
+    /// is ordered independently, so a spanning title stays above the columns it
+    /// introduces instead of being sorted into one of them.
+    private static func readingOrder(_ all: [ExtractedLine], pageWidth: CGFloat) -> [ExtractedLine] {
+        let lines = all.filter { !$0.isFootnote }
+        let mid = pageWidth / 2
+        let margin = pageWidth * 0.02
+        func spans(_ line: ExtractedLine) -> Bool {
+            line.frame.minX < mid - margin && line.frame.maxX > mid + margin
+        }
+        let spanning = lines.filter(spans)
+        let left = lines.filter { !spans($0) && $0.frame.midX < mid }
+        let right = lines.filter { !spans($0) && $0.frame.midX >= mid }
+
+        // Two columns only when both sides carry real weight and the page is
+        // not mostly full-measure text. A one-column book trips neither test.
+        let sided = left.count + right.count
+        let twoColumn = sided >= lines.count / 2
+            && left.count >= lines.count / 5
+            && right.count >= lines.count / 5
+            && spanning.count <= lines.count / 4
+
+        // Notes come after the page's prose, in the order they are set. On a
+        // two-column page each column keeps its own stack — the two sit at the
+        // same height, so ordering by y alone shuffles one into the other —
+        // and the side is taken from where a note STARTS, not from its middle:
+        // a note's last line is short, and its midpoint lands wherever the
+        // sentence happened to stop.
+        let notes = all.filter(\.isFootnote).sorted {
+            if twoColumn {
+                let leftA = $0.frame.minX < mid, leftB = $1.frame.minX < mid
+                if leftA != leftB { return leftA }
+            }
+            return $0.frame.maxY > $1.frame.maxY
+        }
+        guard !lines.isEmpty else { return notes }
+        guard twoColumn else {
+            return lines.sorted { $0.frame.maxY > $1.frame.maxY } + notes
+        }
+
+        var ordered: [ExtractedLine] = []
+        var bandLeft: [ExtractedLine] = [], bandRight: [ExtractedLine] = []
+        func flushBand() {
+            ordered.append(contentsOf: bandLeft.sorted { $0.frame.maxY > $1.frame.maxY }
+                .map { var l = $0; l.column = 0; return l })
+            ordered.append(contentsOf: bandRight.sorted { $0.frame.maxY > $1.frame.maxY }
+                .map { var l = $0; l.column = 1; return l })
+            bandLeft.removeAll(); bandRight.removeAll()
+        }
+        for line in lines.sorted(by: { $0.frame.maxY > $1.frame.maxY }) {
+            if spans(line) {
+                flushBand()
+                ordered.append(line)
+            } else if line.frame.midX < mid {
+                bandLeft.append(line)
+            } else {
+                bandRight.append(line)
+            }
+        }
+        flushBand()
+        return ordered + notes
+    }
+
     private static let ligatures: [(String, String)] = [
         ("\u{FB00}", "ff"), ("\u{FB01}", "fi"), ("\u{FB02}", "fl"),
         ("\u{FB03}", "ffi"), ("\u{FB04}", "ffl"), ("\u{00A0}", " "),
@@ -347,6 +820,85 @@ enum PDFExtraction {
         return name.contains("italic") || name.contains("oblique")
     }
 
+    /// Indices of lines that sit in a page's top or bottom margin band —
+    /// running heads and folios. A band is the outermost *row* of a page (lines
+    /// sharing a y range, so a head on the left and its folio on the right come
+    /// as one unit), separated from the text block by a gap several times the
+    /// leading, and set no larger than body text.
+    ///
+    /// The bottom band is stripped only when it reads like a folio. Footnotes
+    /// also sit below the text block, and they are content.
+    private static func marginBandLines(_ lines: [ExtractedLine], bodySize: CGFloat) -> Set<Int> {
+        var furniture = Set<Int>()
+        var byPage: [Int: [Int]] = [:]
+        for (index, line) in lines.enumerated() where line.hasGeometry {
+            byPage[line.page, default: []].append(index)
+        }
+
+        for (_, indices) in byPage {
+            guard indices.count >= 4 else { continue }
+            // Group into rows: lines whose vertical extents overlap.
+            let ordered = indices.sorted { lines[$0].frame.maxY > lines[$1].frame.maxY }
+            var rows: [[Int]] = []
+            for index in ordered {
+                let frame = lines[index].frame
+                if var last = rows.last,
+                   let top = last.first,
+                   frame.maxY > lines[top].frame.minY {
+                    last.append(index)
+                    rows[rows.count - 1] = last
+                } else {
+                    rows.append([index])
+                }
+            }
+            guard rows.count >= 3 else { continue }
+
+            var gaps: [CGFloat] = []
+            for k in 1..<rows.count {
+                let above = rows[k - 1].map { lines[$0].frame.minY }.min() ?? 0
+                let below = rows[k].map { lines[$0].frame.maxY }.max() ?? 0
+                if above > below { gaps.append(above - below) }
+            }
+            guard !gaps.isEmpty else { continue }
+            let leading = gaps.sorted()[gaps.count / 2]
+            let isolation = max(leading * 3, 16)
+
+            func rowIsSmall(_ row: [Int]) -> Bool {
+                row.allSatisfy { lines[$0].size <= bodySize * 1.05 }
+                    && row.reduce(0) { $0 + lines[$1].text.count } <= 120
+            }
+
+            if let top = rows.first, rows.count > 1 {
+                let topBottom = top.map { lines[$0].frame.minY }.min() ?? 0
+                let nextTop = rows[1].map { lines[$0].frame.maxY }.max() ?? 0
+                if rowIsSmall(top) && topBottom - nextTop > isolation {
+                    furniture.formUnion(top)
+                }
+            }
+            if let bottom = rows.last, rows.count > 1 {
+                let bottomTop = bottom.map { lines[$0].frame.maxY }.max() ?? 0
+                let prevBottom = rows[rows.count - 2].map { lines[$0].frame.minY }.min() ?? 0
+                let looksLikeFolio = bottom.allSatisfy { isFolio(lines[$0].text) }
+                if looksLikeFolio && rowIsSmall(bottom) && prevBottom - bottomTop > isolation {
+                    furniture.formUnion(bottom)
+                }
+            }
+        }
+        return furniture
+    }
+
+    /// "7", "vii", "Page 7 of 31", "7 / 28", "7 of 17" — a page number, however
+    /// the press chose to word it.
+    private static func isFolio(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if isPureNumber(trimmed) { return true }
+        guard trimmed.count <= 24 else { return false }
+        return trimmed.range(
+            of: #"^(page\s*)?\d+\s*(of|/)\s*\d+$"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil
+    }
+
     // MARK: - Structuring
 
     static func structure(_ doc: ExtractedDocument, fallbackTitle: String) -> StructuredBook {
@@ -367,21 +919,34 @@ enum PDFExtraction {
         for l in lines { pagesForKey[furnitureKey(l.text), default: []].insert(l.page) }
         let repeatThreshold = max(3, pageCount / 8)
 
-        func isFurniture(_ l: ExtractedLine) -> Bool {
-            if isPureNumber(l.text) { return true }
+        // Furniture by position, which is what furniture actually is. The
+        // text-repetition rule cannot see a letter-spaced running head — the
+        // tracking survives as literal spaces, so "T H E   F E R R I T E
+        // R U N T I M E" never keys the same as itself — and on a short book
+        // the threshold is never reached anyway. A head sits outside the text
+        // block with a gap far larger than the leading; that is unambiguous.
+        let bandFurniture = marginBandLines(lines, bodySize: bodySize)
+
+        func isFurniture(_ index: Int, _ l: ExtractedLine) -> Bool {
+            if bandFurniture.contains(index) { return true }
+            // A bare number is a folio only out in the margin band. Applied to
+            // the whole page it silently eats real content — a year on its own
+            // line under a quote, a value in a chart, a folio in a contents
+            // entry — so it is deliberately not a document-wide rule.
+            if isPureNumber(l.text) && !l.hasGeometry { return true }
             guard l.text.count < 100 else { return false }
             let pages = pagesForKey[furnitureKey(l.text)]?.count ?? 0
             if pages >= repeatThreshold { return true }
-            if l.size < bodySize * 0.75 && pages >= 3 { return true }
+            if l.size < bodySize * 0.75 && pages >= 3 && !l.hasGeometry { return true }
             return false
         }
 
         var kept: [ExtractedLine] = []
         var droppedCount = 0
         var blankNoticeCount = 0
-        for l in lines {
-            if isFurniture(l) { droppedCount += 1 }
-            else if isBlankPageNotice(l.text) { blankNoticeCount += 1 }
+        for (index, l) in lines.enumerated() {
+            if isFurniture(index, l) { droppedCount += 1 }
+            else if isBlankPageNotice(l.text) || isOrnament(l.text) { blankNoticeCount += 1 }
             else { kept.append(l) }
         }
         diags.append("Stripped \(droppedCount) furniture lines (repeat threshold \(repeatThreshold) pages)")
@@ -398,6 +963,13 @@ enum PDFExtraction {
             guard Double(letters) >= 0.6 * Double(max(nonSpace.count, 1)) else { return false }
             if l.size >= bodySize * 1.4 { return true }
             if l.bold && l.size >= bodySize * 1.2 { return true }
+            // The tier a press sets barely above the body and trusts the weight
+            // to carry — "A Convenience, Then a Proof" at 12.4 against an 11.6
+            // body. Below the old 1.2 gate it was not a heading at all: it was
+            // swept into the paragraph under it as an opening phrase, and the
+            // section it names never appeared in the structure. A sentence is
+            // still not a heading, however bold, so it must not close like one.
+            if l.bold && l.size >= bodySize * 1.05 && !l.text.hasSuffix(".") { return true }
             return false
         }
 
@@ -446,10 +1018,18 @@ enum PDFExtraction {
             headingText($0).range(of: chapterPattern, options: [.regularExpression, .caseInsensitive]) != nil
         })
         if chapterIdx.count < 2 {
-            let maxSize = headingIdx.map(headingSize).max() ?? 0
-            let top = headingIdx.filter { headingSize($0) >= maxSize - 1 }
-            if (2...60).contains(top.count) {
-                chapterIdx = Set(top)
+            // The largest tier that has more than one member in it. Taking the
+            // largest tier full stop lands on the book's own title — one line,
+            // set bigger than anything else — and a tier of one is no tier, so
+            // the whole thing used to fall through to "every heading starts a
+            // chapter" and a manual's sub-sub-headings each opened a chapter.
+            var chosen: [Int] = []
+            for size in Set(headingIdx.map(headingSize)).sorted(by: >) {
+                let tier = headingIdx.filter { headingSize($0) >= size - 1 }
+                if (2...60).contains(tier.count) { chosen = tier; break }
+            }
+            if !chosen.isEmpty {
+                chapterIdx = Set(chosen)
             } else if (2...60).contains(headingIdx.count) {
                 chapterIdx = Set(headingIdx)   // flat: every heading starts a chapter
             } else {
@@ -462,6 +1042,7 @@ enum PDFExtraction {
         let bodyLens = kept.filter { !isHeading($0) && $0.text.count > 15 }
             .map { $0.text.count }.sorted()
         let medianLen = bodyLens.isEmpty ? 60 : bodyLens[bodyLens.count / 2]
+        let bodyMeasures = measures(kept, bodySize: bodySize)
 
         // Assemble Chapter → Section → typed blocks.
         var chapters: [StructuredChapter] = []
@@ -470,7 +1051,9 @@ enum PDFExtraction {
         var buffer: [ExtractedLine] = []
 
         func closeSection(nextTitle: String? = nil) {
-            currentSection.blocks.append(contentsOf: blockify(buffer, bodySize: bodySize, medianLen: medianLen))
+            currentSection.blocks.append(contentsOf: blockify(
+                buffer, bodySize: bodySize, medianLen: medianLen, measures: bodyMeasures
+            ))
             buffer = []
             if !currentSection.blocks.isEmpty || currentSection.title != nil {
                 currentChapter.sections.append(currentSection)
@@ -540,7 +1123,47 @@ enum PDFExtraction {
         guard a.hasSuffix("-"), let first = b.first, first.isLetter else {
             return a + " " + b
         }
-        return first.isLowercase ? String(a.dropLast()) + b : a + b
+        guard first.isLowercase else { return a + b }
+        return keepsHyphen(a, b) ? a + b : String(a.dropLast()) + b
+    }
+
+    /// Is this a word in its own right? Used to tell a real hyphen from one the
+    /// hyphenator inserted at a line break.
+    private static let wordCache = NSCache<NSString, NSNumber>()
+    private static func isStandaloneWord(_ candidate: String) -> Bool {
+        let word = candidate.trimmingCharacters(in: CharacterSet.letters.inverted)
+        guard word.count >= 3, word.allSatisfy(\.isLetter) else { return false }
+        let key = word.lowercased() as NSString
+        if let cached = wordCache.object(forKey: key) { return cached.boolValue }
+        #if canImport(AppKit)
+        let misspelled = NSSpellChecker.shared.checkSpelling(of: key as String, startingAt: 0)
+        let known = misspelled.location == NSNotFound
+        #else
+        let checker = UITextChecker()
+        let range = NSRange(location: 0, length: (key as String).utf16.count)
+        let known = checker.rangeOfMisspelledWord(
+            in: key as String, range: range, startingAt: 0, wrap: false, language: "en"
+        ).location == NSNotFound
+        #endif
+        wordCache.setObject(NSNumber(value: known), forKey: key)
+        return known
+    }
+
+    /// Should the hyphen at a line break survive the join?
+    ///
+    /// A press hyphenates to fill a line, so most line-final hyphens are
+    /// scaffolding and must go — "mea-surement" is one word. But a hyphen that
+    /// was already in the word lands at a line break too, and dropping it turns
+    /// "waist-high" into "waisthigh" and "sand-gravel" into "sandgravel".
+    ///
+    /// Spelling the joined form is not enough on its own: "reharmonised" is not
+    /// in the dictionary and would keep a hyphen it never had. What separates
+    /// the two cases is whether *both halves stand alone* — "waist" and "high"
+    /// do, "rehar" and "monised" do not.
+    private static func keepsHyphen(_ head: String, _ tail: String) -> Bool {
+        guard let lastWord = head.dropLast().split(separator: " ").last,
+              let firstWord = tail.split(separator: " ").first else { return false }
+        return isStandaloneWord(String(lastWord)) && isStandaloneWord(String(firstWord))
     }
 
     private static func furnitureKey(_ text: String) -> String {
@@ -571,6 +1194,22 @@ enum PDFExtraction {
         text.range(of: #"^([0-9]+|[ivxlcdm]+)$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// A row of dot leaders in a table of contents, or the asterism a press
+    /// sets between scenes. Both are typography rather than text: read aloud
+    /// they are nothing, and left in the flow they glue the blocks either side
+    /// of them together — a callout that runs on into the paragraph after the
+    /// scene break.
+    static func isOrnament(_ text: String) -> Bool {
+        let stripped = text.unicodeScalars.filter { !CharacterSet.whitespaces.contains($0) }
+        guard !stripped.isEmpty else { return true }
+        return stripped.allSatisfy { ornamentGlyphs.contains(Character($0)) }
+    }
+
+    private static let ornamentGlyphs: Set<Character> = [
+        ".", "\u{00B7}", "\u{2022}", "\u{2219}", "\u{2026}", "\u{2042}",
+        "*", "\u{2217}", "\u{2055}", "-", "\u{2013}", "\u{2014}", "_", "~", "=",
+    ]
+
     /// Merge lines into paragraphs: repair hyphenated breaks, break on
     /// sentence-final short lines (no geometry available from PDFKit).
     private static func reflow(_ lines: [ExtractedLine], medianLen: Int) -> [String] {
@@ -583,7 +1222,9 @@ enum PDFExtraction {
             if current.isEmpty {
                 current = t
             } else if current.hasSuffix("-"), let first = t.first, first.isLowercase {
-                current.removeLast()
+                // Either way the two halves are one word and close up; the only
+                // question is whether the hyphen belongs to it.
+                if !keepsHyphen(current, t) { current.removeLast() }
                 current += t
             } else {
                 current += " " + t
@@ -636,18 +1277,115 @@ enum PDFExtraction {
         return line.text
     }
 
+    /// A callout's header line — the short line a press sets above sidebar copy
+    /// in its own face.
+    ///
+    /// `boxLabelPattern` catches the manual-press vocabulary ("Tip", "Warning"),
+    /// and only that. A trade book names its callouts for their content — "A
+    /// Note on Sources" — so the vocabulary misses them, the header stays in the
+    /// run, and it reflows into the first sentence: "A NOTE ON SOURCES The
+    /// Wrenmouth material is scattered…". The shape is what generalises: a line
+    /// set bold, in a different size from the copy underneath it, that stops
+    /// short of the measure and doesn't finish a sentence.
+    private static func calloutLabel(_ lines: [ExtractedLine]) -> String? {
+        guard let first = lines.first, lines.count > 1 else { return nil }
+        if let keyword = boxLabel(first) { return keyword }
+        guard lines.count >= 3, first.bold, first.text.count <= 48,
+              !".!?".contains(first.text.last ?? " ") else { return nil }
+        let body = lines.dropFirst()
+        guard body.allSatisfy({ !$0.bold }),
+              let under = body.first, abs(under.size - first.size) >= 0.5 else { return nil }
+        return first.text
+    }
+
+    /// "Plate I.", "Figure 3:", "Table 2 —" at the head of a small-set run: a
+    /// legend for something the importer cannot bring across (the plate itself
+    /// is a raster, the diagram is vector art). The label carries the number, so
+    /// it renders as a legend rather than as a stray roman numeral adrift in the
+    /// prose.
+    private static let captionLabelPattern =
+        #"^(plate|figure|fig\.|table|chart|diagram|listing|map|exhibit|photo)\s+"#
+        + #"([0-9]{1,3}(\.[0-9]{1,3})*[a-z]?|[ivxlc]{1,6})\s*[.:)\u{2014}\u{2013}-]"#
+
+    /// Trailing separator that belongs to neither the label nor the legend: the
+    /// dash in "Listing 4.2 — the scheduler config". The full stop in "Plate I."
+    /// stays, because there it is part of how the number is set.
+    private static let labelTail = CharacterSet(charactersIn: " \u{2014}\u{2013}-:)")
+
+    private static func captionLabel(_ text: String) -> (label: String, legend: String)? {
+        guard let range = text.range(
+            of: captionLabelPattern, options: [.regularExpression, .caseInsensitive]
+        ) else { return nil }
+        let label = String(text[range]).trimmingCharacters(in: labelTail)
+        guard !label.isEmpty else { return nil }
+        return (label, String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The edges body text is set to, per column: the left margin and, for
+    /// justified setting, the right. Copy that sits inside BOTH is copy on a
+    /// narrower measure — a callout, a sidebar — which is the signal a font-size
+    /// test alone cannot give (a press may set a sidebar in body size, and a
+    /// paragraph's first line indents without meaning anything by it).
+    struct Measure {
+        var left: CGFloat
+        var right: CGFloat
+    }
+
+    static func measures(_ lines: [ExtractedLine], bodySize: CGFloat) -> [Int: Measure] {
+        var lefts: [Int: [CGFloat: Int]] = [:]
+        var rights: [Int: [CGFloat: Int]] = [:]
+        for line in lines where line.hasGeometry && !line.isFootnote
+            && line.size >= bodySize * 0.95 && line.size <= bodySize * 1.05 {
+            lefts[line.column, default: [:]][(line.frame.minX / 2).rounded() * 2, default: 0] += 1
+            rights[line.column, default: [:]][(line.frame.maxX / 2).rounded() * 2, default: 0] += 1
+        }
+        var result: [Int: Measure] = [:]
+        for (column, left) in lefts {
+            guard let edge = left.max(by: { $0.value < $1.value }),
+                  let far = rights[column]?.max(by: { $0.value < $1.value }),
+                  edge.value >= 8, far.value >= 8, far.key > edge.key else { continue }
+            result[column] = Measure(left: edge.key, right: far.key)
+        }
+        return result
+    }
+
+    /// Every line of the run starts on the same edge, that edge is inside the
+    /// body's left margin, and no line reaches the body's right — a block set on
+    /// its own measure.
+    private static func isInset(_ lines: [ExtractedLine], measures: [Int: Measure]) -> Bool {
+        guard lines.count >= 2, let first = lines.first,
+              let measure = measures[first.column],
+              lines.allSatisfy({ $0.hasGeometry && $0.column == first.column })
+        else { return false }
+        let starts = lines.map(\.frame.minX)
+        guard let nearest = starts.min(), let furthest = starts.max(),
+              let reach = lines.map(\.frame.maxX).max() else { return false }
+        let gap = max((measure.right - measure.left) * 0.012, 4)
+        return furthest - nearest <= 2
+            && nearest >= measure.left + gap
+            && reach <= measure.right - gap
+    }
+
     /// A paragraph-shaped run whose font sits in a consistent, distinct
     /// offset from body text — smaller-set sidebar copy, or a bold-but-not-
     /// heading-sized run. The closest signal PDFKit gives us to "this is a
     /// visually distinct box" without border/position geometry.
-    private static func isBoxCandidate(_ lines: [ExtractedLine], bodySize: CGFloat) -> Bool {
+    private static func isBoxCandidate(
+        _ lines: [ExtractedLine], bodySize: CGFloat, measures: [Int: Measure]
+    ) -> Bool {
         guard lines.count >= 2, lines.count <= 25 else { return false }
         let sizes = lines.map(\.size)
         guard let minSize = sizes.min(), let maxSize = sizes.max(), maxSize - minSize <= 1.0 else { return false }
         let avg = sizes.reduce(0, +) / CGFloat(sizes.count)
         let smallerOffset = avg <= bodySize * 0.92 && avg >= bodySize * 0.6
         let boldOffset = lines.allSatisfy(\.bold) && avg > bodySize * 0.95 && avg < bodySize * 1.4
-        return smallerOffset || boldOffset
+        // A near-body size the offset tests both miss, on a measure of its own:
+        // the trade-book sidebar, set at 0.94 of the body and inset ten points
+        // either side. Geometry is the only thing that separates it from prose.
+        let insetOffset = abs(avg - bodySize) >= bodySize * 0.03
+            && avg >= bodySize * 0.6 && avg < bodySize * 1.4
+            && isInset(lines, measures: measures)
+        return smallerOffset || boldOffset || insetOffset
     }
 
     /// Fallback code signal for when the font-name mono check misses: some
@@ -677,6 +1415,7 @@ enum PDFExtraction {
         case list(numbered: Bool)
         case quote
         case paragraph
+        case note
     }
 
     /// Converts one classified run of lines into its typed block. Code lines
@@ -686,7 +1425,10 @@ enum PDFExtraction {
     /// quote/paragraph runs are reflowed like ticket 06's paragraphs, with a
     /// second pass promoting paragraph runs to `box` on a label or font-
     /// offset match.
-    private static func block(for kind: RunKind, lines: [ExtractedLine], bodySize: CGFloat, medianLen: Int) -> ContentBlock {
+    private static func block(
+        for kind: RunKind, lines: [ExtractedLine], bodySize: CGFloat,
+        medianLen: Int, measures: [Int: Measure]
+    ) -> ContentBlock {
         switch kind {
         case .code:
             return ContentBlock(
@@ -704,7 +1446,8 @@ enum PDFExtraction {
                 } else if !items.isEmpty {
                     let prev = items[items.count - 1].text
                     if prev.hasSuffix("-"), let first = l.text.first, first.isLowercase {
-                        items[items.count - 1].text = String(prev.dropLast()) + l.text
+                        let head = keepsHyphen(prev, l.text) ? prev : String(prev.dropLast())
+                        items[items.count - 1].text = head + l.text
                     } else {
                         items[items.count - 1].text = prev + " " + l.text
                     }
@@ -718,17 +1461,54 @@ enum PDFExtraction {
             let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
             return ContentBlock(kind: .quote, items: items, label: nil)
 
+        case .note:
+            // One item per note, split where a note claims its number. A note
+            // wraps like a paragraph, so continuation lines join the item above
+            // them, hyphens repaired the way `reflow` does it.
+            var items: [ContentBlockItem] = []
+            for l in lines {
+                if let marker = noteMarker(l.text) {
+                    items.append(ContentBlockItem(
+                        marker: marker.glyph,
+                        text: String(l.text.dropFirst(marker.raw.count))
+                            .trimmingCharacters(in: .whitespaces)
+                    ))
+                } else if !items.isEmpty {
+                    let previous = items[items.count - 1].text
+                    if previous.hasSuffix("-"), let first = l.text.first, first.isLowercase {
+                        let head = keepsHyphen(previous, l.text) ? previous : String(previous.dropLast())
+                        items[items.count - 1].text = head + l.text
+                    } else {
+                        items[items.count - 1].text = previous + " " + l.text
+                    }
+                } else {
+                    items.append(ContentBlockItem(marker: nil, text: l.text))
+                }
+            }
+            return ContentBlock(kind: .footnote, items: items, label: nil)
+
         case .paragraph:
-            if let first = lines.first, let label = boxLabel(first), lines.count > 1 {
+            let flowed = reflow(lines, medianLen: medianLen)
+            let average = lines.map(\.size).reduce(0, +) / CGFloat(lines.count)
+            if average <= bodySize * 0.95, let head = flowed.first,
+               let caption = captionLabel(head) {
+                var body = flowed
+                body[0] = caption.legend
+                return ContentBlock(
+                    kind: .caption,
+                    items: body.filter { !$0.isEmpty }.map { ContentBlockItem(marker: nil, text: $0) },
+                    label: caption.label
+                )
+            }
+            if let label = calloutLabel(lines) {
                 let items = reflow(Array(lines.dropFirst()), medianLen: medianLen)
                     .map { ContentBlockItem(marker: nil, text: $0) }
                 return ContentBlock(kind: .box, items: items, label: label)
             }
-            if isBoxCandidate(lines, bodySize: bodySize) {
-                let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
+            let items = flowed.map { ContentBlockItem(marker: nil, text: $0) }
+            if isBoxCandidate(lines, bodySize: bodySize, measures: measures) {
                 return ContentBlock(kind: .box, items: items, label: nil)
             }
-            let items = reflow(lines, medianLen: medianLen).map { ContentBlockItem(marker: nil, text: $0) }
             return ContentBlock(kind: .paragraph, items: items, label: nil)
         }
     }
@@ -742,7 +1522,10 @@ enum PDFExtraction {
     /// same closing heuristic ticket 06 used for paragraph breaks, since
     /// PDFKit gives no blank-line/geometry signal — otherwise opens a new
     /// quote (italic) or paragraph run.
-    private static func blockify(_ lines: [ExtractedLine], bodySize: CGFloat, medianLen: Int) -> [ContentBlock] {
+    private static func blockify(
+        _ lines: [ExtractedLine], bodySize: CGFloat, medianLen: Int,
+        measures: [Int: Measure]
+    ) -> [ContentBlock] {
         guard !lines.isEmpty else { return [] }
         let shortLine = Int(Double(medianLen) * 0.8)
 
@@ -761,9 +1544,10 @@ enum PDFExtraction {
         func openRun(_ kind: RunKind, _ l: ExtractedLine) {
             runs.append(Run(kind: kind, lines: [l], closed: closesUnit(l)))
         }
-        func continueRun(_ l: ExtractedLine) {
-            runs[runs.count - 1].lines.append(l)
-            runs[runs.count - 1].closed = closesUnit(l)
+        func continueRun(_ l: ExtractedLine, at index: Int? = nil) {
+            let target = index ?? runs.count - 1
+            runs[target].lines.append(l)
+            runs[target].closed = closesUnit(l)
         }
         /// Ticket 38: a run also ends when the TYPE changes under it.
         ///
@@ -782,6 +1566,23 @@ enum PDFExtraction {
         func canContinue(_ run: Run, _ l: ExtractedLine) -> Bool {
             if run.closed { return false }
             if case .code = run.kind { return false }   // code only continues via the mono check below
+            // A note band ends where the page's prose resumes — the note is set
+            // at the foot of the page, but the text after it starts the next one.
+            if case .note = run.kind { return false }
+            // Type size ends a run as surely as style does. A legend set at 8.4
+            // against an 11.6 body is a different block, and without this the
+            // run stays open on the punctuation test alone and swallows the
+            // prose after it — a plate's caption running on into the next
+            // section, the section's heading buried in the middle of it.
+            if let last = run.lines.last, last.hasGeometry, l.hasGeometry,
+               abs(last.size - l.size) > max(last.size, l.size) * 0.04 {
+                // Unless the run is one bold line that hasn't finished a
+                // sentence — a callout's header, which is SET in a different
+                // size from the copy it introduces. Breaking there would strand
+                // "A NOTE ON SOURCES" as a paragraph of its own and leave the
+                // sidebar under it unlabelled.
+                return run.lines.count == 1 && last.bold && !closesUnit(last)
+            }
             // Only the QUOTE side of this is safe, and that asymmetry is
             // measured rather than assumed. Breaking a *paragraph* on an italic
             // line was tried and reverted: `linesFrom` takes one dominant style
@@ -797,12 +1598,27 @@ enum PDFExtraction {
         }
 
         for l in lines {
+            if l.isFootnote {
+                if case .note? = runs.last?.kind { continueRun(l) } else { openRun(.note, l) }
+                continue
+            }
             if l.mono || looksLikeCodeLine(l, bodySize: bodySize) {
                 if case .code? = runs.last?.kind { continueRun(l) } else { openRun(.code, l) }
                 continue
             }
             if let marker = listMarker(l.text) {
                 if case .list? = runs.last?.kind { continueRun(l) } else { openRun(.list(numbered: marker.numbered), l) }
+                continue
+            }
+            // A sentence that runs over a page break steps around the note band
+            // between the two halves. The notes are set at the foot of the page,
+            // so they land in the middle of the sentence that referenced them —
+            // reading "…to a warehouse floor" / a note / "without once lifting
+            // it." as three separate paragraphs. The prose closes over the note;
+            // the note keeps its place after it.
+            if runs.count >= 2, case .note = runs[runs.count - 1].kind,
+               canContinue(runs[runs.count - 2], l) {
+                continueRun(l, at: runs.count - 2)
                 continue
             }
             if let last = runs.last, canContinue(last, l) {
@@ -815,7 +1631,12 @@ enum PDFExtraction {
         }
 
         return promoteCitations(coalesce(
-            runs.map { block(for: $0.kind, lines: $0.lines, bodySize: bodySize, medianLen: medianLen) }
+            runs.map {
+                block(
+                    for: $0.kind, lines: $0.lines, bodySize: bodySize,
+                    medianLen: medianLen, measures: measures
+                )
+            }
         ))
     }
 
@@ -834,7 +1655,7 @@ enum PDFExtraction {
     /// That pass still runs and is still worth it — it can recognise a citation
     /// this shape test cannot — but the common case no longer needs it.
     private static func promoteCitations(_ blocks: [ContentBlock]) -> [ContentBlock] {
-        blocks.map { block in
+        foldedAttributions(blocks).map { block in
             guard block.kind == .quote, block.label == nil, block.items.count >= 2,
                   let last = block.items.last?.text,
                   let previous = block.items[block.items.count - 2].text.last
@@ -856,6 +1677,36 @@ enum PDFExtraction {
     /// locator ("King Lear 1.4", "Ed Yourdon, IEEE Software"); past this it is
     /// prose that happens to lack a full stop.
     private static let citationLimit = 60
+
+    /// Lifts an epigraph's dashed source line onto the quote above it.
+    ///
+    /// A press sets the source a size down from the quote, which is exactly what
+    /// keeps it OUT of the quote's run — so it arrives as the paragraph after
+    /// the quote, and renders as body prose: "— Alma Pryor, tide clerk,
+    /// observation book 14 (1937)" swept at reading speed, in the reading face,
+    /// as though the reader were meant to read it as the next sentence.
+    private static func foldedAttributions(_ blocks: [ContentBlock]) -> [ContentBlock] {
+        var out: [ContentBlock] = []
+        for block in blocks {
+            guard block.kind == .paragraph, block.items.count == 1,
+                  let last = out.last, last.kind == .quote, last.label == nil,
+                  let text = block.items.first?.text,
+                  let lead = text.first, lead == "\u{2014}" || lead == "\u{2013}"
+            else { out.append(block); continue }
+            let citation = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+            guard !citation.isEmpty, citation.count <= attributionLimit else {
+                out.append(block); continue
+            }
+            out[out.count - 1].label = citation
+        }
+        return out
+    }
+
+    /// An attribution line has more room than a citation promoted out of the
+    /// quote itself — it is a whole line of its own, and presses fill it
+    /// ("Silas Kell, harbourmaster, to the Wrenmouth Harbour Commission, 3
+    /// April 1897").
+    private static let attributionLimit = 140
 
     /// Folds consecutive blocks that draw the SAME chrome into one block, so a
     /// continuous flow renders as a single card instead of a stack of them.

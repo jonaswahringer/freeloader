@@ -74,6 +74,8 @@ A working prototype of **Freeloader** — a SwiftUI multiplatform (macOS-first, 
 
 - [Task: "Check me" takes too long to generate](issues/44-check-me-latency.md) — done: the retention grade's wait is **16.6s → 10.0s**, and the cause was a word. Ticket 07's context convention listed every wiki file and said to Read *"at minimum the current chapter's"*, making a tool round trip **mandatory on every grade** — 6 turns, four of them fetching **~1,100 words** (a chapter trio is 11–330 words per facet). Inlining that trio is **stronger** grounding, not a shortcut: at `sonnet@medium` the model was caught **skipping the Read entirely** and grading ungrounded, so the mandatory instruction was buying latency without reliably buying grounding. Other chapters stay Readable; Reading is now the exception. **Three cheaper-looking levers died on measurement.** `haiku@low` is *slower* (18.3s vs sonnet@high's 16.6) — matching the metrics log, where the haiku `classification` lane medians **38.9s** — so ticket 30's "latency-first ⇒ haiku" does not survive this workload. Dropping effort reaches **5.6s** but softens the grader (on an answer missing a third of the section: `high` said "close" 4/4, `low`/`medium` said "nailed" 3/4; `medium` is strictly dominated), declined by default for the lane ticket 30 calls *"the one output with authority over the reader"* — **that trade is now fog for the walkthrough**. And the appealing one: the reader spends 20–60s *composing* while the app idles, so the comprehension was moved into that window via a persisted session resumed at submit — built, measured at **7.5s**, and **rejected**, because a bare `claude -p` costs **3.4s of fixed CLI overhead** (still loading ~15K preamble tokens despite `--system-prompt`) and a two-phase shape pays that floor twice: 2.5s better than inlining for **double the quota**, on a modal whose skip path stores nothing. The carry-forward number is that floor — any scheme adding a round trip to save model time starts 3.4s down. Fast mode is unreachable (`fast_mode_state` appears in the JSON, but CLI 2.1.212 has no flag and it is opus-only, which ticket 30 excludes). Blast radius is every LLM feature, since `ContextAssembler` is the one door. Typecheck-verified only; the next real check-in is the acceptance test.
 
+- [Task: citation keys are stealing the sentence's ink](issues/48-citation-words-typed.md) — **closed with no code, because the defect does not exist and never did.** A digit-bearing token does not fall through to "unresolvable, therefore maximally rare" — `WordFrequencyTable` has a `.numeric` branch that scores it at the *common* end of the scale (zipf 6.0) and marks it closed-class, so `isEligible` rejects it twice over, and has since ticket 25 rather than since a recent change. Driven through the real rule on the ticket's own sentence, `[Bro95,` sits at the salience floor (0.150) with an ordinary 3-character prefix while `measuring` and `elsewhere` take the two slots. The URL half loses for a *different* reason and was right to be filed separately: it resolves `.unknown`, and ticket 26's second revision counts rarity only for words the table resolved, so its salience is **0.000**. **What the screenshot showed was the pacing cursor** — salience drives no colour anywhere in this app; emphasis is weight, and amber belongs to the cursor, the selection, notes, search and the heading ignite. Two things the measurement changed beyond the verdict. The corpus **turned over three days after the ticket was filed**: *The Pragmatic Programmer*, the source of all 59 citations and 65 URLs, is off the shelf and its PDF is gone, and across the four fixture books now imported there are **zero** bracketed keys and **one** URL — so the detector this ticket asked for would have shipped with no test case at all, which is the map's own complaint about ticket 37 booked in advance. And the defect class in the title *is* real, one token over: **numerals are 47.3% of the academic book's fully-bold ink** (503 against 560 words), granted the whole-bold treatment unconditionally rather than by winning it, and led by `(3.2)`, `(3.6)`, `4.1`, `3.1` — the table and equation cross-references ticket 26's own doc comment promised would never take a highlight. Not fixed here on purpose: it sits on the user's `10,000` call and the alarming book is a synthetic instrumentation paper, so it graduated to [ticket 53](issues/53-numerals-bold-whole.md) rather than being decided by an AFK task. The reference *typing* moved into [ticket 49](issues/49-reference-card.md), which is its only consumer and the only place it can be judged — carrying the correction that a `.reference` role must be **admitted** to ticket 42's sentence walk, since 48's acceptance reasoned from `.code` and `.attribution`, which are whole blocks, while a citation sits mid-sentence and would truncate the wash. Deliverable is `Tools/EmphasisProbe`: the real `Bionic.wordEmphases` driven headlessly over an extracted book, the thing ticket 26's method note has wanted since it reported `a` as a book's most-highlighted word.
+
 ## Open reading-experience tickets (added 2026-07-23)
 
 Reading-flow refinements after the first walkthrough; all sit on the infinite-scroll rework (ticket 13) that redefines the cursor/position model, so they're blocked on it.
@@ -83,6 +85,7 @@ Reading-flow refinements after the first walkthrough; all sit on the infinite-sc
 - [Prototype: preserve & render content structure](issues/20-content-structure-layout.md) — done pending taste pass, all three parts. Extraction (commit 62e8664): `BookSection.blocks: [ContentBlock]` (paragraph/bulletList/numberedList/box/quote/code + caption/table placeholders), verified on all 3 real books; key finding: PDFKit font substitution loses mono/italic names on some books, so code detection has a size+punctuation fallback. Rendering + pacing (commit 50ca89f): amber-gutter list markers, faint parchment-inset box cards with tracked amber label headers, italic left-ruled quotes, verbatim mono code panels with no bionic bolding; boxes get a heading-style entry beat, code is pause-at-block-then-skip (playback-only — click/scrub/selection into code still work; `PacingTunables.skipCodeBlocks`). Legacy sections with empty blocks fall back to paragraph-splitting; **re-import required to see real structure**. Watch: quote cursor capsule can sit a hair off (frames measured non-italic).
 - [Prototype: checkpoint system for low-friction back-navigation](issues/19-checkpoint-back-navigation.md) — done pending taste pass: flat recency stack (depth 5, 24-word dedupe gap) over paragraph/section/chapter crossings, HOLD engagement, pause, scroll-grab, ≥24-word scrubs, note/resume jumps; left arrow + Back button walk back (animated landing, paused, matching 16), right arrow/Forward restores browser-history style; session-only by design. Deferred: idle-timeout drops; coarse anchors can be evicted by paragraph runs on long unattended reads (recorded tradeoff) (commit 3469b19).
 - [Prototype: make the library feel like a shelf, not a file list](issues/24-library-home-view.md) — done pending taste pass: the home screen was a stock `List` in system chrome ("it looks very boring", walkthrough 2026-07-25). Now a **cool** shelf (`LibraryPalette`, 218°) deliberately contrasting the warm reading page, so every warm thing on screen is a book; one continue-reading hero card over a quiet list, chapter-granular progress ("Chapter 4 of 11" — a percentage would be fake precision and word-accurate progress means flattening every book's blocks on the render path), hover-revealed delete (answers the walkthrough's "too loud?"), skeleton-shelf empty state, inline import card. Hero Continue passes `resumeAnswered` so ticket 16 doesn't ask the same question twice. Covers are hybrid: real page-1 cover captured **at import** (the PDF is unreachable after — only `sourceFileName` is kept) behind a *measured* gate — the first thresholds were reasoned and rejected 4 of 9 genuine covers, re-calibrated on 45 rendered pages to ink ≥ 0.22 + ≤ 60 words + spread ≥ 0.06, now 9/9; otherwise a warm generated panel with a subject icon from a keyword pass upgraded once per book by a `haiku` read of the wiki. Existing books can't be back-filled (generated covers until re-import); migration verified live against the real store (commit pending).
+- [Prototype: collections on the shelf](issues/54-library-collections.md) — **built and live-verified 2026-07-31.** Recursive Composite storage; books as leaves; root collections and subcollections; path-labelled safe moves; cycle rejection; content-preserving deletion; empty state; directional zoom and breadcrumbs. The real acceptance path `SWE` → `AOSA` → volume book was driven in the app, and imports now keep the collection from which they were started.
 - [Task: measure and fix the remaining scroll jank](issues/22-scroll-jank-measured.md) — done, **measured** (the first profiled ticket on this map): the jank was never our rendering. `xctrace` Time Profiler over a 20s scroll showed the main thread pegged at 82–99% with **81% of all samples inside SwiftUI's accessibility machinery** — a `.gesture` modifier re-derives accessibility attachments across every node beneath it on each view-graph update, and ColumnView's two gestures sat above ~400 windowed glyphs. Fixed by attaching the gestures to a childless `Color.clear` input plane (above the content, below the selection menu, same hit area and coordinates) and collapsing the content to one `.accessibilityElement(children: .ignore)`. Main-thread CPU 11,337ms → 3,238ms per 20s scroll (57% → 16% duty cycle), a11y share 81% → 4.9%; user confirms it's smooth. Ticket 21's invalidation work is why our own view code is 0.1% of the profile, but it was never the bottleneck. Tradeoff: the column is now one VoiceOver element (fog below).
 
 ## Open tickets
@@ -185,15 +188,75 @@ resolves to Basili's work, and 18 blocks mistyped as `quote` by ticket 32's pass
 wrong entry is worse than an honest miss. Volume is small and the ticket says so: 59 citation
 occurrences and 65 URLs in one 99K-word book, n=1.
 
-- [Task: citation keys are stealing the sentence's ink](issues/48-citation-words-typed.md) —
-  AFK, unblocked. Types citations and URLs, takes them out of the emphasis competition, ships
-  no UI. Goes first because 45 needs to know which words are citations.
+**Resolved 2026-07-30 and the thread changed shape.** The emphasis half was measured false —
+citations have never won a slot, so [ticket 48](issues/48-citation-words-typed.md) closed with
+no code and its typing half folded into 49, which is its only consumer. What the same
+measurement did find is that numerals take up to **47%** of a page's bold-whole ink, led by
+cross-references, which is now [ticket 53](issues/53-numerals-bold-whole.md).
+
 - [Prototype: the reference card — jump to the source, or open it](issues/49-reference-card.md)
-  — HITL, blocked by 44. Settled with the user: **web search or real URL** (not a Claude
+  — HITL, **unblocked**. Settled with the user: **web search or real URL** (not a Claude
   précis, not a shelf lookup); **bracketed keys and bare URLs** only; and a **fifth item in the
   selection menu**, so single-click keeps meaning "move the cursor" and no new gesture is
   invented. It is the **first outbound door in the app** — no `NSWorkspace.open`, `WKWebView`
-  or `Link` exists anywhere in `Freeloader/` today.
+  or `Link` exists anywhere in `Freeloader/` today. Now also owns the reference *typing*, and
+  starts with a problem 48 uncovered: **the shelf holds no book with a citation in it**, so a
+  fifth fixture book comes before the card.
+- [Prototype: how loud a number is allowed to be](issues/53-numerals-bold-whole.md) — HITL,
+  unblocked. Graduated from 48. Numerals are vetoed from the sentence competition and then
+  bolded whole anyway, so the treatment means "important word" about half the time and "there
+  is a number here" the other half. Sits directly on the user's own `10,000` call, which is why
+  it is a decision and not a fix.
+
+### Markdown books (added 2026-07-30)
+
+The user: *"importing markdown files, either from FS or from a github repository."* Split at
+the natural seam: a fetched repository is a folder of markdown once it is on disk, so one ticket
+owns what a pile of markdown files *means* as a book and the other owns only the fetch.
+
+The pitch writes itself against this map's own history: four tickets (06, 20, 32, 37) are
+damage control for a format that renders structure into ink and discards it, and markdown
+*declares* structure instead — headings, fences, quotes and lists all arrive labelled, and
+`ContentBlockKind` maps nearly 1:1 (markdown tables would be the `table` placeholder's first
+ever producer). The pipeline seam is exactly one struct wide: `importPDF` persists nothing but
+a `StructuredBook`, so this is a second producer, not a fork — and the repair estate must be
+kept *off* declared structure (`Book.structureRefinedAt`, stamped at import, is already the
+switch the gate speaks). The taste-heavy decision is the author's `**bold**` colliding with the
+bolding five tickets of emphasis machinery own; the GitHub half is the app's first inbound
+network door — no `URLSession` exists anywhere in `Freeloader/` today, and the shelf's drop
+target already receives dragged browser URLs and filters them away.
+
+- [Prototype: a markdown book — the second door into `StructuredBook`](issues/50-markdown-import.md)
+  — built and live-verified 2026-07-31. Shared source-neutral persistence seam; deterministic
+  file/folder parser; declared structure skips repair; per-format progress calibration; fixture
+  probe; file panel/drop/menu wired. Inline styling and link targets remain explicit fog.
+- [Prototype: a GitHub repository on the shelf](issues/51-github-repo-import.md) — blocked by
+  50. Zipball vs clone, public-vs-auth scope, the entry gesture, and what provenance a
+  repo-born book stores.
+
+### A book from a link (added 2026-07-30)
+
+The user: *"be able to import html via links"*, with https://aosabook.org/en/ as the
+reference — paste the index, crawl the chapter pages, shelve a book. Measured before filing:
+the site is 4 collections / 67 static chapter pages whose structure is *stated* (`<h2>` is a
+heading because it says so), and the codebase seam is the same one the markdown pair above
+found the same day — `(StructuredBook, Data?)`, everything after `.saving` already
+format-neutral — so this is a *third* producer, filed by a parallel session and wired behind
+ticket 50, which owns the seam refactor and the parser-dependency policy both would
+otherwise race. What it adds over markdown: the crawl (index → sub-pages, the app's first
+`URLSession` alongside ticket 51's), HTML-specific furniture (a banner div repeated on every
+page — the running-header rule one abstraction up), and 21 `<figure>`s per chapter in the
+first format that actually *has* its images. The depth mismatch is resolved through ticket
+54's recursive shelf collections: site → Library Collection, volume → Book, linked page →
+Chapter, page `<h2>` → BookSection. This keeps wiki and retention work chapter-sized while
+preserving the fact that all volumes belong to AOSA.
+
+- [Prototype: import a book from a web link](issues/52-html-import.md) — **built and
+  live-verified 2026-07-31.** A static same-host index becomes a collection, each volume a
+  book, each linked page a chapter, and each `<h2>` a section. The AOSA-shaped fixture and
+  probe cover duplicate author/buy/off-host links, semantic blocks, direct article imports,
+  nested persistence, and duplicate rejection. The shelf link prompt and batch preparation
+  path work live. Figure captions ship; image bytes and JavaScript sites stay fog.
 
 ## Not yet specified
 
@@ -270,6 +333,8 @@ occurrences and 65 URLs in one 99K-word book, n=1.
 - Emphasis on a re-read — a chapter the reader already knows might want *less* emphasis, not the same (ticket 26 decision 6, not cheap: needs per-chapter read counts and a cache key that changes under the reader).
 - A larger frequency table (30–50k) — **demoted 2026-07-26 by ticket 26's second revision.** It was briefly load-bearing (binary emphasis had turned the 6k table's coverage gaps into the entire signal), but the fix landed elsewhere: emphasis no longer trusts rarity for words the table cannot resolve, and keyness carries the meaning signal instead. A bigger table would now only sharpen a secondary input — and the measured reason is blunter than that: `programming` and `ways` are equally rare, so *no* frequency table separates them. Still open as a nicety (better rarity for the words keyness cannot see, e.g. a word used once), still a scope decision (size, licensing, whether it re-opens ticket 25's measured calm), and now also blocked offline — fetching Norvig's `count_1w.txt` returns an error page from this machine.
 - Emphasis outside English — tickets 25/26 are English-first by construction (a 6k English frequency table, an embedded English function-word set, locale-dependent hyphenation). The stated bar is graceful degradation to today's character-count behaviour, not correctness. What a non-English book should actually get is undecided, and can't be until someone reads one.
+- **A real book on the shelf again** — surfaced by [ticket 48](issues/48-citation-words-typed.md) rather than decided by it. The library turned over between 2026-07-27 and 2026-07-30: *The Pragmatic Programmer* and *Hands-On ML*, the books every emphasis measurement on this map was calibrated against (tickets 25, 26, 43, 48's own premise), are gone and their PDFs are not on this machine. What remains is four **generated** fixtures built to exercise the extractor, plus a QA fixture. That is the right corpus for import work and the wrong one for taste work: keyness reads each fixture's subject correctly, but 48's numeral share swings 15.4% → 47.3% across them purely on how numeral-dense the synthetic prose is, and there is no longer any way to ask what a trade book does. Nothing is blocked — but every emphasis number quoted from here on is n=4, all synthetic, and the map should say so until a real book is back.
+- How long a token that is not a word may bold — [ticket 48](issues/48-citation-words-typed.md) measured that a URL is correctly excluded from the *highlight* competition and then noticed the other end: ticket 04's flat prefix gives `https://example.org/docs/style.html` a **15-character** bold run, because the rule is 40% of a long token and nothing tells it the token is not a word. Same shape as the `10,000` report — a bionic anchor predicts the rest of a word, and `https://exampl` predicts nothing — but with one URL in the whole corpus nobody has seen it on a page. Wants the same answer as [ticket 53](issues/53-numerals-bold-whole.md) and probably wants answering with it.
 - A global default reading mode, with per-book override — ticket 29 made emphasis mode per-book (comparison is only meaningful within one book's prose, and it follows `fontSize`). Nobody has yet wanted a second book to disagree, so whether a global default is worth the machinery can't be judged until someone imports a novel and a textbook and resents setting it twice.
 - A settings surface at all — ticket 29 persisted the first real preference on `ReadingPosition` and deliberately stopped short of building a `Settings` scene. Meanwhile `ClaudeService`'s error string tells the user to "set its path in Settings", a screen that does not exist, and `ClaudeBinaryPath` has no UI. Whether these converge into one settings surface is unclear until 29 picks its store.
 - Discussion/notes surfaces at scale — token streaming in the modal (`--output-format stream-json`), fuzzy re-anchoring of notes on re-import (anchoredText is stored for this), overlapping-note underline rendering. *(The **history** half of "popover vs sidebar" graduated into [ticket 41](issues/41-discussion-sidebar.md), which answers it for all four Claude kinds. Notes were deliberately left out of that ticket — see the next entry — so the notes list is still a popover, and now a popover sitting beside a sidebar that does the same job for a different kind of thing.)*
@@ -281,7 +346,7 @@ occurrences and 65 URLs in one 99K-word book, n=1.
 - Whether the fixed ~3.4s CLI floor is worth engineering around at all — ticket 44 measured that a bare `claude -p` round trip costs 3.4s before any model work, still reading ~15K cached preamble tokens despite `--system-prompt` replacing the coding preamble. That floor is now the dominant term in every interactive lane (it is a third of a 10s grade and most of a Define), and it is *per call*, which is what killed the two-phase prewarm. Nothing in the app can remove it — it is the CLI's own startup — so the open question is whether a persistent `claude` process, an `--input-format stream-json` long-lived session, or simply accepting it is the answer. Not worth opening until something else needs the seconds.
 - App Sandbox / distribution story — spawning the `claude` CLI likely conflicts with the App Sandbox; fine unsandboxed for a dev prototype, but signing/notarization/App Store needs a real answer later.
 - iCloud sync of positions/notes/threads across devices.
-- Handling figures, tables, and images lost in reflow (possible original-PDF side view); multi-column PDFs (reading order interleaves) likewise unhandled.
+- Handling figures, tables, and images lost in reflow (possible original-PDF side view); multi-column PDFs (reading order interleaves) likewise unhandled. **Narrowed for HTML by [ticket 52](issues/52-html-import.md):** there the image bytes are one `<img src>` fetch away and `<figcaption>` → `caption` is the ticket's down payment, so what stays fog on that side is a rendered image *block* (a new kind, external storage, a layout treatment) — while for PDFs even the bytes remain out of reach.
 - Accessibility of the reading surface — ticket 22 made the column a single labelled element (the per-word tree cost 81% of scroll CPU and read as disconnected fragments anyway), so there is no spoken-reading support. A real answer probably means an explicit VoiceOver representation of the *current* line/paragraph rather than the whole column, and would need to survive the same profiler bar.
 - The invisible-but-draggable scrollbar — ticket 22's trace caught the reading ScrollView being driven by `NSScroller trackKnob:` despite `.scrollIndicators(.hidden)`, so a drag near the right edge grabs a scroller nobody can see. Decide whether the reading surface should expose a scrollbar at all (progress hairline already carries position) or make the hidden one non-interactive.
 
@@ -301,6 +366,33 @@ occurrences and 65 URLs in one 99K-word book, n=1.
   surviving fog about what the bottom-bar number promises — but they will want answering
   together, since doubling a figure that is already beats-per-minute rather than
   words-per-minute doubles the over-promise too.
+
+- Keeping a repo-born book in sync with its source — [ticket 51](issues/51-github-repo-import.md)
+  stores provenance (URL, ref, fetch date) and deliberately promises nothing with it. A book
+  whose upstream moves is a re-import, and re-import is where the existing fuzzy-re-anchoring
+  fog lives (`anchoredText` is stored for exactly this); positions, notes, threads and the wiki
+  all anchor to a structure the upstream is free to rewrite. Can't be judged until someone has
+  read a repo book long enough for its upstream to change under them. ([Ticket
+  52](issues/52-html-import.md)'s web-born books land in the same fog through the same
+  provenance field — its decision 7.)
+- What an HTML book cannot say yet — [ticket 52](issues/52-html-import.md) keeps MathJax
+  `$…$` spans as literal text, has nowhere to put per-chapter authors (`Book.author` is one
+  string; aosabook credits every chapter separately), and draws its generality line at
+  static same-host HTML — JS-rendered sites and "import any web article" are a different
+  product, not a missing feature. Each is recorded in import diagnostics rather than solved;
+  none is sharp enough to ticket until an imported book makes one hurt.
+- Markdown link targets — [ticket 50](issues/50-markdown-import.md) can only keep a
+  `[text](url)`'s text (blocks store plain strings), and dropping the URL discards exactly what
+  [ticket 49](issues/49-reference-card.md)'s Source door wants. Whether links survive import
+  (a role like ticket 48's, a side table, or nothing) depends on how 50 settles inline markup
+  and on 49's card actually shipping — sharp enough to ticket only after both.
+- A fourth format — EPUB, plain `.txt`. Tickets 50 and 52 turn `StructuredBook` into a seam
+  with three producers (HTML graduated out of this entry into
+  [ticket 52](issues/52-html-import.md) the day it was written), which makes each next one
+  cheaper — EPUB in particular is "a zip of HTML plus a declared spine", so 52's tag-to-block
+  mapping would carry most of it. Whether the shelf should say which format a book came from
+  becomes a question the moment two formats can produce the same title. Wanted only when
+  someone holds a book the existing doors can't take.
 
 ## Out of scope
 

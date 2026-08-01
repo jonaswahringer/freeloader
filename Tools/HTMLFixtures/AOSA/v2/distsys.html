@@ -1,0 +1,17 @@
+<!doctype html>
+<html><body>
+  <h1>AOSA Volume 2<br>Scalable Web Architecture and Distributed Systems</h1>
+  <p class="author">Kate Matsudaira</p>
+  <div class="promo"><p>If you enjoy these books, buy another copy.</p></div>
+  <p>Distributed systems make one promise: a request can cross a boundary.</p>
+  <h2>1.1. Principles</h2>
+  <p>Keep the failure boundary visible.</p>
+  <h3>Latency</h3>
+  <blockquote><p>Measure the whole request, not only the server.</p></blockquote>
+  <ul><li>Cache stable results.</li><li>Bound each retry.</li></ul>
+  <ol><li>Observe.</li><li>Repair.</li></ol>
+  <pre>let retries = 3
+await request()</pre>
+  <figure><img src="diagram.png" alt="A request diagram"><figcaption>Figure 1. A request crosses one boundary.</figcaption></figure>
+  <table><tr><th>Layer</th><th>Duty</th></tr><tr><td>Edge</td><td>Route</td></tr></table>
+</body></html>

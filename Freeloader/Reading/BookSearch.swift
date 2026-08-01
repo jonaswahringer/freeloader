@@ -425,6 +425,39 @@ final class BookSearchController {
     private(set) var generation = 0
     /// The hit the reader last landed on, so the list can show where they are.
     var landedHitID: Int?
+    /// The hit ↑/↓, Return and ⌘G act on — the list's own cursor, distinct
+    /// from `landedHitID`, which records where the PAGE is.
+    ///
+    /// The two are deliberately separate: moving the highlight with ↑/↓ is
+    /// meant to be free, so a reader can look down the list without the column
+    /// jumping under them on every press, and the difference between "the row I
+    /// am considering" and "the match I am reading" is exactly the difference
+    /// the search panel could not express before. Return, a click or ⌘G is what
+    /// collapses the two.
+    ///
+    /// An index rather than an ID because the only questions ever asked of it
+    /// are "which is next" and "how far down am I" — both of which an ID would
+    /// have to search the list to answer, once per keystroke.
+    var selectedHitIndex = 0
+
+    /// The hit `selectedHitIndex` points at, bounds-checked here so no caller
+    /// has to: a stale index outlives a result set by exactly as long as it
+    /// takes SwiftUI to re-render.
+    var selectedHit: SearchHit? {
+        results.hits.indices.contains(selectedHitIndex)
+            ? results.hits[selectedHitIndex] : nil
+    }
+
+    /// Walk the list. Clamps rather than wraps — falling off the end of 57
+    /// matches and silently reappearing at match 1 is disorienting in a list
+    /// the reader is reading top-down, and the panel already shows "3 of 57" so
+    /// the end is visible before it is reached.
+    func moveSelection(by delta: Int) {
+        guard !results.hits.isEmpty else { return }
+        selectedHitIndex = min(
+            max(selectedHitIndex + delta, 0), results.hits.count - 1
+        )
+    }
 
     private(set) var indexedChapters = 0
     private(set) var totalChapters = 0
@@ -479,6 +512,9 @@ final class BookSearchController {
         results = found
         generation += 1
         landedHitID = nil
+        // A new result set is a new list; carrying the old row number into it
+        // would point at an unrelated match.
+        selectedHitIndex = 0
     }
 
     /// This chapter's hits, for the page's highlight wash.

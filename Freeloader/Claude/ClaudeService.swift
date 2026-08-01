@@ -29,25 +29,59 @@ enum ClaudeError: LocalizedError {
     case processFailed(exitCode: Int32, stderr: String)
     case timedOut
 
+    /// A failure that reaches a reading surface is TWO strings, not one: the
+    /// sentence the reader is owed, and a technical tail that only helps
+    /// whoever is debugging. `errorDescription` still carries both — the
+    /// metrics log and `String(describing:)` want the whole thing, and a
+    /// truncated stderr that never reaches anyone is a bug report thrown away
+    /// — but the two halves are separated by a BLANK LINE, and that seam is
+    /// what `ClaudeFailure` splits on so cards can print the first part and
+    /// fold the second behind "Details". Anything with no blank line is all
+    /// summary, which is the right default for the short cases below.
     var errorDescription: String? {
         switch self {
         case .unavailable(.binaryNotFound):
-            return "The Claude CLI was not found. Install Claude Code (brew install --cask claude-code) or set its path in Settings."
+            // No Settings clause: this app has no settings surface, and
+            // pointing at one is worse than saying nothing. The command is in
+            // the sentence AND on a copy button (the reader can't type into a
+            // modal), so the dead end is a dead end no longer.
+            return "Claude Code isn’t installed on this Mac yet. Install it with \(ClaudeService.installCommand), then try again."
         case .unavailable(.unavailableOnPlatform):
             return "Claude features need the Mac app for now."
         case .unavailable:
             return "Claude is unavailable."
         case .notLoggedIn:
-            return "Claude Code is not logged in. Run `claude` once in Terminal and sign in."
+            return "Claude Code isn’t signed in. Run `claude` once in Terminal, sign in, and try again."
         case .maxTurnsExceeded:
             return "Claude ran out of turns before finishing."
         case .malformedResponse(let detail):
-            return "Unexpected response from Claude: \(detail)"
+            return "Claude’s reply didn’t arrive in one piece.\n\n\(detail)"
         case .processFailed(let code, let stderr):
-            return "Claude exited with code \(code). \(stderr.prefix(300))"
+            return "Claude stopped before it could answer.\n\nExited with code \(code). \(stderr.prefix(300))"
         case .timedOut:
             return "Claude took too long and was stopped."
         }
+    }
+}
+
+/// A failure as a reader meets it: one plain sentence, and the technical rest
+/// kept reachable rather than kept out of sight.
+///
+/// It is built from the ALREADY-RENDERED description rather than from the
+/// error, because the three controllers behind the cards store their failure
+/// as a `String` in their phase enum — the split has to survive that
+/// flattening, which is why `ClaudeError.errorDescription` puts the seam in
+/// the text itself.
+struct ClaudeFailure: Equatable, Sendable {
+    let summary: String
+    let detail: String?
+
+    init(rendered message: String) {
+        let parts = message.components(separatedBy: "\n\n")
+        summary = parts[0]
+        let rest = parts.dropFirst().joined(separator: "\n\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        detail = rest.isEmpty ? nil : rest
     }
 }
 
@@ -86,12 +120,24 @@ struct ClaudeRequest: Sendable {
     var resumeSessionID: String?
     /// JSON schema string; when set the reply carries `structuredOutput`.
     var jsonSchema: String?
-    var timeout: TimeInterval = 300
+    /// Wall-clock ceiling on the call, defaulted FROM THE LANE rather than to
+    /// one number: five minutes is a sane background budget and an absurd
+    /// thing to ask a reader to sit through watching three dots. An
+    /// interactive call that hasn't answered in a minute and a half is not
+    /// going to; failing there gets the reader a retry button instead of a
+    /// spinner they can only escape by closing the panel.
+    var timeout: TimeInterval
 
     init(lane: ClaudeLane, prompt: String) {
         self.lane = lane
         self.prompt = prompt
+        self.timeout = lane.priority == .interactive
+            ? Self.interactiveTimeout
+            : Self.backgroundTimeout
     }
+
+    static let interactiveTimeout: TimeInterval = 90
+    static let backgroundTimeout: TimeInterval = 300
 }
 
 final class ClaudeService: Sendable {
@@ -99,6 +145,11 @@ final class ClaudeService: Sendable {
 
     /// UserDefaults override for the binary path (escape hatch for exotic installs).
     static let binaryPathDefaultsKey = "ClaudeBinaryPath"
+
+    /// The one line that turns "Claude isn't installed" from a wall into an
+    /// errand. Lives here so the error copy and the copy-to-clipboard button
+    /// can never disagree about what the reader is being told to run.
+    static let installCommand = "brew install --cask claude-code"
 
     private static let binaryCandidates = [
         "/opt/homebrew/bin/claude",
