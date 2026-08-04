@@ -124,30 +124,80 @@
     .variant-a .past { color: #b4a899; }
     .variant-a .future { color: #d4c7b6; }
 
-    /* B — a three-word phrase on one horizon, with context peeling sideways. */
-    .variant-b .horizon {
+    /* B — a real text block whose active word stays pinned to the centre. */
+    .variant-b .focus-block {
       position: absolute;
       top: var(--focus-y);
+      left: 50%;
+      width: min(1120px, 90vw);
+      height: 430px;
+      transform: translate(-50%, -50%);
+      mask-image: linear-gradient(90deg, transparent 0%, black 9%, black 91%, transparent 100%);
+    }
+
+    .variant-b .context-line {
+      position: absolute;
       left: 0;
-      width: 100%;
-      height: 130px;
-      transform: translateY(-50%);
+      right: 0;
+      top: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      color: #c9bcac;
+      font: clamp(20px, 2vw, 29px)/1.2 ui-serif, Georgia, "New York", serif;
+      white-space: nowrap;
+      transition: transform 220ms cubic-bezier(.2,.72,.2,1), opacity 180ms ease, filter 180ms ease;
+      will-change: transform, opacity, filter;
+    }
+
+    .variant-b .past-line { color: #a99d8f; }
+    .variant-b .future-line { color: #d2c5b4; }
+
+    .variant-b .line-copy,
+    .variant-b .line-half {
+      display: flex;
+      align-items: baseline;
+      gap: .58em;
+      min-width: 0;
+    }
+
+    .variant-b .focus-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      gap: .56em;
+      overflow: visible;
+    }
+
+    .variant-b .line-half.before {
+      justify-content: flex-end;
+      mask-image: linear-gradient(90deg, transparent 0%, black 34%, black 100%);
+    }
+
+    .variant-b .line-half.after {
+      justify-content: flex-start;
+      mask-image: linear-gradient(90deg, black 0%, black 66%, transparent 100%);
     }
 
     .variant-b .token {
-      top: 50%;
-      font-size: clamp(22px, 2.5vw, 34px);
-      transform: translate(-50%, -50%);
+      position: static;
+      display: inline-block;
+      flex: none;
+      transform: none;
+      font: inherit;
     }
 
     .variant-b .token.current {
-      font-size: clamp(40px, 4.7vw, 62px);
+      align-self: center;
+      padding: 0 .04em .08em;
+      color: var(--ink);
+      font-size: clamp(42px, 5vw, 66px);
+      line-height: .95;
+      transform: translateY(-.02em) scale(1.02);
     }
 
     .variant-b .phrase-neighbor {
-      color: #e0d3c2;
-      filter: blur(.25px) !important;
-      opacity: .78 !important;
+      color: #d8cbbb;
     }
 
     /* C — a page remains as atmosphere while a single word detaches from it. */
@@ -294,7 +344,7 @@
     const words = copy.match(/\S+/g);
     const variants = {
       A: "A — Vertical memory trail",
-      B: "B — Horizontal phrase horizon",
+      B: "B — Centered context block",
       C: "C — Page fog + detached word"
     };
 
@@ -349,23 +399,69 @@
 
     function renderHorizon() {
       stage.className = "reader-stage variant-b";
-      const horizon = document.createElement("div");
-      horizon.className = "horizon";
-      stage.appendChild(horizon);
-      for (let delta = -25; delta <= 25; delta++) {
-        const wordIndex = index + delta;
-        if (wordIndex < 0 || wordIndex >= words.length) continue;
+      const block = document.createElement("div");
+      block.className = "focus-block";
+      stage.appendChild(block);
+
+      const wordsPerOuterLine = 8;
+      const wordsBesideFocus = 4;
+      const lineStep = Math.min(66, innerHeight / 12.5);
+
+      function makeToken(wordIndex, delta, soften = true) {
         const token = document.createElement("span");
         const phraseNeighbor = Math.abs(delta) === 1 ? " phrase-neighbor" : "";
         token.className = `token ${delta === 0 ? "current" : ""}${phraseNeighbor}`;
         token.textContent = words[wordIndex];
-        token.style.left = `calc(50% + ${delta * 88}px)`;
-        if (Math.abs(delta) > 1) {
-          token.style.opacity = edgeOpacity(delta);
-          token.style.filter = `blur(${blurFor(delta)}px)`;
-          token.style.textShadow = `${delta < 0 ? -8 : 8}px 7px ${10 + Math.abs(delta)}px rgba(0,0,0,.84)`;
+        if (delta !== 0 && soften) {
+          const distance = Math.abs(delta);
+          token.style.opacity = Math.max(.14, .76 - distance * .1);
+          token.style.filter = `blur(${Math.min(4.8, .65 + distance * .48)}px)`;
+          token.style.textShadow = `0 5px ${9 + distance * 2}px rgba(0,0,0,.76)`;
         }
-        horizon.appendChild(token);
+        return token;
+      }
+
+      for (let row = -3; row <= 3; row++) {
+        const line = document.createElement("div");
+        line.className = `context-line ${row < 0 ? "past-line" : row > 0 ? "future-line" : "focus-line"}`;
+        line.style.transform = `translateY(calc(-50% + ${row * lineStep}px))`;
+
+        if (row === 0) {
+          const before = document.createElement("div");
+          before.className = "line-half before";
+          for (let wordIndex = Math.max(0, index - wordsBesideFocus); wordIndex < index; wordIndex++) {
+            before.appendChild(makeToken(wordIndex, wordIndex - index));
+          }
+          line.appendChild(before);
+          line.appendChild(makeToken(index, 0));
+          const after = document.createElement("div");
+          after.className = "line-half after";
+          for (let wordIndex = index + 1; wordIndex <= Math.min(words.length - 1, index + wordsBesideFocus); wordIndex++) {
+            after.appendChild(makeToken(wordIndex, wordIndex - index));
+          }
+          line.appendChild(after);
+        } else {
+          const depth = Math.abs(row);
+          const run = document.createElement("div");
+          run.className = "line-copy";
+          let start;
+          let end;
+          if (row < 0) {
+            end = index - wordsBesideFocus - 1 - (depth - 1) * wordsPerOuterLine;
+            start = end - wordsPerOuterLine + 1;
+          } else {
+            start = index + wordsBesideFocus + 1 + (depth - 1) * wordsPerOuterLine;
+            end = start + wordsPerOuterLine - 1;
+          }
+          for (let wordIndex = Math.max(0, start); wordIndex <= Math.min(words.length - 1, end); wordIndex++) {
+            run.appendChild(makeToken(wordIndex, wordIndex - index, false));
+          }
+          line.appendChild(run);
+          line.style.opacity = [0, .44, .18, .035][depth];
+          line.style.filter = `blur(${1.1 + depth * 2.15}px)`;
+          line.style.textShadow = `0 ${row < 0 ? -8 : 8}px ${14 + depth * 8}px rgba(0,0,0,.88)`;
+        }
+        block.appendChild(line);
       }
       addGuide();
     }
