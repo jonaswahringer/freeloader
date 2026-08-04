@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The preview reader's one library control, and the whole of its interface.
 ///
@@ -115,9 +116,14 @@ struct PreviewShelfButton: View {
 private struct PreviewShelving: ViewModifier {
     @Binding var phase: PreviewShelfButton.Phase
     let shelvings: Int
+    /// The kind of file this book came from, when it is one the app can claim
+    /// as a default. Nil for a shelf book, a folder book, or any format not in
+    /// `Info.plist` — all three of which mean the offer never arises.
+    let claimableType: UTType?
     let discard: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offer: DefaultReaderOfferPhase = .idle
 
     func body(content: Content) -> some View {
         content
@@ -128,6 +134,10 @@ private struct PreviewShelving: ViewModifier {
             .navigationBarBackButtonHidden(phase != .none)
             .sensoryFeedback(.success, trigger: shelvings)
             .onDisappear(perform: discard)
+            // An inset, not an overlay: the bar asks about the reader's *system*
+            // while they are trying to read a book, so the least it can do is
+            // not stand on the book. Same reasoning as ticket 33's search panel.
+            .safeAreaInset(edge: .top, spacing: 0) { defaultBar }
             .task(id: phase) {
                 guard phase == .confirming else { return }
                 try? await Task.sleep(for: PreviewShelfTunables.confirmationHold)
@@ -138,17 +148,103 @@ private struct PreviewShelving: ViewModifier {
                     phase = .filed
                 }
             }
+            .task(id: offerKey) { await runOffer() }
     }
 
+    @ViewBuilder
+    private var defaultBar: some View {
+        if offer != .idle, let claimableType {
+            DefaultReaderBar(
+                type: claimableType,
+                phase: offer,
+                claim: claim,
+                decline: decline
+            )
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// Keyed on BOTH phases, so every state the offer can reach gets its own
+    /// run of `runOffer` — the confirmation's timed exit is the one that needs
+    /// it, since nothing about the shelf phase changes when the reader presses
+    /// Set Default. Each pass either advances the offer or falls out through a
+    /// guard, so re-running on its own result settles rather than loops.
+    private struct OfferKey: Equatable {
+        let shelf: PreviewShelfButton.Phase
+        let offer: DefaultReaderOfferPhase
+    }
+
+    private var offerKey: OfferKey { OfferKey(shelf: phase, offer: offer) }
+
+    private func runOffer() async {
+        switch offer {
+        case .idle:
+            // Every reason not to ask, in one place. A shelf book (`.none`)
+            // never asks at all — the question is about files arriving from
+            // outside, and a reader who opened this from their own shelf did
+            // not arrive from outside.
+            guard phase != .none,
+                  let claimableType,
+                  !DefaultReaderRole.isDefault(for: claimableType),
+                  !DefaultReaderRole.wasDeclined(claimableType) else { return }
+            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                offer = .offering
+            }
+        case .claimed:
+            try? await Task.sleep(for: DefaultReaderTunables.confirmationHold)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                offer = .idle
+            }
+        case .offering:
+            break
+        }
+    }
+
+    private func claim() {
+        guard let claimableType else { return }
+        Task { @MainActor in
+            do {
+                try await DefaultReaderRole.claim(claimableType)
+                withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                    offer = .claimed
+                }
+            } catch {
+                // The system refused — a managed Mac, or another app holding
+                // the role. Nothing to report: the reader asked for a
+                // convenience, not an operation, and an error dialog over a
+                // book they have not decided to keep would cost more than the
+                // setting is worth. The bar simply leaves, and Finder's own
+                // Get Info panel remains the way to do this deliberately.
+                withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                    offer = .idle
+                }
+            }
+        }
+    }
+
+    private func decline() {
+        guard let claimableType else { return }
+        DefaultReaderRole.recordDecline(claimableType)
+        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+            offer = .idle
+        }
+    }
 }
 
 extension View {
     func previewShelving(
         phase: Binding<PreviewShelfButton.Phase>,
         shelvings: Int,
+        claimableType: UTType?,
         discard: @escaping () -> Void
     ) -> some View {
-        modifier(PreviewShelving(phase: phase, shelvings: shelvings, discard: discard))
+        modifier(PreviewShelving(
+            phase: phase,
+            shelvings: shelvings,
+            claimableType: claimableType,
+            discard: discard
+        ))
     }
 }
 
