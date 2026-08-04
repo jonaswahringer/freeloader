@@ -65,6 +65,7 @@ enum MarkdownImporter {
     static func importMarkdown(
         at url: URL,
         into context: ModelContext,
+        isPreview: Bool = false,
         report: @escaping @Sendable (PreparationStage) -> Void = { _ in }
     ) async throws -> Book {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -89,6 +90,7 @@ enum MarkdownImporter {
             structured,
             sourceFileName: url.lastPathComponent,
             structureIsDeclared: true,
+            isPreview: isPreview,
             into: context
         )
     }

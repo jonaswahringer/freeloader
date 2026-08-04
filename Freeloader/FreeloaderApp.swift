@@ -1,8 +1,28 @@
 import SwiftUI
 import SwiftData
+#if os(macOS)
+import AppKit
+
+/// The only thing this delegate exists for: catching a file Finder opened.
+///
+/// SwiftUI's `onOpenURL` covers custom schemes and universal links, but a
+/// document opened from the Finder arrives through the AppKit delegate, and
+/// there is no scene-level equivalent for an app that isn't a `DocumentGroup`.
+/// Freeloader isn't one — a book is imported into a library, not edited and
+/// saved back — so the adaptor is the seam, and it does nothing but forward.
+final class FreeloaderAppDelegate: NSObject, NSApplicationDelegate {
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { FileOpenRequests.shared.offer(urls) }
+    }
+}
+#endif
 
 @main
 struct FreeloaderApp: App {
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(FreeloaderAppDelegate.self) private var appDelegate
+    #endif
+
     /// The store, and whether opening it on disk actually worked.
     ///
     /// This used to be a `fatalError`. On a schema the app is still growing —

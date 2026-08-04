@@ -12,6 +12,7 @@ enum StructuredBookPersistence {
         sourceFileName: String,
         coverImageData: Data? = nil,
         structureIsDeclared: Bool = false,
+        isPreview: Bool = false,
         into context: ModelContext
     ) throws -> Book {
         let book = Book(
@@ -20,6 +21,12 @@ enum StructuredBookPersistence {
             sourceFileName: sourceFileName,
             coverImageData: coverImageData
         )
+        // Set BEFORE the insert, not corrected after the save. The shelf's
+        // `@Query` refreshes off the save notification, so a book that is
+        // briefly un-flagged is a book that briefly appears on the shelf and
+        // then vanishes — a flash the reader has no way to read as anything but
+        // a glitch.
+        book.isPreview = isPreview
         // Markdown arrives with the hierarchy it declares. `structureRefinedAt`
         // is the existing "do not repair this book" gate, so using it here
         // avoids a source-format flag that every downstream consumer would

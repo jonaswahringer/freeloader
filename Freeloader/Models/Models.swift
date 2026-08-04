@@ -31,6 +31,20 @@ final class Book {
     /// or nil if it never has. Optional so existing stores migrate; the pass
     /// runs once per book and this is what stops it re-running every launch.
     var structureRefinedAt: Date?
+    /// True while the book is only being *previewed* — opened from Finder and
+    /// read in full, but not yet on the shelf.
+    ///
+    /// A flag rather than a separate store, because a preview is a real book in
+    /// every way that matters to reading: it wants the same chapters, the same
+    /// warm typesetting, the same reading position. The only thing it lacks is
+    /// the reader's decision to keep it, and that decision is one boolean and a
+    /// `save()` away. Defaulted so existing stores migrate lightly.
+    ///
+    /// Everything that treats the library as the set of books the reader owns
+    /// filters on this: the shelf's `@Query`, and the wiki/subject/structure
+    /// lanes, which must not spend minutes of Claude on a file that may be shut
+    /// in thirty seconds.
+    var isPreview: Bool = false
     /// The collection that contains this book, if any. Nil is intentional: a
     /// book may live at the library root, and deleting a collection returns its
     /// books to that root rather than deleting reading history with the folder.

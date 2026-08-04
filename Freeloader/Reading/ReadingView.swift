@@ -218,6 +218,7 @@ struct ReadingView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
 
     /// Seeded per book in `init` — see the note there.
     @State private var fontSize: CGFloat
@@ -365,6 +366,19 @@ struct ReadingView: View {
     /// each other).
     @State private var pendingSearchJump: SearchLanding?
 
+    // Preview reading. A book opened from Finder is read in full but is not on
+    // the shelf until the reader says so — see `PreviewShelfButton`.
+    /// Where this reader stands with the shelf. Seeded in `init` from the
+    /// book's own flag and then owned by this view, because the two diverge on
+    /// purpose: the instant `+` is pressed the book stops being a preview, but
+    /// the control still owes the reader its receipt before it becomes the way
+    /// back. `.none` for every book that arrived from the shelf in the first
+    /// place, and it is what gates the whole feature out of the normal path.
+    @State private var shelving: PreviewShelfButton.Phase
+    /// Bumped when a preview is filed, for the same reason `noteSaves` exists:
+    /// a trigger `sensoryFeedback` can watch.
+    @State private var shelvings = 0
+
     var book: Book?
 
     /// Ticket 27: the type size is seeded HERE rather than in `restore()`,
@@ -379,6 +393,12 @@ struct ReadingView: View {
         self.resumeAnswered = resumeAnswered
         _fontSize = State(initialValue: ReadingTypeTunables.size(for: book))
         _readingMode = State(initialValue: ReadingTypeTunables.mode(for: book))
+        // Read once, at construction, and deliberately never re-derived from
+        // the model afterwards: `addToLibrary` clears `isPreview` immediately
+        // so nothing downstream treats the book as provisional for a moment
+        // longer than it is, which would make a live-derived phase snap past
+        // its own confirmation.
+        _shelving = State(initialValue: book?.isPreview == true ? .offer : .none)
     }
 
     /// Ticket 24: the shelf's hero card already asked "continue?" and the
@@ -533,14 +553,12 @@ struct ReadingView: View {
         .overlay { retentionOverlay }
         .sensoryFeedback(.success, trigger: noteSaves)
         .preferredColorScheme(.dark)
-        .toolbar {
-            if book != nil {
-                chapterMenu
-                searchButton
-                notesButton
-                historyButton
-            }
-        }
+        .previewShelving(
+            phase: $shelving,
+            shelvings: shelvings,
+            discard: discardPreviewIfUnkept
+        )
+        .toolbar { readerToolbar }
         // The menu bar's half of the keyboard map (see `AppCommands.swift`).
         // Published as a FOCUSED SCENE value rather than through a shared
         // observable so a second window reading a second book publishes its
@@ -2581,6 +2599,74 @@ extension ReadingView {
 
     /// Also the iPad answer: there is no ⌘F on a touch keyboard, so Find sits
     /// in the toolbar beside the chapter, notes and history controls.
+    /// Hoisted out of `body` for the reason `hiddenShortcuts` already documents:
+    /// that expression sits at the type-checker's limit, and the two `if`
+    /// branches here were enough to tip it past "unable to type-check in
+    /// reasonable time". A named `ToolbarContent` costs nothing and type-checks
+    /// on its own.
+    @ToolbarContentBuilder
+    var readerToolbar: some ToolbarContent {
+        if shelving != .none {
+            shelfControl
+        }
+        if book != nil {
+            chapterMenu
+            searchButton
+            notesButton
+            historyButton
+        }
+    }
+
+    /// Leading slot, so it lands exactly where the back chevron it replaces
+    /// would have — the reader's hand goes to the same corner either way.
+    var shelfControl: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            PreviewShelfButton(
+                phase: shelving,
+                add: addToLibrary,
+                back: { dismiss() }
+            )
+        }
+    }
+
+    /// Files the previewed book on the shelf, and starts everything the shelf
+    /// starts for an import.
+    ///
+    /// Those three lanes were deliberately never started for the preview: they
+    /// run for minutes and spend real model calls, and a file the reader shuts
+    /// after two pages should cost none of it. This is the moment that stops
+    /// being a gamble — so it is also the moment they belong, and starting them
+    /// here keeps a kept preview indistinguishable from an imported book
+    /// afterwards, which is the only outcome that leaves the rest of the app
+    /// free to never know the difference.
+    private func addToLibrary() {
+        guard let book, book.isPreview else { return }
+        book.isPreview = false
+        // Its place in the shelf's ordering is *now*, not whenever preparation
+        // happened to persist it — this is when the reader acquired it.
+        book.addedAt = .now
+        try? modelContext.save()
+        shelvings += 1
+        withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+            shelving = .confirming
+        }
+        WikiGenerator.shared.ensureWiki(for: book)
+        SubjectClassifier.shared.ensureSubject(for: book)
+        StructureRefiner.shared.ensureStructure(for: book)
+    }
+
+    /// A preview the reader left without keeping leaves nothing behind.
+    ///
+    /// Silent and unconfirmed on purpose: nothing was invested. They never
+    /// filed it, and the file they opened is still sitting wherever it was —
+    /// asking "are you sure?" would treat closing a preview as a loss, when it
+    /// is the ordinary half of what a preview is for.
+    private func discardPreviewIfUnkept() {
+        guard let book, book.isPreview else { return }
+        modelContext.delete(book)
+        try? modelContext.save()
+    }
+
     var searchButton: some ToolbarContent {
         ToolbarItem {
             Button(action: focusSearch) {
@@ -2689,10 +2775,17 @@ extension ReadingView {
     /// and two live Escape bindings in one window is a coin toss, not a
     /// feature. Search never collides the same way — the two panels share one
     /// slot and cannot both be open.
+    ///
+    /// The outermost layer it can put back is an unkept preview, and that is
+    /// the one case where Escape leaves the reading view entirely. It has to
+    /// be: a preview hides the back chevron and offers `+` in its place, so
+    /// without this the only way out of a file the reader has decided against
+    /// is closing the window. "Put back the most recent layer" simply reaches
+    /// one layer further when the page itself is the provisional thing.
     var hasDismissibleLayer: Bool {
         guard !showRecord else { return false }
         return showPaceControls || showTypeControls || selection != nil
-            || selectionMenuShown || showSearch
+            || selectionMenuShown || showSearch || shelving == .offer
     }
 
     func dismissTopmost() {
@@ -2705,7 +2798,14 @@ extension ReadingView {
             clearSelection()
             return
         }
-        if showSearch { closeSearch() }
+        if showSearch {
+            closeSearch()
+            return
+        }
+        // Last, and only while the book is still provisional. `onDisappear`
+        // does the discarding, so leaving by Escape, by ⌘W, or by any future
+        // route all clean up through one path.
+        if shelving == .offer { dismiss() }
     }
 
     /// ⌘C on a live selection (ticket 34), bound the same local way ⌘F is —

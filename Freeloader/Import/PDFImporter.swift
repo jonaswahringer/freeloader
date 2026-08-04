@@ -13,6 +13,7 @@ enum PDFImporter {
     static func importPDF(
         at url: URL,
         into context: ModelContext,
+        isPreview: Bool = false,
         report: @escaping @Sendable (PreparationStage) -> Void = { _ in }
     ) async throws -> Book {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -29,6 +30,7 @@ enum PDFImporter {
             structured,
             sourceFileName: url.lastPathComponent,
             coverImageData: imported.1,
+            isPreview: isPreview,
             into: context
         )
     }

@@ -31,7 +31,19 @@ struct LibraryView: View {
 
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var scheme
-    @Query(sort: \Book.addedAt, order: .reverse) private var books: [Book]
+    #if os(macOS)
+    /// The window this shelf is hosted in, so a claimed file can be raised
+    /// along with the reader it opens. Nil until one runloop turn after appear.
+    @State private var hostWindow: NSWindow?
+    #endif
+    /// Previews are excluded at the query, which is the only place that holds.
+    /// `books` feeds the hero, the shelf rows, the root scope AND the retroactive
+    /// wiki/subject/structure scans in `.task(id: books.count)` — filtering
+    /// downstream would mean remembering the rule in five places and spending
+    /// minutes of Claude on a file the reader may close in thirty seconds.
+    @Query(filter: #Predicate<Book> { !$0.isPreview },
+           sort: \Book.addedAt, order: .reverse)
+    private var books: [Book]
     @Query(sort: \LibraryCollection.createdAt) private var collections: [LibraryCollection]
 
     @State private var showImporter = false
@@ -67,6 +79,10 @@ struct LibraryView: View {
     /// identically with no table chrome, leaving the shelf free to show its own
     /// hover feedback.
     @State private var path = NavigationPath()
+
+    /// Files handed over by Finder, waiting to be opened. See `FileOpenRequests`
+    /// for why they arrive through a mailbox rather than a call.
+    private let openRequests = FileOpenRequests.shared
 
     /// Carries "the reader already answered *continue?* on the shelf" into the
     /// reading view, so the hero's Continue doesn't hand them ticket 16's
@@ -132,6 +148,30 @@ struct LibraryView: View {
                 \.libraryCommands,
                 LibraryCommandActions(importBook: { showImporter = true })
             )
+            // Out here with the file panel, and for the same reason: a Finder
+            // open that lands while the reader is already inside a book has to
+            // reach a live view, and the stack's root content is not reliably
+            // one. This also has to run in BOTH shapes — the `.task` catches a
+            // cold launch, where AppKit delivers the URL before this view has
+            // ever appeared, and `onChange` catches every open after that.
+            .task {
+                PreviewSweep.runOnce(in: context)
+                drainOpenRequests()
+            }
+            .onChange(of: openRequests.pending) { _, pending in
+                guard !pending.isEmpty else { return }
+                drainOpenRequests()
+            }
+            #if os(macOS)
+            // Which window this shelf lives in, so the one that claims a file
+            // can also come forward with it. See `HostWindowReader`.
+            .background(HostWindowReader { window in
+                if hostWindow !== window { hostWindow = window }
+            })
+            #endif
+            // The Chrome extension hands over exactly one validated web URL.
+            // This modifier stays outside the navigation root for the same
+            // reason as Finder opens: it must work while a book is on screen.
     }
 
     private var navigation: some View {
@@ -1043,6 +1083,58 @@ struct LibraryView: View {
         book.title = trimmed
         try? context.save()
     }
+
+    // MARK: Opening from Finder
+
+    /// One file is a question; several are a decision.
+    ///
+    /// Double-clicking a single PDF is someone asking *what is this* — they
+    /// have not agreed to keep it, and answering by silently filing it on their
+    /// shelf answers a question they did not ask. So it opens as a preview, and
+    /// the `+` in the reader is where keeping it gets decided.
+    ///
+    /// Selecting six files and choosing Open is the opposite: nobody previews
+    /// six books. That is an import, and it behaves as one.
+    private func drainOpenRequests() {
+        let urls = openRequests.take()
+        guard !urls.isEmpty else { return }
+        if urls.count == 1, let url = urls.first {
+            preview(url)
+        } else {
+            for url in urls { importBook(at: url) }
+        }
+    }
+
+    private func preview(_ url: URL) {
+        Task {
+            // Preparation is the ordinary one — same stages, same warm typeset,
+            // same card on the shelf while it runs. The reader watching a file
+            // they double-clicked get ready is the correct thing for the shelf
+            // to be showing, even though the book itself never lands on it.
+            switch await BookPreparer.shared.importAndPrepare(
+                url: url, asPreview: true, into: context
+            ) {
+            case .success(let book):
+                // `resumeAnswered` because there is nothing to resume: a file
+                // opened seconds ago has no reading history to offer back.
+                path.append(OpenBook(book: book, resumeAnswered: true))
+                #if os(macOS)
+                // The shelf that claimed the file is not necessarily the one in
+                // front — the request is claimed the moment it lands, which can
+                // be before the window Finder's open just raised has finished
+                // appearing. Rather than arbitrate who deserves it, whoever
+                // takes it comes forward with it.
+                NSApp.activate()
+                hostWindow?.makeKeyAndOrderFront(nil)
+                #endif
+            case .failure:
+                // Same contract as `importBook(at:)` — the preparation card
+                // already carries the failure in place.
+                break
+            }
+        }
+    }
+
 
     private func importBook(at url: URL) {
         // Membership follows the place where the import began, even when the

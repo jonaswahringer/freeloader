@@ -225,9 +225,15 @@ final class BookPreparer {
     /// Import a supported source and prepare it far enough to open instantly. Returns the
     /// book once it is persisted — which is BEFORE the warm stages finish, so
     /// the caller can start wiki generation without waiting on typesetting.
+    ///
+    /// `asPreview` changes exactly one thing: the persisted book is flagged
+    /// `isPreview`, so it never reaches the shelf. Preparation itself is
+    /// identical — a previewed book is read at full quality or the preview is
+    /// worthless as a way to decide about it — which is why this is a flag on
+    /// the existing path rather than a second, thinner one.
     @discardableResult
     func importAndPrepare(
-        url: URL, into context: ModelContext
+        url: URL, asPreview: Bool = false, into context: ModelContext
     ) async -> Result<Book, Error> {
         let id = UUID()
         let format = ImportFormat.forURL(url) ?? .pdf
@@ -265,7 +271,9 @@ final class BookPreparer {
         // once and no half-book appears on the shelf, which is what they asked
         // for; the background thread finishing its read is invisible.
         let work = Task { @MainActor in
-            let book = try await importBook(format: format, at: url, into: context) { stage in
+            let book = try await importBook(
+                format: format, at: url, asPreview: asPreview, into: context
+            ) { stage in
                 Task { @MainActor in self.enter(stage, for: id) }
             }
             self.imported[id] = book
@@ -408,14 +416,19 @@ final class BookPreparer {
     private func importBook(
         format: ImportFormat,
         at url: URL,
+        asPreview: Bool = false,
         into context: ModelContext,
         report: @escaping @Sendable (PreparationStage) -> Void
     ) async throws -> Book {
         switch format {
         case .pdf:
-            try await PDFImporter.importPDF(at: url, into: context, report: report)
+            try await PDFImporter.importPDF(
+                at: url, into: context, isPreview: asPreview, report: report
+            )
         case .markdown:
-            try await MarkdownImporter.importMarkdown(at: url, into: context, report: report)
+            try await MarkdownImporter.importMarkdown(
+                at: url, into: context, isPreview: asPreview, report: report
+            )
         case .html:
             // A site index can create several books, so it belongs to the
             // explicit batch API above rather than this single-book handoff.
