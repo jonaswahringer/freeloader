@@ -570,7 +570,7 @@ struct ColumnView: View {
                 .foregroundStyle(ReadingPalette.brand(scheme))
                 .frame(width: max(f.width - 8, 4), height: f.height, alignment: .trailing)
                 .position(x: max(f.width - 8, 4) / 2, y: f.midY)
-        case .tableRow(let header, let columns):
+        case .tableRow(let header, let dividers):
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: header ? 7 : 3, style: .continuous)
                     .fill(header
@@ -578,11 +578,11 @@ struct ColumnView: View {
                         : ReadingPalette.paperGlow(scheme).opacity(0.45))
                 RoundedRectangle(cornerRadius: header ? 7 : 3, style: .continuous)
                     .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
-                ForEach(1..<max(columns, 1), id: \.self) { column in
+                ForEach(Array(dividers.enumerated()), id: \.offset) { _, x in
                     Rectangle()
                         .fill(ReadingPalette.boxBorder(scheme))
                         .frame(width: 1, height: f.height)
-                        .offset(x: f.width * CGFloat(column) / CGFloat(columns))
+                        .offset(x: x)
                 }
             }
             .frame(width: f.width, height: f.height)

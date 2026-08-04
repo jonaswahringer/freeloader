@@ -130,6 +130,72 @@ final class MarkdownRenderingTests: XCTestCase {
         })
     }
 
+    /// A URL long enough to outrun its cell used to be placed at full width
+    /// and drawn straight over the column beside it.
+    func testLongTokenInTableCellStaysInsideItsColumn() async throws {
+        let url = "https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h"
+        let block = ContentBlock(kind: .table, items: [
+            ContentBlockItem(
+                marker: nil, text: "Need / API / Notes",
+                columns: ["Need", "API", "Notes"]
+            ),
+            ContentBlockItem(
+                marker: nil, text: "Process inspection / \(url) / macOS has no /proc",
+                columns: ["Process inspection", url, "macOS has no /proc"]
+            ),
+        ], label: nil)
+        let source = ChapterSource(
+            id: UUID().uuidString, kicker: "APIs", title: "Families",
+            sections: [ChapterSource.Section(title: nil, blocks: [block], wordCount: 8)]
+        )
+        let built = await ChapterBuilder.shared.built(
+            for: source, size: 20, scheme: .dark, mode: .plain
+        )
+        let spec = ColumnLayoutSpec(fontSize: 20, columnWidth: 720, dark: true)
+        let layout = await ChapterLayoutEngine.shared.layout(built, spec: spec)
+
+        let dividers = layout.decorations.compactMap { decoration -> [CGFloat]? in
+            if case .tableRow(_, let dividers) = decoration.kind { return dividers }
+            return nil
+        }.first
+        let bounds = try XCTUnwrap(dividers)
+        XCTAssertEqual(bounds.count, 2)
+
+        // Every word sits wholly inside one column, padding included.
+        let edges = [0] + bounds + [spec.columnWidth]
+        for word in layout.words where !word.plain.isEmpty {
+            let column = edges.lastIndex { word.frame.minX >= $0 - 0.5 } ?? 0
+            XCTAssertLessThanOrEqual(
+                word.frame.maxX, edges[min(column + 1, edges.count - 1)] + 0.5,
+                "\"\(word.plain)\" overruns its column"
+            )
+        }
+        // The URL was cut at its own seams, not dropped or left whole.
+        XCTAssertTrue(layout.words.contains { $0.plain.hasPrefix("https:") })
+        XCTAssertFalse(layout.words.contains { $0.plain == url })
+    }
+
+    func testColumnWidthsFollowContentAndFillTheMeasure() {
+        let widths = ChapterLayoutEngine.distributedColumnWidths(
+            natural: [90, 120, 900], total: 720, minimum: 62
+        )
+        XCTAssertEqual(widths.reduce(0, +), 720, accuracy: 0.01)
+        XCTAssertTrue(widths.allSatisfy { $0 >= 62 })
+        XCTAssertGreaterThan(widths[2], widths[1])
+        XCTAssertGreaterThan(widths[1], widths[0])
+        // The prose column takes the slack an even split would have wasted.
+        XCTAssertGreaterThan(widths[2], 720 / 3)
+    }
+
+    func testColumnWidthsHoldTheFloorForAStarvedColumn() {
+        let widths = ChapterLayoutEngine.distributedColumnWidths(
+            natural: [20, 4000], total: 400, minimum: 62
+        )
+        XCTAssertEqual(widths.reduce(0, +), 400, accuracy: 0.01)
+        XCTAssertEqual(widths[0], 62, accuracy: 0.01)
+        XCTAssertEqual(widths[1], 338, accuracy: 0.01)
+    }
+
     private func structure(_ markdown: String) throws -> StructuredBook {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -505,7 +505,9 @@ struct LayoutDecoration: Sendable, Identifiable {
         case code
         case listMarker(String)
         /// Shaded row and column rules behind a semantic table grid.
-        case tableRow(header: Bool, columns: Int)
+        /// `dividers` are the rule offsets in the row's own space, because
+        /// columns are sized to their content and are not evenly spaced.
+        case tableRow(header: Bool, dividers: [CGFloat])
     }
     let id: Int
     let kind: Kind
@@ -805,7 +807,13 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var noteGutter: CGFloat { fontSize * 1.4 }
     var tableCellPadding: CGFloat { max(fontSize * 0.45, 7) }
     var tableRowSpacing: CGFloat { max(fontSize * 0.28, 5) }
+    /// Average column width below which a grid stops being readable and the
+    /// table is drawn as labeled cards instead.
     var tableMinimumColumnWidth: CGFloat { max(fontSize * 6.2, 104) }
+    /// Floor for one column once the grid shares its width out by content.
+    /// A column carrying two words should not be squeezed to nothing just
+    /// because the column beside it carries a paragraph.
+    var tableMinimumCellWidth: CGFloat { max(fontSize * 3.6, 62) }
     var chapterTitleScale: CGFloat { typography == .technical ? 2.15 : 1.9 }
     var sectionTitleScale: CGFloat { typography == .technical ? 1.48 : 1.25 }
 }
@@ -1172,6 +1180,65 @@ actor ChapterLayoutEngine {
             return idx
         }
 
+        // Break a slice that cannot fit its measure on a line of its own into
+        // pieces that can. Wrapping only ever moves a word to the next line, so
+        // without this a single long token — a URL, a dotted identifier, a
+        // German compound — is placed at its full width and runs straight over
+        // whatever sits to its right. In a table that is the neighbouring cell.
+        //
+        // The cut prefers the token's own punctuation, so a URL breaks after a
+        // slash or a dot the way a reader expects; a blind character cut is the
+        // fallback for a run with no seam in it. Returns `[slice]` untouched —
+        // and after a single memoized measure — for the overwhelming majority
+        // of words, which fit.
+        func fittingSlices(
+            _ slice: WordSlice, width: CGFloat, metrics: FlowMetrics
+        ) -> [WordSlice] {
+            guard width > 0,
+                  metrics.measure(slice.plain, slice.boldCount, slice.inlineCode) > width
+            else { return [slice] }
+            let chars = Array(slice.plain)
+            guard chars.count > 1 else { return [slice] }
+
+            var pieces: [Range<Int>] = []
+            var start = 0
+            while start < chars.count {
+                // Widest prefix of chars[start...] that still fits, plus the
+                // last seam inside it we would rather break on.
+                var fitEnd = start + 1
+                var seam = start
+                var end = start + 1
+                while end <= chars.count {
+                    let piece = String(chars[start..<end])
+                    let bold = max(0, min(end, slice.boldCount) - start)
+                    if end > start + 1,
+                       metrics.measure(piece, bold, slice.inlineCode) > width { break }
+                    fitEnd = end
+                    if end < chars.count, Self.breaksAfter.contains(chars[end - 1]) {
+                        seam = end
+                    }
+                    end += 1
+                }
+                let cut = seam > start ? seam : fitEnd
+                pieces.append(start..<cut)
+                start = cut
+            }
+            guard pieces.count > 1 else { return [slice] }
+
+            let text = slice.text.characters
+            return pieces.map { range in
+                let lower = text.index(text.startIndex, offsetBy: range.lowerBound)
+                let upper = text.index(text.startIndex, offsetBy: range.upperBound)
+                return WordSlice(
+                    text: AttributedString(slice.text[lower..<upper]),
+                    plain: String(chars[range]),
+                    boldCount: max(0, min(range.upperBound, slice.boldCount) - range.lowerBound),
+                    salience: slice.salience,
+                    inlineCode: slice.inlineCode
+                )
+            }
+        }
+
         // Lay one FLOWING (wrapping) text unit — a paragraph, a quote/box/list
         // item — at [indentX, indentX+width]. Applies `entryDwell` (the block-
         // entry beat) to its first word and, when `unitEnd`, a paragraph-style
@@ -1185,7 +1252,9 @@ actor ChapterLayoutEngine {
         ) -> Bool {
             let metrics = metrics ?? bodyMetrics
             let lineHeight = metrics.lineHeight
-            let slices = wordSlices(of: paragraph)
+            let slices = wordSlices(of: paragraph).flatMap {
+                fittingSlices($0, width: width, metrics: metrics)
+            }
             guard !slices.isEmpty else { return false }
             var x: CGFloat = 0
             var lineStartWord = words.count
@@ -1375,12 +1444,43 @@ actor ChapterLayoutEngine {
                 return
             }
 
-            let cellWidth = spec.columnWidth / CGFloat(columnCount)
-            let contentWidth = cellWidth - spec.tableCellPadding * 2
+            // Size the columns to their content rather than splitting the
+            // measure evenly: the even split is what left a prose column too
+            // narrow to hold its own text.
+            let natural: [CGFloat] = (0..<columnCount).map { column in
+                block.tableCells.reduce(CGFloat(0)) { widest, row in
+                    guard column < row.count else { return widest }
+                    let content = wordSlices(of: row[column])
+                        .reduce(CGFloat(0)) { total, slice in
+                            total + tableMetrics.measure(
+                                slice.plain, slice.boldCount, slice.inlineCode
+                            ) + tableMetrics.gap
+                        }
+                    return max(widest, content + spec.tableCellPadding * 2)
+                }
+            }
+            let cellWidths = Self.distributedColumnWidths(
+                natural: natural,
+                total: spec.columnWidth,
+                minimum: spec.tableMinimumCellWidth
+            )
+            var cellOrigins: [CGFloat] = []
+            var origin: CGFloat = 0
+            for width in cellWidths {
+                cellOrigins.append(origin)
+                origin += width
+            }
+            let contentWidths = cellWidths.map {
+                max($0 - spec.tableCellPadding * 2, 1)
+            }
+
             for (rowIndex, sourceCells) in block.tableCells.enumerated() {
                 let cells = Array(sourceCells.prefix(columnCount))
-                let wrapped: [[[WordSlice]]] = cells.map { paragraph in
-                    let slices = wordSlices(of: paragraph)
+                let wrapped: [[[WordSlice]]] = cells.enumerated().map { column, paragraph in
+                    let contentWidth = contentWidths[column]
+                    let slices = wordSlices(of: paragraph).flatMap {
+                        fittingSlices($0, width: contentWidth, metrics: tableMetrics)
+                    }
                     var result: [[WordSlice]] = [[]]
                     var x: CGFloat = 0
                     for slice in slices {
@@ -1404,7 +1504,7 @@ actor ChapterLayoutEngine {
                     let lineStartWord = words.count
                     for column in cells.indices {
                         guard wrapped[column].indices.contains(visualLine) else { continue }
-                        var x = CGFloat(column) * cellWidth + spec.tableCellPadding
+                        var x = cellOrigins[column] + spec.tableCellPadding
                         for slice in wrapped[column][visualLine] {
                             let width = tableMetrics.measure(
                                 slice.plain, slice.boldCount, slice.inlineCode
@@ -1440,7 +1540,9 @@ actor ChapterLayoutEngine {
                 y += spec.tableCellPadding - spec.tableRowSpacing
                 decorations.append(LayoutDecoration(
                     id: decorationID,
-                    kind: .tableRow(header: rowIndex == 0, columns: columnCount),
+                    kind: .tableRow(
+                        header: rowIndex == 0, dividers: Array(cellOrigins.dropFirst())
+                    ),
                     frame: CGRect(
                         x: 0, y: rowTop, width: spec.columnWidth,
                         height: y - rowTop
@@ -1747,6 +1849,59 @@ actor ChapterLayoutEngine {
         let boldCount: Int
         let salience: Double
         let inlineCode: Bool
+    }
+
+    /// Characters an overlong token may be cut after. These are the seams a
+    /// reader already reads URLs and identifiers at, so a forced break lands
+    /// where the eye would have paused anyway.
+    private static let breaksAfter: Set<Character> = [
+        "/", ".", "-", "\u{2013}", "\u{2014}", "_", ":", "?", "&", "=",
+        ",", ";", "+", "#", "@", "|", "\\"
+    ]
+
+    /// Share a grid's width out by what each column actually holds, with a
+    /// floor so a narrow column stays legible. An equal split is what starves
+    /// a prose column while a one-word column keeps room it never uses.
+    ///
+    /// `natural` is each column's widest unwrapped content. Columns are given
+    /// width in proportion to it; any that would land under `minimum` is
+    /// pinned there and the rest re-share what is left. The result always sums
+    /// to `total`, so the grid neither overruns its measure nor leaves a gap.
+    static func distributedColumnWidths(
+        natural: [CGFloat], total: CGFloat, minimum: CGFloat
+    ) -> [CGFloat] {
+        guard !natural.isEmpty, total > 0 else { return natural }
+        let floorWidth = min(minimum, total / CGFloat(natural.count))
+        // A column never needs more than the whole grid; capping keeps one
+        // long paragraph from crushing every other column onto the floor.
+        let demand = natural.map { min(max($0, 1), total) }
+
+        var widths = [CGFloat](repeating: 0, count: natural.count)
+        var pinned = [Bool](repeating: false, count: natural.count)
+        while true {
+            let open = widths.indices.filter { !pinned[$0] }
+            guard !open.isEmpty else { break }
+            let taken = widths.indices
+                .filter { pinned[$0] }
+                .reduce(CGFloat(0)) { $0 + widths[$1] }
+            let free = max(total - taken, 0)
+            let demanded = open.reduce(CGFloat(0)) { $0 + demand[$1] }
+            var pinnedAny = false
+            for index in open {
+                widths[index] = demanded > 0
+                    ? free * demand[index] / demanded
+                    : free / CGFloat(open.count)
+                if widths[index] < floorWidth {
+                    widths[index] = floorWidth
+                    pinned[index] = true
+                    pinnedAny = true
+                }
+            }
+            if !pinnedAny { break }
+        }
+        // Rounding drift rides on the last column so the row closes flush.
+        widths[widths.count - 1] += total - widths.reduce(0, +)
+        return widths
     }
 
     private static func wordSlices(of paragraph: BuiltParagraph) -> [WordSlice] {
