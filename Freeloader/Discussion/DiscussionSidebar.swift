@@ -291,6 +291,12 @@ private struct RecordRow: View {
                         ? LibraryPalette.inkQuiet(scheme)
                         : LibraryPalette.accent(scheme))
                     .lineLimit(1)
+            } else if let status = entry.status {
+                Text(status)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(1)
+                    .foregroundStyle(LibraryPalette.inkQuiet(scheme))
+                    .lineLimit(1)
             }
         }
         .foregroundStyle(LibraryPalette.accent(scheme).opacity(0.85))
@@ -333,6 +339,8 @@ private struct RecordRow: View {
             // loud instead of leaving it to be discovered.
             Button("Delete — this section can ask again",
                    role: .destructive, action: onDelete)
+        case .retentionDraft:
+            Button("Discard saved answer", role: .destructive, action: onDelete)
         case .quiz:
             // Deliberately not deletable: QuizAttempt rows ARE the five-set
             // budget (ticket 40), so deleting one refunds a Claude call.

@@ -1845,7 +1845,7 @@ extension ReadingView {
         switch entry.payload {
         case .thread(let thread):
             reopen(thread)
-        case .retention, .quiz:
+        case .retention, .retentionDraft, .quiz:
             jump(to: entry)
         }
     }
@@ -1876,6 +1876,7 @@ extension ReadingView {
         // Intended, not incidental: `promptOncePerSection` reads this table,
         // so deleting the result is how a section gets to ask again.
         case .retention(let result): modelContext.delete(result)
+        case .retentionDraft(let draft): modelContext.delete(draft)
         // Quiz attempts are the budget — never deletable from here.
         case .quiz: break
         }
