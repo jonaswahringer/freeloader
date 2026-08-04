@@ -33,6 +33,10 @@ struct ReadingCommandActions {
     var biggerText: (() -> Void)?
     var smallerText: (() -> Void)?
     var find: (() -> Void)?
+    /// Whether the frontmost book is currently in Focus Stream, so the menu
+    /// item can carry the platform's checkmark for an on/off state.
+    var focusStream: Bool = false
+    var toggleFocusStream: (() -> Void)?
 }
 
 struct ReadingCommandsKey: FocusedValueKey {
@@ -91,6 +95,15 @@ struct FreeloaderCommands: Commands {
             Button(reading?.isPlaying == true ? "Pause" : "Play") { reading?.togglePlay?() }
                 .keyboardShortcut("p", modifiers: .command)
                 .disabled(reading?.togglePlay == nil)
+
+            // A Toggle rather than a Button so the menu shows the mode's
+            // on/off state the way the platform says to — a checkmark.
+            Toggle("Focus Stream", isOn: Binding(
+                get: { reading?.focusStream == true },
+                set: { _ in reading?.toggleFocusStream?() }
+            ))
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(reading?.toggleFocusStream == nil)
 
             Divider()
 

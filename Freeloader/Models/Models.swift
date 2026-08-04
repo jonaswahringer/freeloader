@@ -241,10 +241,15 @@ final class ReadingPosition {
     /// Optional so existing stores migrate without a required backfill; nil
     /// preserves the original, enabled behaviour.
     var cursorMagnificationEnabled: Bool?
+    /// How this book's reading surface is arranged —
+    /// `PresentationMode.rawValue`. Per-book and stored raw for the same
+    /// reasons as `readingMode`; nil means "never chosen" →
+    /// `PresentationMode.fallback` (the page).
+    var presentationMode: String?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, presentationMode: String? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
@@ -252,6 +257,7 @@ final class ReadingPosition {
         self.fontSize = fontSize
         self.readingMode = readingMode
         self.cursorMagnificationEnabled = cursorMagnificationEnabled
+        self.presentationMode = presentationMode
         self.updatedAt = updatedAt
     }
 }

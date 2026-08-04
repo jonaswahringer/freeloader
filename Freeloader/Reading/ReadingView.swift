@@ -217,6 +217,15 @@ enum ReadingTypeTunables {
     static func cursorMagnificationEnabled(for book: Book?) -> Bool {
         book?.readingPosition?.cursorMagnificationEnabled ?? true
     }
+
+    /// The surface arrangement this book opens in (page vs Focus Stream).
+    /// Same degradation contract as `mode(for:)`: an unrecognised stored
+    /// value falls back to the default rather than failing.
+    @MainActor
+    static func presentationMode(for book: Book?) -> PresentationMode {
+        book?.readingPosition?.presentationMode
+            .flatMap(PresentationMode.init(rawValue:)) ?? .fallback
+    }
 }
 
 // MARK: - Reading view
@@ -233,6 +242,10 @@ struct ReadingView: View {
     /// (ticket 29).
     @State private var readingMode: ReadingMode
     @State private var cursorMagnificationEnabled: Bool
+    /// Page vs Focus Stream. Seeded per book in `init` like the others; not
+    /// part of `layoutSpec` — both surfaces render the same laid-out words,
+    /// so switching is free and pre-warming never needs to know.
+    @State private var presentationMode: PresentationMode
     @State private var showTypeControls = false
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
@@ -404,6 +417,9 @@ struct ReadingView: View {
         _cursorMagnificationEnabled = State(
             initialValue: ReadingTypeTunables.cursorMagnificationEnabled(for: book)
         )
+        _presentationMode = State(
+            initialValue: ReadingTypeTunables.presentationMode(for: book)
+        )
         // Read once, at construction, and deliberately never re-derived from
         // the model afterwards: `addToLibrary` clears `isPreview` immediately
         // so nothing downstream treats the book as provisional for a moment
@@ -500,6 +516,99 @@ struct ReadingView: View {
     }
 
     var body: some View {
+        // Split into `pageAndPanels` → `chromedPage` → the lifecycle chain
+        // here, purely for the type-checker's budget (see `hiddenShortcuts`
+        // for the precedent) — one expression carrying all three stopped
+        // checking in reasonable time.
+        chromedPage
+            .onAppear {
+                restore()
+                reportOpenChapter()
+            }
+            .onDisappear {
+                isPlaying = false
+                persistPosition()
+                StructureRefiner.shared.readerClosed()
+            }
+            .onChange(of: chapterIndex) { oldValue, _ in
+                // Ticket 19: an organic chapter switch (Next Chapter / chapter
+                // menu) leaves a checkpoint at the old spot — but not when a
+                // note/resume/checkpoint jump already changed chapters, since
+                // those already manage their own "leaving" checkpoint (or, for
+                // a checkpoint jump, would corrupt the back/forward stack it
+                // just built).
+                if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil,
+                   pendingSearchJump == nil {
+                    dropCheckpoint(Checkpoint(chapterIndex: oldValue, wordIndex: cursor))
+                }
+                isPlaying = false
+                heldBoundary = nil
+                cursor = 0
+                windowModel.band = nil
+                clearSelection()
+                persistPosition()
+                reportOpenChapter()
+            }
+            .onChange(of: wpm) {
+                book?.readingPosition?.wordsPerMinute = Int(wpm)
+            }
+            .onChange(of: fontSize) {
+                book?.readingPosition?.fontSize = Double(fontSize)
+            }
+            .onChange(of: readingMode) {
+                book?.readingPosition?.readingMode = readingMode.rawValue
+            }
+            .onChange(of: presentationMode) {
+                book?.readingPosition?.presentationMode = presentationMode.rawValue
+            }
+            .task(id: copyPulse) {
+                guard copyPulse > 0 else { return }
+                withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                    copyConfirmed = true
+                }
+                try? await Task.sleep(for: .seconds(1.1))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
+                    copyConfirmed = false
+                }
+            }
+            .task(id: pipelineRequest) { await runPipeline() }
+            .task(id: isPlaying) { await playbackLoop() }
+            .task(id: noteAnchorKey) { recomputeNoteRanges() }
+            .task(id: searchHighlightKey) { recomputeSearchRanges() }
+            // Built the first time the panel opens, never on book open: a reader
+            // who never searches should not pay for an index they never use.
+            .task(id: showSearch) {
+                guard showSearch, let book else { return }
+                await search.buildIndex(for: book)
+            }
+    }
+
+    private var chromedPage: some View {
+        pageAndPanels
+            .background { hiddenShortcuts }
+            .overlay { discussionOverlay }
+            .overlay { noteComposerOverlay }
+            .overlay { resumeOverlay }
+            .overlay { retentionOverlay }
+            .sensoryFeedback(.success, trigger: noteSaves)
+            .preferredColorScheme(.dark)
+            .previewShelving(
+                phase: $shelving,
+                shelvings: shelvings,
+                claimableType: DefaultReaderRole.claimableType(forFileNamed: book?.sourceFileName),
+                discard: discardPreviewIfUnkept
+            )
+            .toolbar { readerToolbar }
+            // The menu bar's half of the keyboard map (see `AppCommands.swift`).
+            // Published as a FOCUSED SCENE value rather than through a shared
+            // observable so a second window reading a second book publishes its
+            // own set, and the Reading menu greys itself out the moment the shelf
+            // is what's frontmost.
+            .focusedSceneValue(\.readingCommands, readingCommands)
+    }
+
+    private var pageAndPanels: some View {
         ZStack {
             backdrop
 
@@ -566,84 +675,6 @@ struct ReadingView: View {
                     .transition(.move(edge: .trailing))
                 }
             }
-        }
-        .background { hiddenShortcuts }
-        .overlay { discussionOverlay }
-        .overlay { noteComposerOverlay }
-        .overlay { resumeOverlay }
-        .overlay { retentionOverlay }
-        .sensoryFeedback(.success, trigger: noteSaves)
-        .preferredColorScheme(.dark)
-        .previewShelving(
-            phase: $shelving,
-            shelvings: shelvings,
-            claimableType: DefaultReaderRole.claimableType(forFileNamed: book?.sourceFileName),
-            discard: discardPreviewIfUnkept
-        )
-        .toolbar { readerToolbar }
-        // The menu bar's half of the keyboard map (see `AppCommands.swift`).
-        // Published as a FOCUSED SCENE value rather than through a shared
-        // observable so a second window reading a second book publishes its
-        // own set, and the Reading menu greys itself out the moment the shelf
-        // is what's frontmost.
-        .focusedSceneValue(\.readingCommands, readingCommands)
-        .onAppear {
-            restore()
-            reportOpenChapter()
-        }
-        .onDisappear {
-            isPlaying = false
-            persistPosition()
-            StructureRefiner.shared.readerClosed()
-        }
-        .onChange(of: chapterIndex) { oldValue, _ in
-            // Ticket 19: an organic chapter switch (Next Chapter / chapter
-            // menu) leaves a checkpoint at the old spot — but not when a
-            // note/resume/checkpoint jump already changed chapters, since
-            // those already manage their own "leaving" checkpoint (or, for
-            // a checkpoint jump, would corrupt the back/forward stack it
-            // just built).
-            if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil,
-               pendingSearchJump == nil {
-                dropCheckpoint(Checkpoint(chapterIndex: oldValue, wordIndex: cursor))
-            }
-            isPlaying = false
-            heldBoundary = nil
-            cursor = 0
-            windowModel.band = nil
-            clearSelection()
-            persistPosition()
-            reportOpenChapter()
-        }
-        .onChange(of: wpm) {
-            book?.readingPosition?.wordsPerMinute = Int(wpm)
-        }
-        .onChange(of: fontSize) {
-            book?.readingPosition?.fontSize = Double(fontSize)
-        }
-        .onChange(of: readingMode) {
-            book?.readingPosition?.readingMode = readingMode.rawValue
-        }
-        .task(id: copyPulse) {
-            guard copyPulse > 0 else { return }
-            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
-                copyConfirmed = true
-            }
-            try? await Task.sleep(for: .seconds(1.1))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? .default : ReadingMotion.controls) {
-                copyConfirmed = false
-            }
-        }
-        .task(id: pipelineRequest) { await runPipeline() }
-        .task(id: isPlaying) { await playbackLoop() }
-        .task(id: noteAnchorKey) { recomputeNoteRanges() }
-        .task(id: searchHighlightKey) { recomputeSearchRanges() }
-        // Built the first time the panel opens, never on book open: a reader
-        // who never searches should not pay for an index they never use.
-        .task(id: showSearch) {
-            guard showSearch, let book else { return }
-            await search.buildIndex(for: book)
         }
     }
 
@@ -1184,7 +1215,23 @@ struct ReadingView: View {
     @ViewBuilder
     private var readingSurface: some View {
         Group {
-            if let column = displayedLayout {
+            if presentationMode == .focusStream, let column = displayedLayout {
+                // Focus Stream renders the SAME words around the SAME cursor;
+                // the playback loop, HOLDs, checkpoints and persistence run
+                // unchanged underneath — only the drawing differs. Scroll
+                // machinery (windowing, centering, adoption) belongs to the
+                // page and simply isn't mounted here.
+                FocusStreamView(
+                    layout: column,
+                    cursor: cursor,
+                    isPlaying: isPlaying,
+                    held: heldBoundary == cursor,
+                    fontSize: fontSize,
+                    scheme: scheme,
+                    reduceMotion: reduceMotion,
+                    onTapWord: { jump(toWord: $0) }
+                )
+            } else if let column = displayedLayout {
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {
                         ColumnView(
@@ -1350,6 +1397,25 @@ struct ReadingView: View {
         fontSize = (fontSize + delta).clamped(to: ReadingTypeTunables.range)
     }
 
+    /// Page ⇄ Focus Stream, from the menu bar (⌘⇧F) or the type popover.
+    /// Persistence rides the `.onChange(of: presentationMode)` handler that
+    /// the popover's picker already uses.
+    private func togglePresentationMode() {
+        withAnimation(reduceMotion ? nil : ReadingMotion.controls) {
+            presentationMode = presentationMode == .focusStream ? .page : .focusStream
+        }
+        // Returning to the page mounts a fresh ScrollView sitting at the
+        // chapter top; land it on the cursor so the reader comes back to the
+        // word they were on, not to the title. Deferred (and doubled, like
+        // `present(_:)`) because the ScrollView needs a beat to exist.
+        if presentationMode == .page, let column = displayedLayout {
+            scrollToCursor(column, animated: false)
+            Task { @MainActor in
+                scrollToCursor(column, animated: false)
+            }
+        }
+    }
+
     /// What the menu bar may do right now (see `AppCommands.swift`).
     ///
     /// Built by assignment rather than in one call, because every member is a
@@ -1368,6 +1434,8 @@ struct ReadingView: View {
         // menu must not reach around it.
         guard modalCardsClosed else { return actions }
 
+        actions.focusStream = presentationMode == .focusStream
+        actions.toggleFocusStream = togglePresentationMode
         if canGoToNextChapter { actions.nextChapter = goToNextChapter }
         if canGoToPreviousChapter { actions.previousChapter = goToPreviousChapter }
         if book != nil { actions.find = focusSearch }
@@ -1433,7 +1501,11 @@ struct ReadingView: View {
     /// It disappears while pacing plays, because there the viewport rides the
     /// cursor and a second mark would just be a duplicate of the first.
     private var viewportTick: Double? {
-        guard displayedLayout != nil, !isPlaying else { return nil }
+        // No viewport to speak of in Focus Stream — the mark would sit
+        // parked at 0% and read as a lie.
+        guard displayedLayout != nil, !isPlaying, presentationMode == .page else {
+            return nil
+        }
         let progress = viewportProgress
         guard abs(progress - chapterProgress) > 0.012 else { return nil }
         return progress
@@ -1755,6 +1827,31 @@ struct ReadingView: View {
                     }
                 }
                 Divider()
+                // Page vs Focus Stream. Lives here with the other "how this
+                // book reads" choices; the menu bar carries a twin (⌘⇧F) so
+                // the switch is one keystroke mid-session.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Layout")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("Layout", selection: $presentationMode) {
+                        ForEach(PresentationMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
+                    Text(presentationMode.help)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        // Reserve both lines so switching doesn't resize the
+                        // popover under the pointer (the Emphasis picker's
+                        // trick, same reason).
+                        .frame(height: 26, alignment: .top)
+                        .frame(width: 240, alignment: .leading)
+                }
+                Divider()
                 // Ticket 29. Lives with type size rather than in its own
                 // toolbar item: it IS a typography setting, and the reading
                 // surface has stayed deliberately quiet.
@@ -1789,6 +1886,9 @@ struct ReadingView: View {
                 }
                 .toggleStyle(.switch)
                 .frame(width: 240)
+                // Magnification is a page-cursor effect; Focus Stream has no
+                // travelling cursor to magnify.
+                .disabled(presentationMode == .focusStream)
             }
             .padding(16)
         }
