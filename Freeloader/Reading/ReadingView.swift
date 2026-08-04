@@ -556,6 +556,7 @@ struct ReadingView: View {
         .previewShelving(
             phase: $shelving,
             shelvings: shelvings,
+            claimableType: DefaultReaderRole.claimableType(forFileNamed: book?.sourceFileName),
             discard: discardPreviewIfUnkept
         )
         .toolbar { readerToolbar }
