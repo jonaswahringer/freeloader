@@ -68,7 +68,8 @@ struct HTMLProbe {
         let schema = Schema([
             Book.self, LibraryCollection.self, Chapter.self, BookSection.self,
             ReadingPosition.self, DiscussionThread.self, ThreadMessage.self,
-            Note.self, RetentionResult.self, QuizAttempt.self,
+            Note.self, RetentionResult.self, RetentionDraft.self,
+            QuizAttempt.self,
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: schema, configurations: [configuration])

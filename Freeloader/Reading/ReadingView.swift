@@ -210,6 +210,13 @@ enum ReadingTypeTunables {
         book?.readingPosition?.readingMode
             .flatMap(ReadingMode.init(rawValue:)) ?? .fallback
     }
+
+    /// Existing books retain the original magnifying cursor until the reader
+    /// explicitly turns it off.
+    @MainActor
+    static func cursorMagnificationEnabled(for book: Book?) -> Bool {
+        book?.readingPosition?.cursorMagnificationEnabled ?? true
+    }
 }
 
 // MARK: - Reading view
@@ -225,6 +232,7 @@ struct ReadingView: View {
     /// Seeded per book in `init`, for the same pre-warm reason as `fontSize`
     /// (ticket 29).
     @State private var readingMode: ReadingMode
+    @State private var cursorMagnificationEnabled: Bool
     @State private var showTypeControls = false
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
@@ -393,6 +401,9 @@ struct ReadingView: View {
         self.resumeAnswered = resumeAnswered
         _fontSize = State(initialValue: ReadingTypeTunables.size(for: book))
         _readingMode = State(initialValue: ReadingTypeTunables.mode(for: book))
+        _cursorMagnificationEnabled = State(
+            initialValue: ReadingTypeTunables.cursorMagnificationEnabled(for: book)
+        )
         // Read once, at construction, and deliberately never re-derived from
         // the model afterwards: `addToLibrary` clears `isPreview` immediately
         // so nothing downstream treats the book as provisional for a moment
@@ -476,6 +487,16 @@ struct ReadingView: View {
     private var pipelineRequest: PipelineRequest? {
         guard let spec = layoutSpec else { return nil }
         return PipelineRequest(chapterID: currentMeta.id, spec: spec)
+    }
+
+    private var cursorMagnificationBinding: Binding<Bool> {
+        Binding(
+            get: { cursorMagnificationEnabled },
+            set: { enabled in
+                cursorMagnificationEnabled = enabled
+                book?.readingPosition?.cursorMagnificationEnabled = enabled
+            }
+        )
     }
 
     var body: some View {
@@ -1172,7 +1193,7 @@ struct ReadingView: View {
                             fallbackViewportHeight: pageArea.height,
                             scheme: scheme,
                             cursor: cursor,
-                            magnify: !reduceMotion,
+                            magnify: cursorMagnificationEnabled && !reduceMotion,
                             selection: selection,
                             menuVisible: selectionMenuShown,
                             canNote: book != nil,
@@ -1757,6 +1778,17 @@ struct ReadingView: View {
                         .frame(height: 26, alignment: .top)
                         .frame(width: 240, alignment: .leading)
                 }
+                Divider()
+                Toggle(isOn: cursorMagnificationBinding) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Cursor magnification")
+                        Text("Enlarge the word under the reading cursor.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+                .frame(width: 240)
             }
             .padding(16)
         }
@@ -1845,7 +1877,7 @@ extension ReadingView {
         switch entry.payload {
         case .thread(let thread):
             reopen(thread)
-        case .retention, .quiz:
+        case .retention, .retentionDraft, .quiz:
             jump(to: entry)
         }
     }
@@ -1876,6 +1908,7 @@ extension ReadingView {
         // Intended, not incidental: `promptOncePerSection` reads this table,
         // so deleting the result is how a section gets to ask again.
         case .retention(let result): modelContext.delete(result)
+        case .retentionDraft(let draft): modelContext.delete(draft)
         // Quiz attempts are the budget — never deletable from here.
         case .quiz: break
         }

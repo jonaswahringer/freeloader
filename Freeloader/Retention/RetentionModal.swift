@@ -22,8 +22,9 @@ import SwiftUI
 // closes AND resumes playback in one beat. The scrim is the one exit that is
 // now conditional: it closes an empty, settled card and refuses (with a
 // shake) while the reader still has words in the field, a grade in flight or
-// a quiz underway — this card promises "your answer is safe" in its own
-// failure copy and a scrim tap used to be the thing that deleted it.
+// a quiz underway. Submitted answers are durable drafts owned by the
+// controller; closing after a failure keeps them, and only an explicit
+// "Discard answer" removes them.
 
 struct RetentionModal: View {
     @Environment(\.colorScheme) private var scheme
@@ -35,7 +36,6 @@ struct RetentionModal: View {
     /// Feedback accepted: close and resume playback past the boundary.
     let onKeepReading: () -> Void
 
-    @State private var answer = ""
     @State private var appeared = false
     /// When the grade was sent, so a long wait can start counting itself.
     @State private var gradingSince: Date?
@@ -68,11 +68,9 @@ struct RetentionModal: View {
         }
     }
 
-    /// This card says "your answer is safe" in its own failure copy while a
-    /// single click on the dimmed page behind it used to delete that answer.
-    /// So the scrim now only closes an EMPTY, idle card: with words in the
-    /// field or a grade in flight it refuses, and Esc / "Not now" stay the
-    /// deliberate ways to let the answer go.
+    /// The scrim only closes an empty, idle card. Submitted drafts are durable,
+    /// but closing them still deserves an explicit button rather than a stray
+    /// click on the page behind the modal.
     private func dismissFromScrim() {
         guard !wouldLoseWork else {
             refuse()
@@ -84,12 +82,12 @@ struct RetentionModal: View {
     /// What a click on the scrim would cost. A graded verdict is already
     /// persisted and a scored quiz has spent what it was going to spend, so
     /// those close freely; everything the reader is still holding does not —
-    /// including the failed state, where the answer only exists in this field
-    /// and the retry button is the whole reason it's still on screen.
+    /// including the failed state, where retry and explicit discard remain on
+    /// screen.
     private var wouldLoseWork: Bool {
         if let quiz = controller.quiz { return quiz.isInProgress }
         switch controller.phase {
-        case .composing: return answer.hasTypedContent
+        case .composing: return controller.answer.hasTypedContent
         case .grading, .failed: return true
         case .feedback: return false
         }
@@ -118,8 +116,8 @@ struct RetentionModal: View {
                     grading.transition(.opacity)
                 case .feedback(let verdict, let feedback):
                     feedbackView(verdict, feedback).transition(.opacity)
-                case .failed(let message):
-                    failureView(message).transition(.opacity)
+                case .failed(let failure):
+                    failureView(failure).transition(.opacity)
                 }
             }
         }
@@ -180,6 +178,11 @@ struct RetentionModal: View {
                 Text("A sentence or two, your own words — no pressure.")
                     .font(.system(size: 12.5, design: .serif))
                     .foregroundStyle(ReadingPalette.inkFaded(scheme))
+                if controller.hasSavedDraft {
+                    Text("Saved on this Mac — edit it or check it again.")
+                        .font(.system(size: 11.5, weight: .medium, design: .serif))
+                        .foregroundStyle(ReadingPalette.brand(scheme))
+                }
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -190,7 +193,7 @@ struct RetentionModal: View {
             // No `.onSubmit`: the prompt above asks for "a sentence or two",
             // the field grows to six lines, and Return submitting it meant the
             // second sentence could not be typed. ⌘↵ sends, per the button.
-            TextField("It seemed to be about…", text: $answer, axis: .vertical)
+            TextField("It seemed to be about…", text: answerBinding, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5, design: .serif))
                 .foregroundStyle(ReadingPalette.ink(scheme))
@@ -222,13 +225,20 @@ struct RetentionModal: View {
         }
     }
 
-    private var canSubmit: Bool { answer.hasTypedContent }
+    private var canSubmit: Bool { controller.answer.hasTypedContent }
+
+    private var answerBinding: Binding<String> {
+        Binding(
+            get: { controller.answer },
+            set: controller.updateAnswer
+        )
+    }
 
     /// Never a graded blank: an empty field is a skip, and the skip is spelled
     /// "Not now" or Esc.
     private func submit() {
         guard canSubmit else { return }
-        controller.submit(answer.trimmingCharacters(in: .whitespacesAndNewlines))
+        controller.submit(controller.answer)
     }
 
     // MARK: Grading (thinking pulse)
@@ -237,7 +247,7 @@ struct RetentionModal: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 kicker("QUICK CHECK-IN")
-                Text("“\(answer.trimmingCharacters(in: .whitespacesAndNewlines))”")
+                Text("“\(controller.answer.trimmingCharacters(in: .whitespacesAndNewlines))”")
                     .font(.system(size: 14, weight: .medium, design: .serif))
                     .italic()
                     .foregroundStyle(ReadingPalette.ink(scheme))
@@ -262,9 +272,9 @@ struct RetentionModal: View {
             .padding(.vertical, 18)
 
             HStack {
-                quietButton("Not now", action: onClose)
+                quietButton("Finish later", action: onClose)
                     .keyboardShortcut(.cancelAction)
-                    .help("Never mind — back to the page")
+                    .help("Close this check-in — your answer is saved")
                 Spacer()
             }
             .padding(.horizontal, 16)
@@ -323,7 +333,7 @@ struct RetentionModal: View {
 
     // MARK: Failed (kind error + retry)
 
-    private func failureView(_ message: String) -> some View {
+    private func failureView(_ failure: RetentionController.Failure) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 kicker("QUICK CHECK-IN")
@@ -331,11 +341,11 @@ struct RetentionModal: View {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text("Couldn’t reach Claude — your answer is safe")
+                    Text(failureHeadline(failure))
                         .font(.system(size: 13, weight: .semibold, design: .serif))
                         .foregroundStyle(ReadingPalette.ink(scheme))
                 }
-                ClaudeFailureBody(failure: ClaudeFailure(rendered: message))
+                ClaudeFailureBody(failure: ClaudeFailure(rendered: failure.message))
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -344,25 +354,46 @@ struct RetentionModal: View {
             hairline
 
             HStack {
-                quietButton("Skip for now", action: onClose)
-                    .keyboardShortcut(.cancelAction)
-                    .help("No harm done — back to the page")
+                switch failure {
+                case .claude:
+                    quietButton("Discard answer", action: discardAndClose)
+                        .help("Permanently delete this saved answer")
+                    quietButton("Close", action: onClose)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Close for now — your answer stays saved")
+                case .storage:
+                    quietButton("Back to answer", action: controller.resumeEditing)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Return to the field so you can copy your answer")
+                }
                 Spacer()
-                if ClaudeService.shared.isAvailable {
-                    primaryButton("Try Again", action: controller.retry)
-                        .keyboardShortcut(.defaultAction)
-                        .help("Send the same answer again")
-                } else {
-                    // Without the CLI there is nothing to retry, so the button
-                    // that would have lied is replaced by the one thing that
-                    // actually helps — and it works precisely when Claude
-                    // doesn't.
-                    ClaudeInstallButton()
+                if case .claude = failure {
+                    if ClaudeService.shared.isAvailable {
+                        primaryButton("Try Again", action: controller.retry)
+                            .keyboardShortcut(.defaultAction)
+                            .help("Send the same answer again")
+                    } else {
+                        // Without the CLI there is nothing to retry, so the
+                        // install action replaces it. The saved draft remains.
+                        ClaudeInstallButton()
+                    }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
         }
+    }
+
+    private func failureHeadline(_ failure: RetentionController.Failure) -> String {
+        switch failure {
+        case .claude: "Couldn’t reach Claude — saved on this Mac"
+        case .storage: "Couldn’t save your answer"
+        }
+    }
+
+    private func discardAndClose() {
+        controller.discardDraft()
+        onClose()
     }
 
     // MARK: Shared pieces

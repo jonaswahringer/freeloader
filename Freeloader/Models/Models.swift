@@ -59,6 +59,8 @@ final class Book {
     var notes: [Note] = []
     @Relationship(deleteRule: .cascade, inverse: \RetentionResult.book)
     var retentionResults: [RetentionResult] = []
+    @Relationship(deleteRule: .cascade, inverse: \RetentionDraft.book)
+    var retentionDrafts: [RetentionDraft] = []
     @Relationship(deleteRule: .cascade, inverse: \QuizAttempt.book)
     var quizAttempts: [QuizAttempt] = []
 
@@ -234,16 +236,22 @@ final class ReadingPosition {
     /// to the default instead of failing to decode. Optional so existing
     /// stores migrate; nil means "never chosen" → `ReadingMode.fallback`.
     var readingMode: String?
+    /// Whether the reading cursor enlarges and pushes apart nearby words.
+    ///
+    /// Optional so existing stores migrate without a required backfill; nil
+    /// preserves the original, enabled behaviour.
+    var cursorMagnificationEnabled: Bool?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
         self.wordsPerMinute = wordsPerMinute
         self.fontSize = fontSize
         self.readingMode = readingMode
+        self.cursorMagnificationEnabled = cursorMagnificationEnabled
         self.updatedAt = updatedAt
     }
 }
@@ -291,9 +299,9 @@ final class ThreadMessage {
 
 /// One graded retention check-in (ticket 09): the reader's own words about a
 /// just-finished section, Claude's verdict, and the encouraging feedback that
-/// was shown. Only GRADED submissions are stored — skips leave no trace — and
-/// with `RetentionTunables.promptOncePerSection` a stored result is also what
-/// keeps that (chapter, section) from being asked about again.
+/// was shown. Submitted answers first live in `RetentionDraft`; this result is
+/// the completed form after grading. With `RetentionTunables.promptOncePerSection`
+/// a stored result keeps that (chapter, section) from being asked about again.
 @Model
 final class RetentionResult {
     var createdAt: Date
@@ -331,6 +339,43 @@ final class RetentionResult {
         self.question = question
         self.verdict = verdict
         self.feedback = feedback
+    }
+}
+
+/// A reader's submitted check-in answer that has not received a grade yet.
+///
+/// The draft is written before the Claude call starts. A network failure,
+/// rate limit, modal close, app quit, or crash therefore cannot take the
+/// reader's words with it. A successful grade promotes the answer into a
+/// `RetentionResult` and removes this row. There is at most one draft per
+/// (book, chapter, section); `RetentionController` owns that invariant.
+@Model
+final class RetentionDraft {
+    var createdAt: Date
+    var updatedAt: Date
+    var chapterIndex: Int
+    var sectionIndex: Int
+    var isChapterEnd: Bool
+    var question: String
+    var answer: String
+    var book: Book?
+
+    init(
+        createdAt: Date = .now,
+        updatedAt: Date = .now,
+        chapterIndex: Int,
+        sectionIndex: Int,
+        isChapterEnd: Bool,
+        question: String,
+        answer: String
+    ) {
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.chapterIndex = chapterIndex
+        self.sectionIndex = sectionIndex
+        self.isChapterEnd = isChapterEnd
+        self.question = question
+        self.answer = answer
     }
 }
 

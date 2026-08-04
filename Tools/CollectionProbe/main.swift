@@ -15,6 +15,7 @@ enum CollectionProbe {
             ThreadMessage.self,
             Note.self,
             RetentionResult.self,
+            RetentionDraft.self,
             QuizAttempt.self,
         ])
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)

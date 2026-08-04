@@ -13,9 +13,10 @@ import Observation
 // - the AssembledContext (ticket 07's convention: wiki-dir cwd + inline
 //   excerpt), assembled ONCE at open with the retention-grader voice
 //   (`graderRole`) instead of the default companion role,
-// - persisting the graded RetentionResult. Only GRADED submissions are
-//   stored — skips, cancels and failures leave no trace, so a skipped
-//   section asks again next time it's finished.
+// - persisting the reader's answer BEFORE grading as a RetentionDraft, then
+//   promoting it to a RetentionResult after a successful grade. Closing,
+//   cancelling and failures keep submitted words; only an explicit discard
+//   removes a draft.
 //
 // The grade is a one-shot structured call (no session threading): the JSON
 // schema constrains Claude to `{ verdict, feedback }`, decoded via
@@ -61,14 +62,72 @@ enum RetentionVerdict: String, Sendable, Equatable {
     }
 }
 
+struct RetentionGrade: Sendable, Equatable {
+    let verdict: RetentionVerdict
+    let feedback: String
+}
+
+/// The seam between the retention state machine and the remote grader. The
+/// live adapter speaks to Claude; the test adapter can fail immediately with
+/// a rate limit, which makes answer durability deterministic to verify.
+protocol RetentionGrading: Sendable {
+    func grade(
+        answer: String,
+        isChapterEnd: Bool,
+        context: AssembledContext
+    ) async throws -> RetentionGrade
+}
+
+struct ClaudeRetentionGrader: RetentionGrading {
+    private struct Payload: Codable, Sendable {
+        let verdict: String
+        let feedback: String
+    }
+
+    func grade(
+        answer: String,
+        isChapterEnd: Bool,
+        context: AssembledContext
+    ) async throws -> RetentionGrade {
+        let reply = try await ClaudeService.shared.ask(
+            RetentionController.gradingQuestion(
+                answer: answer,
+                isChapterEnd: isChapterEnd
+            ),
+            context: context,
+            lane: .judgement,
+            jsonSchema: RetentionController.gradeSchema,
+            maxTurns: 12
+        )
+        let payload = try reply.decodeStructured(Payload.self)
+        return RetentionGrade(
+            // The schema's enum makes an unknown verdict near-impossible; if
+            // one slips through anyway, "close" is the kindest default.
+            verdict: RetentionVerdict(rawValue: payload.verdict) ?? .close,
+            feedback: payload.feedback
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class RetentionController {
+    enum Failure: Equatable {
+        case claude(String)
+        case storage(String)
+
+        var message: String {
+            switch self {
+            case .claude(let message), .storage(let message): message
+            }
+        }
+    }
+
     enum Phase: Equatable {
         case composing
         case grading
         case feedback(RetentionVerdict, String)
-        case failed(String)
+        case failed(Failure)
     }
 
     let chapterIndex: Int
@@ -80,11 +139,15 @@ final class RetentionController {
     private let book: Book
     private let context: AssembledContext
     private let modelContext: ModelContext
+    private let grader: any RetentionGrading
     private(set) var phase: Phase = .composing
-    /// Answer awaiting a grade — kept for retry after a failure, so the
-    /// reader's words survive a network hiccup.
-    private var pendingAnswer: String?
+    /// The one source of truth for the field and retry path. Once submitted,
+    /// the same text also lives in `draft` on disk.
+    private(set) var answer: String
+    private var draft: RetentionDraft?
     private var task: Task<Void, Never>?
+
+    var hasSavedDraft: Bool { draft != nil }
 
     /// Drives the grading-phase copy ("Checking with the book's notes…" vs a
     /// plain "Reading it back…").
@@ -134,7 +197,8 @@ final class RetentionController {
         sectionIndex: Int,
         isChapterEnd: Bool,
         context: AssembledContext,
-        modelContext: ModelContext
+        modelContext: ModelContext,
+        grader: any RetentionGrading = ClaudeRetentionGrader()
     ) {
         self.book = book
         self.chapterIndex = chapterIndex
@@ -142,27 +206,70 @@ final class RetentionController {
         self.isChapterEnd = isChapterEnd
         self.context = context
         self.modelContext = modelContext
+        self.grader = grader
+        let saved = book.retentionDrafts.first {
+            $0.chapterIndex == chapterIndex && $0.sectionIndex == sectionIndex
+        }
+        self.draft = saved
+        self.answer = saved?.answer ?? ""
     }
 
-    /// Sends the reader's answer off for grading. Empty/whitespace answers
-    /// are a no-op here — the modal treats them as a skip and closes instead.
+    func updateAnswer(_ text: String) {
+        answer = text
+    }
+
+    /// Saves the reader's answer, then sends it for grading. Empty/whitespace
+    /// answers are a no-op here — the modal treats them as a skip.
     func submit(_ text: String) {
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty, phase == .composing else { return }
-        pendingAnswer = answer
+        self.answer = answer
+        do {
+            try persistDraft(answer)
+        } catch {
+            phase = .failed(.storage(
+                "Freeloader couldn’t save your answer. It is still on this card; copy it before closing.\n\n\(error.localizedDescription)"
+            ))
+            return
+        }
         grade(answer)
     }
 
     func retry() {
-        guard case .failed = phase, let answer = pendingAnswer else { return }
+        guard case .failed(.claude) = phase, let draft else { return }
+        answer = draft.answer
         grade(answer)
     }
 
-    /// Stops waiting for an in-flight grade (the CLI process winds down on
-    /// its own watchdog; we just drop the result — nothing is stored).
+    func resumeEditing() {
+        guard case .failed(.storage) = phase else { return }
+        phase = .composing
+    }
+
+    /// The only path that deliberately removes the saved words.
+    func discardDraft() {
+        task?.cancel()
+        task = nil
+        guard let draft else { return }
+        modelContext.delete(draft)
+        try? modelContext.save()
+        self.draft = nil
+    }
+
+    /// Stops waiting for an in-flight grade. The CLI process winds down on its
+    /// own watchdog; the durable draft stays available for a later retry.
     func cancel() {
         task?.cancel()
         task = nil
+        // If a restored draft was edited before closing, keep the latest text.
+        if let draft {
+            let trimmed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                draft.answer = trimmed
+                draft.updatedAt = .now
+                try? modelContext.save()
+            }
+        }
         // A quiz generation in flight when the reader closes the modal is
         // dropped the same way a grade is — the CLI winds down on its own
         // watchdog. The QuizAttempt row stays: the call was made, so the set
@@ -171,11 +278,6 @@ final class RetentionController {
     }
 
     // MARK: Grading call (one-shot, structured)
-
-    private struct GradePayload: Codable, Sendable {
-        let verdict: String
-        let feedback: String
-    }
 
     /// Constrains the reply to exactly the two fields the feedback card
     /// shows; the verdict enum keeps the persisted strings closed.
@@ -244,21 +346,16 @@ final class RetentionController {
         // re-snapshots, because it is genuinely a second grading.
         wikiReadiness = WikiReadiness.snapshot(for: book)
         let context = self.context
-        let question = Self.gradingQuestion(answer: answer, isChapterEnd: isChapterEnd)
+        let grader = self.grader
+        let isChapterEnd = self.isChapterEnd
         task = Task { [weak self] in
             do {
-                let reply = try await ClaudeService.shared.ask(
-                    question,
-                    context: context,
-                    lane: .judgement,
-                    jsonSchema: Self.gradeSchema,
-                    maxTurns: 12
+                let grade = try await grader.grade(
+                    answer: answer,
+                    isChapterEnd: isChapterEnd,
+                    context: context
                 )
                 guard let self, !Task.isCancelled else { return }
-                let payload = try reply.decodeStructured(GradePayload.self)
-                // The schema's enum makes an unknown verdict near-impossible;
-                // if one slips through anyway, "close" is the kindest default.
-                let verdict = RetentionVerdict(rawValue: payload.verdict) ?? .close
                 let result = RetentionResult(
                     chapterIndex: chapterIndex,
                     sectionIndex: sectionIndex,
@@ -267,19 +364,55 @@ final class RetentionController {
                     // asked, and the template it was rendered from is only a
                     // faithful answer until the wording changes.
                     question: Self.askedQuestion(isChapterEnd: isChapterEnd),
-                    verdict: verdict.rawValue,
-                    feedback: payload.feedback
+                    verdict: grade.verdict.rawValue,
+                    feedback: grade.feedback
                 )
                 modelContext.insert(result)
                 result.book = book
-                pendingAnswer = nil
-                phase = .feedback(verdict, payload.feedback)
+                do {
+                    // The answer is already durable as a draft. Save the
+                    // promoted result before removing that safety copy.
+                    try modelContext.save()
+                    if let draft {
+                        modelContext.delete(draft)
+                        try? modelContext.save()
+                        self.draft = nil
+                    }
+                    phase = .feedback(grade.verdict, grade.feedback)
+                } catch {
+                    phase = .failed(.storage(
+                        "Claude answered, but Freeloader couldn’t save the result. Your original answer is still saved.\n\n\(error.localizedDescription)"
+                    ))
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 let message = (error as? ClaudeError)?.errorDescription
                     ?? error.localizedDescription
-                phase = .failed(message)
+                phase = .failed(.claude(message))
             }
         }
+    }
+
+    private func persistDraft(_ answer: String) throws {
+        let saved: RetentionDraft
+        if let draft {
+            saved = draft
+            saved.updatedAt = .now
+            saved.answer = answer
+            saved.question = Self.askedQuestion(isChapterEnd: isChapterEnd)
+            saved.isChapterEnd = isChapterEnd
+        } else {
+            saved = RetentionDraft(
+                chapterIndex: chapterIndex,
+                sectionIndex: sectionIndex,
+                isChapterEnd: isChapterEnd,
+                question: Self.askedQuestion(isChapterEnd: isChapterEnd),
+                answer: answer
+            )
+            modelContext.insert(saved)
+            saved.book = book
+            draft = saved
+        }
+        try modelContext.save()
     }
 }

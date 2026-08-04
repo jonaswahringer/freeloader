@@ -47,6 +47,7 @@ struct RecordEntry: Identifiable {
     enum Payload {
         case thread(DiscussionThread)
         case retention(RetentionResult)
+        case retentionDraft(RetentionDraft)
         case quiz(QuizAttempt)
     }
 
@@ -70,6 +71,8 @@ struct RecordEntry: Identifiable {
     let answer: String?
     /// A short trailing badge: the retention verdict, the quiz's score verdict.
     let verdict: RetentionVerdict?
+    /// A non-verdict state such as a check-in answer waiting to be graded.
+    let status: String?
 
     var isJumpable: Bool { chapterIndex != nil }
 }
@@ -118,7 +121,8 @@ enum RecordBuilder {
                 wordIndex: thread.wordIndex ?? 0,
                 question: thread.selectedText,
                 answer: first,
-                verdict: nil
+                verdict: nil,
+                status: nil
             ))
         }
 
@@ -138,7 +142,29 @@ enum RecordBuilder {
                 // which is exactly why it is now stored.
                 question: result.question ?? RetentionController.storedQuestionFallback,
                 answer: result.answer,
-                verdict: RetentionVerdict(rawValue: result.verdict)
+                verdict: RetentionVerdict(rawValue: result.verdict),
+                status: nil
+            ))
+        }
+
+        // A submitted answer belongs on the reader's record even when Claude
+        // never answered. Hide only a stale duplicate whose successful result
+        // already exists; the result is the completed form of the same entry.
+        for draft in book.retentionDrafts where !book.retentionResults.contains(where: {
+            $0.chapterIndex == draft.chapterIndex && $0.sectionIndex == draft.sectionIndex
+        }) {
+            out.append(RecordEntry(
+                id: "d-\(draft.persistentModelID.hashValue)",
+                kind: .retention,
+                payload: .retentionDraft(draft),
+                createdAt: draft.updatedAt,
+                chapterIndex: draft.chapterIndex,
+                sectionIndex: draft.sectionIndex,
+                wordIndex: 0,
+                question: draft.question,
+                answer: draft.answer,
+                verdict: nil,
+                status: "SAVED"
             ))
         }
 
@@ -155,7 +181,8 @@ enum RecordBuilder {
                 wordIndex: 0,
                 question: "Set \(attempt.setOrdinal) — \(summary)",
                 answer: attempt.score == nil ? "Not answered" : nil,
-                verdict: attempt.score.map(QuizController.verdict(for:))
+                verdict: attempt.score.map(QuizController.verdict(for:)),
+                status: nil
             ))
         }
         return out
