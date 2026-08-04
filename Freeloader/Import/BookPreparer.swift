@@ -314,6 +314,7 @@ final class BookPreparer {
     func importHTMLAndPrepare(
         url: URL,
         parentCollection: LibraryCollection? = nil,
+        asPreview: Bool = false,
         into context: ModelContext
     ) async -> Result<[Book], Error> {
         let id = UUID()
@@ -331,7 +332,10 @@ final class BookPreparer {
 
         let work = Task { @MainActor in
             let books = try await HTMLImporter.importHTML(
-                at: url, parentCollection: parentCollection, into: context
+                at: url,
+                parentCollection: parentCollection,
+                isPreview: asPreview,
+                into: context
             ) { stage in
                 Task { @MainActor in self.enter(stage, for: id) }
             }

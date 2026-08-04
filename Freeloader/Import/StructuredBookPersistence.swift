@@ -55,6 +55,7 @@ enum StructuredBookPersistence {
     static func persist(
         _ plan: HTMLImportPlan,
         parentCollection: LibraryCollection? = nil,
+        isPreview: Bool = false,
         into context: ModelContext
     ) throws -> [Book] {
         let collections = try context.fetch(FetchDescriptor<LibraryCollection>())
@@ -73,7 +74,9 @@ enum StructuredBookPersistence {
         // duplicate. Direct-article imports, including root imports, still
         // compare inside their actual destination.
         let duplicate: HTMLImportedVolume?
-        if plan.collectionTitle != nil, collection == nil {
+        if isPreview {
+            duplicate = nil
+        } else if plan.collectionTitle != nil, collection == nil {
             duplicate = nil
         } else {
             duplicate = plan.volumes.first { volume in
@@ -101,7 +104,8 @@ enum StructuredBookPersistence {
                 volume.book,
                 sourceFileName: volume.sourceURL.absoluteString,
                 coverImageData: nil,
-                structureIsDeclared: true
+                structureIsDeclared: true,
+                isPreview: isPreview
             )
             context.insert(book)
             if let destination { destination.add(book) }
@@ -115,7 +119,8 @@ enum StructuredBookPersistence {
         _ structured: StructuredBook,
         sourceFileName: String,
         coverImageData: Data?,
-        structureIsDeclared: Bool
+        structureIsDeclared: Bool,
+        isPreview: Bool = false
     ) -> Book {
         let book = Book(
             title: structured.title,
@@ -123,6 +128,7 @@ enum StructuredBookPersistence {
             sourceFileName: sourceFileName,
             coverImageData: coverImageData
         )
+        book.isPreview = isPreview
         if structureIsDeclared { book.structureRefinedAt = .now }
         for (chapterIndex, structuredChapter) in structured.chapters.enumerated() {
             let chapter = Chapter(index: chapterIndex, title: structuredChapter.title)

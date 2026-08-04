@@ -11,6 +11,19 @@
 -->
 <plist version="1.0">
 <dict>
+	<!-- Chrome uses this narrow route for the extension's "Open in Freeloader"
+	     action. The app still validates both the route and its nested web URL. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.wahringer.freeloader.web</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>freeloader</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

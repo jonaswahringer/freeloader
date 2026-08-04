@@ -12,7 +12,12 @@ import AppKit
 /// saved back — so the adaptor is the seam, and it does nothing but forward.
 final class FreeloaderAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
-        MainActor.assumeIsolated { FileOpenRequests.shared.offer(urls) }
+        // Custom-scheme URLs belong to SwiftUI's `onOpenURL` path below the
+        // scene. Letting them into the file mailbox would also try to parse the
+        // route itself as a PDF preview.
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        MainActor.assumeIsolated { FileOpenRequests.shared.offer(files) }
     }
 }
 #endif

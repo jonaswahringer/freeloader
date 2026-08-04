@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Freeloader Reader</title>
+  <link rel="stylesheet" href="reader.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">FREELOADER</div>
+    <div class="controls" aria-label="Reading controls">
+      <button id="smaller" title="Smaller text" aria-label="Smaller text">A−</button>
+      <button id="larger" title="Larger text" aria-label="Larger text">A+</button>
+      <button id="width" title="Change text width">Width</button>
+      <button id="font" title="Change typeface">Serif</button>
+      <button id="theme" title="Change theme">Theme</button>
+      <button id="open-app" class="open-app">Open in Freeloader</button>
+    </div>
+  </header>
+  <main class="page">
+    <p id="site" class="site"></p>
+    <h1 id="title"></h1>
+    <p id="byline" class="byline"></p>
+    <article id="article"></article>
+    <p class="source"><a id="source" target="_blank" rel="noreferrer">View original page</a></p>
+  </main>
+  <p id="error" class="error" hidden></p>
+  <script src="reader.js"></script>
+</body>
+</html>

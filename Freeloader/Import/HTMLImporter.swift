@@ -170,11 +170,18 @@ enum HTMLImporter {
     static func importHTML(
         at sourceURL: URL,
         parentCollection: LibraryCollection? = nil,
+        isPreview: Bool = false,
         into context: ModelContext,
         report: @escaping @Sendable (PreparationStage) -> Void = { _ in }
     ) async throws -> [Book] {
         report(.reading)
         let importPlan = try await plan(at: sourceURL)
+        // A preview has one reader and one keep/discard decision. A site index
+        // creates several books, so it remains a library import instead of
+        // leaving invisible sibling previews behind when the first one closes.
+        guard !isPreview || (importPlan.collectionTitle == nil && importPlan.volumes.count == 1) else {
+            throw HTMLImportError.unsupportedHTML("Open a single article, not a book index")
+        }
         try Task.checkCancellation()
         report(.structuring)
         try Task.checkCancellation()
@@ -182,7 +189,10 @@ enum HTMLImporter {
         try Task.checkCancellation()
         report(.saving)
         return try StructuredBookPersistence.persist(
-            importPlan, parentCollection: parentCollection, into: context
+            importPlan,
+            parentCollection: parentCollection,
+            isPreview: isPreview,
+            into: context
         )
     }
 

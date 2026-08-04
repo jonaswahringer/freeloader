@@ -172,6 +172,7 @@ struct LibraryView: View {
             // The Chrome extension hands over exactly one validated web URL.
             // This modifier stays outside the navigation root for the same
             // reason as Finder opens: it must work while a book is on screen.
+            .onOpenURL(perform: openIncomingURL)
     }
 
     private var navigation: some View {
@@ -1135,6 +1136,44 @@ struct LibraryView: View {
         }
     }
 
+    /// The single door for every URL the system hands the app, of which there
+    /// are two kinds and they must not be confused for each other.
+    ///
+    /// This dispatch is load-bearing, and it was learned the hard way: adding
+    /// `onOpenURL` anywhere in the scene makes SwiftUI take over URL delivery
+    /// wholesale, and `NSApplicationDelegate.application(_:open:)` starts
+    /// receiving an EMPTY array — so the extension route silently broke every
+    /// Finder open, with no error anywhere, the file simply never arriving. The
+    /// delegate is kept as the cold-launch path, but anything that reaches the
+    /// scene is sorted here rather than assumed to be a web route.
+    private func openIncomingURL(_ url: URL) {
+        if url.isFileURL {
+            // Through the mailbox, not straight to `preview` — `onOpenURL` can
+            // fire in more than one window, and the mailbox is where "one file,
+            // one preview" is decided.
+            openRequests.offer([url])
+            drainOpenRequests()
+        } else {
+            openExtensionRoute(url)
+        }
+    }
+
+    private func openExtensionRoute(_ route: URL) {
+        guard let source = FreeloaderExtensionRoute.sourceURL(from: route) else { return }
+        Task {
+            switch await BookPreparer.shared.importHTMLAndPrepare(
+                url: source, asPreview: true, into: context
+            ) {
+            case .success(let books):
+                guard let book = books.first else { return }
+                path.append(OpenBook(book: book, resumeAnswered: true))
+            case .failure:
+                // As with every import path, the preparation card owns the
+                // failure message and remains visible on the shelf.
+                break
+            }
+        }
+    }
 
     private func importBook(at url: URL) {
         // Membership follows the place where the import began, even when the

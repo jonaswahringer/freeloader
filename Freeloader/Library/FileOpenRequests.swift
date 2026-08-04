@@ -22,10 +22,30 @@ final class FileOpenRequests {
 
     private(set) var pending: [URL] = []
 
+    /// Files accepted a moment ago, so the same one arriving twice from two
+    /// directions is opened once.
+    ///
+    /// It genuinely arrives twice: the app delegate is the cold-launch path and
+    /// `onOpenURL` is the scene path, and a given open may ring both — or ring
+    /// `onOpenURL` once per open window. Deduplicating on the way in is what
+    /// keeps that plumbing detail from turning into two previews of one file.
+    /// It forgets after `dedupeWindow` so deliberately reopening the same file
+    /// a moment later still works, which is the whole reason this is a fading
+    /// memory rather than a permanent set.
+    private var acceptedRecently: Set<URL> = []
+
+    private static let dedupeWindow: Duration = .seconds(2)
+
     private init() {}
 
     func offer(_ urls: [URL]) {
-        pending.append(contentsOf: urls)
+        let fresh = urls.filter { acceptedRecently.insert($0).inserted }
+        guard !fresh.isEmpty else { return }
+        pending.append(contentsOf: fresh)
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.dedupeWindow)
+            for url in fresh { self?.acceptedRecently.remove(url) }
+        }
     }
 
     /// Removes and returns everything waiting. Draining is the caller's job so
