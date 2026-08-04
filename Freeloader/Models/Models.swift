@@ -236,16 +236,22 @@ final class ReadingPosition {
     /// to the default instead of failing to decode. Optional so existing
     /// stores migrate; nil means "never chosen" → `ReadingMode.fallback`.
     var readingMode: String?
+    /// Whether the reading cursor enlarges and pushes apart nearby words.
+    ///
+    /// Optional so existing stores migrate without a required backfill; nil
+    /// preserves the original, enabled behaviour.
+    var cursorMagnificationEnabled: Bool?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
         self.wordsPerMinute = wordsPerMinute
         self.fontSize = fontSize
         self.readingMode = readingMode
+        self.cursorMagnificationEnabled = cursorMagnificationEnabled
         self.updatedAt = updatedAt
     }
 }
