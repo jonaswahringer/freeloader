@@ -1,0 +1,459 @@
+<!doctype html>
+<!--
+  THROWAWAY PROTOTYPE — do not ship.
+  Question: Which fixed-focus layout best preserves context while removing eye and head travel?
+  Three variants, switchable with ?variant=A, ?variant=B, or ?variant=C.
+  Run: python3 -m http.server 4173 --directory Freeloader/Reading
+  Open: http://localhost:4173/FocusStreamPrototype.html?variant=A
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Freeloader — Focus stream prototype</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --paper: #171513;
+      --paper-warm: #211d18;
+      --ink: #f4eadb;
+      --ink-soft: #b8aa98;
+      --amber: #d99a4e;
+      --amber-pale: #f2c17c;
+      --focus-y: 30vh;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 50% 30%, rgba(217, 154, 78, .055), transparent 34%),
+        linear-gradient(180deg, rgba(255,255,255,.018), transparent 30%, rgba(0,0,0,.16));
+    }
+
+    button, input { font: inherit; }
+
+    .prototype-label {
+      position: fixed;
+      top: 22px;
+      left: 26px;
+      z-index: 20;
+      color: #8f8273;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .18em;
+      text-transform: uppercase;
+    }
+
+    .reader-stage {
+      position: absolute;
+      inset: 0;
+      isolation: isolate;
+    }
+
+    .reader-stage::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background: linear-gradient(180deg,
+        rgba(23,21,19,.98) 0%,
+        transparent 18%,
+        transparent 74%,
+        rgba(23,21,19,.96) 96%);
+    }
+
+    .focus-guide {
+      position: absolute;
+      z-index: 8;
+      top: calc(var(--focus-y) + 45px);
+      left: 50%;
+      width: 112px;
+      height: 1px;
+      transform: translateX(-50%);
+      background: linear-gradient(90deg, transparent, rgba(217,154,78,.72), transparent);
+      box-shadow: 0 0 16px rgba(217,154,78,.3);
+    }
+
+    .token {
+      position: absolute;
+      white-space: nowrap;
+      font-family: ui-serif, Georgia, "New York", serif;
+      transition: transform 220ms cubic-bezier(.2,.72,.2,1), opacity 180ms ease, filter 180ms ease;
+      will-change: transform, opacity, filter;
+      user-select: none;
+    }
+
+    .token.current {
+      z-index: 7;
+      color: var(--ink);
+      font-weight: 650;
+      filter: none !important;
+      opacity: 1 !important;
+      text-shadow: 0 10px 26px rgba(0,0,0,.48), 0 0 22px rgba(217,154,78,.12);
+    }
+
+    /* A — one fixed word, with memory above and anticipation below. */
+    .variant-a .token {
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 23px;
+      letter-spacing: .01em;
+    }
+
+    .variant-a .token.current {
+      font-size: clamp(42px, 5.2vw, 68px);
+      transform: translate(-50%, -50%) scale(1.02);
+    }
+
+    .variant-a .past { color: #b4a899; }
+    .variant-a .future { color: #d4c7b6; }
+
+    /* B — a three-word phrase on one horizon, with context peeling sideways. */
+    .variant-b .horizon {
+      position: absolute;
+      top: var(--focus-y);
+      left: 0;
+      width: 100%;
+      height: 130px;
+      transform: translateY(-50%);
+    }
+
+    .variant-b .token {
+      top: 50%;
+      font-size: clamp(22px, 2.5vw, 34px);
+      transform: translate(-50%, -50%);
+    }
+
+    .variant-b .token.current {
+      font-size: clamp(40px, 4.7vw, 62px);
+    }
+
+    .variant-b .phrase-neighbor {
+      color: #e0d3c2;
+      filter: blur(.25px) !important;
+      opacity: .78 !important;
+    }
+
+    /* C — a page remains as atmosphere while a single word detaches from it. */
+    .variant-c .fog-page {
+      position: absolute;
+      top: 8vh;
+      bottom: 10vh;
+      left: 50%;
+      width: min(760px, 76vw);
+      transform: translateX(-50%);
+      overflow: hidden;
+      color: #bcae9d;
+      font: 24px/1.9 ui-serif, Georgia, "New York", serif;
+      text-align: justify;
+      filter: blur(4.5px);
+      opacity: .24;
+      mask-image: linear-gradient(180deg, transparent 0%, black 16%, black 68%, transparent 100%);
+    }
+
+    .variant-c .fog-page span {
+      display: inline-block;
+      margin-right: .38em;
+    }
+
+    .variant-c .token.current {
+      top: var(--focus-y);
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(46px, 5.5vw, 72px);
+    }
+
+    .variant-c .focus-halo {
+      position: absolute;
+      top: var(--focus-y);
+      left: 50%;
+      width: min(560px, 62vw);
+      height: 160px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: radial-gradient(ellipse, rgba(33,29,24,.96) 20%, rgba(33,29,24,.6) 48%, transparent 74%);
+      box-shadow: 0 24px 80px rgba(0,0,0,.28);
+      z-index: 3;
+    }
+
+    .reading-controls {
+      position: fixed;
+      left: 50%;
+      bottom: 84px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transform: translateX(-50%);
+      padding: 7px;
+      border: 1px solid rgba(217,154,78,.18);
+      border-radius: 999px;
+      background: rgba(40,35,29,.82);
+      box-shadow: 0 16px 44px rgba(0,0,0,.34);
+      backdrop-filter: blur(18px);
+    }
+
+    .reading-controls button {
+      min-width: 38px;
+      height: 34px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: #d8cbbb;
+      cursor: pointer;
+    }
+
+    .reading-controls button:hover { background: rgba(255,255,255,.06); }
+    .reading-controls .play { color: var(--amber-pale); font-weight: 750; }
+    .reading-controls .clutch:active { background: rgba(217,154,78,.16); color: var(--amber-pale); }
+
+    .state-readout {
+      min-width: 214px;
+      padding: 0 10px;
+      color: #9f9283;
+      font-size: 11px;
+      line-height: 1.25;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .state-readout strong { color: #e7dac9; font-weight: 650; }
+
+    .prototype-switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      z-index: 40;
+      display: grid;
+      grid-template-columns: 38px minmax(260px, auto) 38px;
+      align-items: center;
+      transform: translateX(-50%);
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,.18);
+      border-radius: 14px;
+      background: #eee7de;
+      color: #211d18;
+      box-shadow: 0 16px 46px rgba(0,0,0,.52);
+    }
+
+    .prototype-switcher button {
+      height: 38px;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 18px;
+    }
+
+    .prototype-switcher button:hover { background: rgba(33,29,24,.08); }
+    .variant-name { padding: 0 16px; font-size: 12px; font-weight: 720; text-align: center; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .token { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="prototype-label">Throwaway prototype · focus stream</div>
+  <main id="stage" class="reader-stage" aria-live="polite"></main>
+
+  <div class="reading-controls">
+    <button id="sentenceBack" title="Back to the sentence start">↶</button>
+    <button id="play" class="play" title="Play or pause (Space)">Pause</button>
+    <button id="clutch" class="clutch" title="Hold to linger on this word">Hold word</button>
+    <div id="state" class="state-readout"></div>
+    <button id="slower" title="Slower">−</button>
+    <button id="faster" title="Faster">+</button>
+  </div>
+
+  <nav class="prototype-switcher" aria-label="Prototype variants">
+    <button id="previousVariant" aria-label="Previous variant">‹</button>
+    <div id="variantName" class="variant-name"></div>
+    <button id="nextVariant" aria-label="Next variant">›</button>
+  </nav>
+
+  <script>
+    const copy = `The cursor used to travel across the page and ask the eye to chase it. At the edge of every line the rhythm broke. The eye moved down, searched for the beginning, and waited while the highlight caught up. A fixed focus changes the bargain. The word comes to the reader. What has passed remains as a soft memory above or behind it. What comes next is present only as atmosphere. The reader can linger without losing the sentence, step back without hunting, and return to motion from a point that never moved. This prototype is not trying to prove that rapid serial reading improves comprehension. It asks a smaller question. Can a stable focal point feel calmer than the magnified cursor while keeping enough visible context to make the stream feel like part of a book rather than a sequence of flash cards?`;
+    const words = copy.match(/\S+/g);
+    const variants = {
+      A: "A — Vertical memory trail",
+      B: "B — Horizontal phrase horizon",
+      C: "C — Page fog + detached word"
+    };
+
+    let variant = new URLSearchParams(location.search).get("variant") || "A";
+    if (!variants[variant]) variant = "A";
+    let index = 0;
+    let wpm = 320;
+    let playing = true;
+    let clutching = false;
+    let timer = null;
+
+    const stage = document.querySelector("#stage");
+    const state = document.querySelector("#state");
+    const play = document.querySelector("#play");
+    const clutch = document.querySelector("#clutch");
+    const variantName = document.querySelector("#variantName");
+
+    function edgeOpacity(distance) {
+      const normalized = Math.min(Math.abs(distance) / 25, 1);
+      return Math.max(0.015, Math.pow(1 - normalized, 1.7) * .72);
+    }
+
+    function blurFor(distance) {
+      return Math.min(12, 1.2 + Math.abs(distance) * .42);
+    }
+
+    function addGuide() {
+      const guide = document.createElement("div");
+      guide.className = "focus-guide";
+      stage.appendChild(guide);
+    }
+
+    function renderVertical() {
+      stage.className = "reader-stage variant-a";
+      const step = Math.min(21, innerHeight / 43);
+      for (let delta = -25; delta <= 25; delta++) {
+        const wordIndex = index + delta;
+        if (wordIndex < 0 || wordIndex >= words.length) continue;
+        const token = document.createElement("span");
+        token.className = `token ${delta === 0 ? "current" : delta < 0 ? "past" : "future"}`;
+        token.textContent = words[wordIndex];
+        token.style.top = `calc(var(--focus-y) + ${delta * step}px)`;
+        if (delta !== 0) {
+          token.style.opacity = edgeOpacity(delta);
+          token.style.filter = `blur(${blurFor(delta)}px)`;
+          token.style.textShadow = `0 ${delta < 0 ? -5 : 5}px ${8 + Math.abs(delta)}px rgba(0,0,0,.8)`;
+        }
+        stage.appendChild(token);
+      }
+      addGuide();
+    }
+
+    function renderHorizon() {
+      stage.className = "reader-stage variant-b";
+      const horizon = document.createElement("div");
+      horizon.className = "horizon";
+      stage.appendChild(horizon);
+      for (let delta = -25; delta <= 25; delta++) {
+        const wordIndex = index + delta;
+        if (wordIndex < 0 || wordIndex >= words.length) continue;
+        const token = document.createElement("span");
+        const phraseNeighbor = Math.abs(delta) === 1 ? " phrase-neighbor" : "";
+        token.className = `token ${delta === 0 ? "current" : ""}${phraseNeighbor}`;
+        token.textContent = words[wordIndex];
+        token.style.left = `calc(50% + ${delta * 88}px)`;
+        if (Math.abs(delta) > 1) {
+          token.style.opacity = edgeOpacity(delta);
+          token.style.filter = `blur(${blurFor(delta)}px)`;
+          token.style.textShadow = `${delta < 0 ? -8 : 8}px 7px ${10 + Math.abs(delta)}px rgba(0,0,0,.84)`;
+        }
+        horizon.appendChild(token);
+      }
+      addGuide();
+    }
+
+    function renderFog() {
+      stage.className = "reader-stage variant-c";
+      const page = document.createElement("div");
+      page.className = "fog-page";
+      const from = Math.max(0, index - 25);
+      const to = Math.min(words.length, index + 26);
+      words.slice(from, to).forEach(word => {
+        const span = document.createElement("span");
+        span.textContent = word;
+        page.appendChild(span);
+      });
+      stage.appendChild(page);
+      const halo = document.createElement("div");
+      halo.className = "focus-halo";
+      stage.appendChild(halo);
+      const token = document.createElement("span");
+      token.className = "token current";
+      token.textContent = words[index];
+      stage.appendChild(token);
+      addGuide();
+    }
+
+    function render() {
+      stage.replaceChildren();
+      if (variant === "A") renderVertical();
+      if (variant === "B") renderHorizon();
+      if (variant === "C") renderFog();
+      variantName.textContent = variants[variant];
+      play.textContent = playing ? "Pause" : "Play";
+      state.innerHTML = `<strong>${words[index]}</strong><br>${index + 1}/${words.length} · ${wpm} wpm · ${playing ? clutching ? "clutched" : "playing" : "paused"}`;
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      if (!playing || clutching) return;
+      const punctuation = /[.!?]$/.test(words[index]) ? 1.8 : /[,;:]$/.test(words[index]) ? 1.3 : 1;
+      timer = setTimeout(() => {
+        index = (index + 1) % words.length;
+        render();
+        schedule();
+      }, (60000 / wpm) * punctuation);
+    }
+
+    function togglePlay() {
+      playing = !playing;
+      render();
+      schedule();
+    }
+
+    function setVariant(direction) {
+      const keys = Object.keys(variants);
+      const next = (keys.indexOf(variant) + direction + keys.length) % keys.length;
+      variant = keys[next];
+      const url = new URL(location.href);
+      url.searchParams.set("variant", variant);
+      history.replaceState(null, "", url);
+      render();
+    }
+
+    function sentenceStart() {
+      while (index > 0 && !/[.!?]$/.test(words[index - 1])) index--;
+      playing = false;
+      render();
+      schedule();
+    }
+
+    document.querySelector("#previousVariant").addEventListener("click", () => setVariant(-1));
+    document.querySelector("#nextVariant").addEventListener("click", () => setVariant(1));
+    document.querySelector("#sentenceBack").addEventListener("click", sentenceStart);
+    document.querySelector("#slower").addEventListener("click", () => { wpm = Math.max(100, wpm - 20); render(); schedule(); });
+    document.querySelector("#faster").addEventListener("click", () => { wpm = Math.min(600, wpm + 20); render(); schedule(); });
+    play.addEventListener("click", togglePlay);
+    clutch.addEventListener("pointerdown", () => { clutching = true; render(); schedule(); });
+    window.addEventListener("pointerup", () => { if (clutching) { clutching = false; render(); schedule(); } });
+
+    addEventListener("keydown", event => {
+      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
+      if (event.key === "ArrowLeft") { event.preventDefault(); setVariant(-1); }
+      if (event.key === "ArrowRight") { event.preventDefault(); setVariant(1); }
+      if (event.code === "Space") { event.preventDefault(); togglePlay(); }
+    });
+
+    render();
+    schedule();
+  </script>
+</body>
+</html>
