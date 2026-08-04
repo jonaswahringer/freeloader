@@ -1222,9 +1222,16 @@ struct ReadingView: View {
                 .id(column.chapterID)
             } else {
                 // Cold chapter jump: header appears instantly, text fades in
-                // when the (usually prefetched) build + layout lands.
-                interimHeader
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // when the (usually prefetched) build + layout lands — and if
+                // it does not land quickly, the header says so.
+                InterimChapterHeader(
+                    kicker: currentMeta.kicker,
+                    title: currentMeta.title,
+                    fontSize: fontSize,
+                    scheme: scheme,
+                    reduceMotion: reduceMotion
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
         .clipped()
@@ -1262,19 +1269,6 @@ struct ReadingView: View {
             }
         }
         .padding(.bottom, 56)
-    }
-
-    private var interimHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(currentMeta.kicker.uppercased())
-                .font(.system(size: 12, weight: .semibold))
-                .tracking(3.2)
-                .foregroundStyle(ReadingPalette.brand(scheme))
-            Text(currentMeta.title)
-                .font(.system(size: fontSize * 1.9, weight: .bold, design: .serif))
-                .foregroundStyle(ReadingPalette.ink(scheme))
-        }
-        .frame(maxWidth: min(fontSize * 34, 720), alignment: .leading)
     }
 
     // MARK: Chapter navigation
