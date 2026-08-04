@@ -301,7 +301,7 @@ enum MarkdownImporter {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || isRule(trimmed) { index += 1; continue }
             if let heading = heading(in: line) {
-                if heading.level <= 2 { tokens.append(.heading(level: heading.level, title: heading.title)) }
+                if heading.level <= 3 { tokens.append(.heading(level: heading.level, title: heading.title)) }
                 else { tokens.append(.block(paragraph(heading.title))) }
                 index += 1
                 continue
@@ -330,12 +330,12 @@ enum MarkdownImporter {
                     let candidate = lines[index].trimmingCharacters(in: .whitespaces)
                     guard candidate.hasPrefix(">") else { break }
                     let body = candidate.dropFirst().trimmingCharacters(in: .whitespaces)
-                    if !body.isEmpty { quote.append(stripInline(body)) }
+                    if !body.isEmpty { quote.append(body) }
                     index += 1
                 }
                 let value = quote.joined(separator: " ")
                 if !value.isEmpty { tokens.append(.block(ContentBlock(
-                    kind: .quote, items: [ContentBlockItem(marker: nil, text: value)], label: nil
+                    kind: .quote, items: [inlineItem(value)], label: nil
                 ))) }
                 continue
             }
@@ -344,12 +344,23 @@ enum MarkdownImporter {
                 var items: [ContentBlockItem] = []
                 while index < lines.count {
                     if let item = listItem(in: lines[index]), item.numbered == numbered {
-                        items.append(ContentBlockItem(marker: item.marker, text: stripInline(item.text)))
+                        var parsed = inlineItem(item.text)
+                        parsed.marker = numbered ? item.marker : "•"
+                        items.append(parsed)
                         index += 1
                     } else if !lines[index].trimmingCharacters(in: .whitespaces).isEmpty,
                               !items.isEmpty,
                               heading(in: lines[index]) == nil {
-                        items[items.count - 1].text += " " + stripInline(lines[index].trimmingCharacters(in: .whitespaces))
+                        let continuation = inlineItem(lines[index].trimmingCharacters(in: .whitespaces))
+                        let oldCount = items[items.count - 1].text.count
+                        items[items.count - 1].text += " " + continuation.text
+                        if let ranges = continuation.inlineCodeRanges {
+                            let shifted = ranges.map {
+                                ($0.lowerBound + oldCount + 1)..<($0.upperBound + oldCount + 1)
+                            }
+                            items[items.count - 1].inlineCodeRanges =
+                                (items[items.count - 1].inlineCodeRanges ?? []) + shifted
+                        }
                         index += 1
                     } else { break }
                 }
@@ -359,14 +370,24 @@ enum MarkdownImporter {
                 continue
             }
             if index + 1 < lines.count, looksLikeTableRow(trimmed), isTableSeparator(lines[index + 1]) {
-                var rows = [tableRow(trimmed)]
+                let headers = tableCells(trimmed)
+                var rows: [[String]] = []
                 index += 2
                 while index < lines.count, looksLikeTableRow(lines[index].trimmingCharacters(in: .whitespaces)) {
-                    rows.append(tableRow(lines[index].trimmingCharacters(in: .whitespaces)))
+                    rows.append(tableCells(lines[index].trimmingCharacters(in: .whitespaces)))
                     index += 1
                 }
+                let items = [ContentBlockItem(
+                    marker: nil, text: headers.joined(separator: " / "), columns: headers
+                )] + rows.map { row in
+                    let padded = normalizedTableRow(row, columnCount: headers.count)
+                    let labels = zip(headers, padded).map { "\($0): \($1)" }
+                    return ContentBlockItem(
+                        marker: nil, text: labels.joined(separator: " / "), columns: padded
+                    )
+                }
                 tokens.append(.block(ContentBlock(
-                    kind: .table, items: rows.map { ContentBlockItem(marker: nil, text: $0) }, label: nil
+                    kind: .table, items: items, label: nil
                 )))
                 continue
             }
@@ -380,7 +401,7 @@ enum MarkdownImporter {
                     || (index + 1 < lines.count && looksLikeTableRow(candidateTrimmed) && isTableSeparator(lines[index + 1])) {
                     break
                 }
-                paragraphLines.append(stripInline(candidateTrimmed))
+                paragraphLines.append(candidateTrimmed)
                 index += 1
             }
             let value = paragraphLines.filter { !$0.isEmpty }.joined(separator: " ")
@@ -392,6 +413,17 @@ enum MarkdownImporter {
 
     private static func singleFileBook(_ document: Document, fallbackTitle: String) -> StructuredBook {
         let title = document.metadata.title ?? firstH1(in: document) ?? fallbackTitle
+        let h1Count = document.tokens.reduce(into: 0) {
+            if case .heading(level: 1, _) = $1 { $0 += 1 }
+        }
+        let hasH2 = document.tokens.contains {
+            if case .heading(level: 2, _) = $0 { return true }
+            return false
+        }
+        // A single-file article normally has one H1 document title and H2
+        // major sections. Those H2s are useful outline destinations, so they
+        // become chapters. Multi-H1 manuscripts retain H1 chapters.
+        let chapterLevel = h1Count <= 1 && hasH2 ? 2 : 1
         var chapters: [StructuredChapter] = []
         var chapter = StructuredChapter(title: title, sections: [])
         var section = StructuredSection(title: nil, blocks: [])
@@ -409,7 +441,7 @@ enum MarkdownImporter {
         for token in document.tokens {
             switch token {
             case .heading(let level, let heading):
-                if level == 1 {
+                if level < chapterLevel {
                     if !consumedFirstH1, chapter.sections.isEmpty, section.blocks.isEmpty {
                         chapter.title = heading
                         consumedFirstH1 = true
@@ -417,6 +449,9 @@ enum MarkdownImporter {
                         closeChapter()
                         chapter = StructuredChapter(title: heading, sections: [])
                     }
+                } else if level == chapterLevel {
+                    closeChapter()
+                    chapter = StructuredChapter(title: heading, sections: [])
                 } else {
                     closeSection()
                     section.title = heading
@@ -472,7 +507,7 @@ enum MarkdownImporter {
     }
 
     private static func paragraph(_ text: String) -> ContentBlock {
-        ContentBlock(kind: .paragraph, items: [ContentBlockItem(marker: nil, text: text)], label: nil)
+        ContentBlock(kind: .paragraph, items: [inlineItem(text)], label: nil)
     }
 
     private static func heading(in line: String) -> (level: Int, title: String)? {
@@ -533,17 +568,68 @@ enum MarkdownImporter {
         return compact.count >= 3 && compact.allSatisfy { $0 == "-" || $0 == ":" }
     }
 
-    private static func tableRow(_ line: String) -> String {
+    private static func tableCells(_ line: String) -> [String] {
         line.split(separator: "|", omittingEmptySubsequences: true)
             .map { stripInline($0.trimmingCharacters(in: .whitespaces)) }
-            .joined(separator: " · ")
     }
 
-    /// Inline attributes have nowhere honest to go in the current model. In
-    /// particular, author bold must not masquerade as the reader's bionic
-    /// emphasis. Links keep their human-visible text; their destination is
-    /// intentionally dropped until the link model from tickets 48/49 exists.
+    private static func normalizedTableRow(_ cells: [String], columnCount: Int) -> [String] {
+        guard columnCount > 0 else { return cells }
+        if cells.count >= columnCount { return Array(cells.prefix(columnCount)) }
+        return cells + Array(repeating: "", count: columnCount - cells.count)
+    }
+
+    /// Author bold must not masquerade as the reader's bionic emphasis. Links
+    /// keep their human-visible text; their destination is intentionally
+    /// dropped until the link model from tickets 48/49 exists. Inline code is
+    /// the exception: its character ranges survive because they change how
+    /// technical prose must be read.
+    private struct ParsedInline {
+        var text: String
+        var codeRanges: [Range<Int>]
+    }
+
+    /// Removes Markdown decoration while retaining the exact character ranges
+    /// that were enclosed in backticks. This keeps the persisted text clean
+    /// for search/copy and gives the renderer enough information to restore a
+    /// real inline-code treatment.
+    private static func parseInline(_ text: String) -> ParsedInline {
+        var output = ""
+        var ranges: [Range<Int>] = []
+        var remainder = text[...]
+        while let open = remainder.firstIndex(of: "`") {
+            let before = String(remainder[..<open])
+            output += stripInlineDecoration(before)
+            let afterOpen = remainder.index(after: open)
+            guard let close = remainder[afterOpen...].firstIndex(of: "`") else {
+                output += stripInlineDecoration(String(remainder[open...]))
+                remainder = ""[...]
+                break
+            }
+            let code = String(remainder[afterOpen..<close])
+            let start = output.count
+            output += code
+            if !code.isEmpty { ranges.append(start..<(start + code.count)) }
+            remainder = remainder[remainder.index(after: close)...]
+        }
+        output += stripInlineDecoration(String(remainder))
+        return ParsedInline(text: output, codeRanges: ranges)
+    }
+
+    private static func inlineItem(_ text: String) -> ContentBlockItem {
+        let parsed = parseInline(text)
+        return ContentBlockItem(
+            marker: nil,
+            text: parsed.text,
+            inlineCodeRanges: parsed.codeRanges.isEmpty ? nil : parsed.codeRanges
+        )
+    }
+
     private static func stripInline(_ text: String) -> String {
+        parseInline(text).text
+    }
+
+    private static func stripInlineDecoration(_ text: String) -> String {
         var result = text
         result = result.replacingOccurrences(
             of: #"!\[([^]]*)\]\([^)]+\)"#, with: "$1", options: .regularExpression

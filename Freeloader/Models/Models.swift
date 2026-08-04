@@ -246,10 +246,13 @@ final class ReadingPosition {
     /// reasons as `readingMode`; nil means "never chosen" →
     /// `PresentationMode.fallback` (the page).
     var presentationMode: String?
+    /// Page-density preset (`TypographyPreset.rawValue`). Optional so existing
+    /// libraries open in the original focused treatment.
+    var typographyPreset: String?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, presentationMode: String? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, presentationMode: String? = nil, typographyPreset: String? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
@@ -258,6 +261,7 @@ final class ReadingPosition {
         self.readingMode = readingMode
         self.cursorMagnificationEnabled = cursorMagnificationEnabled
         self.presentationMode = presentationMode
+        self.typographyPreset = typographyPreset
         self.updatedAt = updatedAt
     }
 }

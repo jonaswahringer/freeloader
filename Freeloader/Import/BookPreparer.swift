@@ -536,14 +536,18 @@ final class BookPreparer {
     /// call its `@State` seed makes, so a warm and the read that follows
     /// cannot disagree.
     static func fontSize(for book: Book) -> CGFloat {
-        ReadingTypeTunables.size(for: book)
+        preset(for: book).renderedSize(ReadingTypeTunables.size(for: book))
     }
 
     /// The emphasis mode `ReadingView` will open this book in — same reasoning
     /// as `fontSize(for:)`, and now load-bearing in the same way: mode is part
     /// of both cache keys (ticket 29), so warming the wrong one warms nothing.
     static func mode(for book: Book) -> ReadingMode {
-        ReadingTypeTunables.mode(for: book)
+        preset(for: book).renderedMode(ReadingTypeTunables.mode(for: book))
+    }
+
+    static func preset(for book: Book) -> TypographyPreset {
+        ReadingTypeTunables.typographyPreset(for: book)
     }
 
     /// The spec the reading view is going to ask for — or nil when we cannot
@@ -558,7 +562,7 @@ final class BookPreparer {
         guard let pageWidth = ReadingViewportMemory.pageWidth else { return nil }
         return ColumnLayoutSpec(
             fontSize: fontSize(for: book), pageWidth: pageWidth, dark: true,
-            mode: mode(for: book)
+            mode: mode(for: book), typography: preset(for: book)
         )
     }
 

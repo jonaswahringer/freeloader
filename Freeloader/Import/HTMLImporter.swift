@@ -380,7 +380,13 @@ enum HTMLImporter {
                     if !tableRows.isEmpty {
                         appendBlock(ContentBlock(
                             kind: .table,
-                            items: tableRows.map { ContentBlockItem(marker: nil, text: $0.joined(separator: " · ")) },
+                            items: tableRows.map { row in
+                                ContentBlockItem(
+                                    marker: nil,
+                                    text: row.joined(separator: " / "),
+                                    columns: row
+                                )
+                            },
                             label: nil
                         ))
                     }
@@ -420,7 +426,7 @@ enum HTMLImporter {
                 case "li":
                     guard let listKind else { continue }
                     let ordinal = listItems.count + 1
-                    listItems.append(ContentBlockItem(marker: listKind == .numberedList ? "\(ordinal)." : "-", text: text))
+                    listItems.append(ContentBlockItem(marker: listKind == .numberedList ? "\(ordinal)." : "•", text: text))
                 case "td", "th": tableCells.append(text)
                 default: break
                 }

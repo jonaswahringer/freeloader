@@ -105,6 +105,14 @@ enum ContentBlockKind: String, Codable, CaseIterable, Hashable, Sendable {
 struct ContentBlockItem: Codable, Hashable, Sendable {
     var marker: String?
     var text: String
+    /// Character ranges in `text` that Markdown declared as inline code.
+    /// Optional keeps already-persisted blocks decodable without a migration;
+    /// PDF/HTML content simply leaves it nil.
+    var inlineCodeRanges: [Range<Int>]? = nil
+    /// Original cells for a table row. `text` remains the searchable,
+    /// source-neutral fallback; renderers that understand tables use these
+    /// cells to retain the row-and-column relationship.
+    var columns: [String]? = nil
 }
 
 struct ContentBlock: Codable, Hashable, Sendable {

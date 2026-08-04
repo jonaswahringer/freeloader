@@ -129,6 +129,20 @@ enum ReadingPalette {
             : Color(hue: 0.1056, saturation: 0.05, brightness: 0.93).opacity(0.9)
     }
 
+    /// A quiet inline-code chip. It must separate a command from prose while
+    /// staying well below the amber cursor and selection washes.
+    static func inlineCodeFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(0.075)
+            : Color.black.opacity(0.055)
+    }
+
+    static func inlineCodeInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(hue: 0.10, saturation: 0.12, brightness: 0.92)
+            : Color(hue: 0.10, saturation: 0.28, brightness: 0.22)
+    }
+
     /// Dim behind the Define/Explain modal — warm-tinted, page still legible.
     static func scrim(_ scheme: ColorScheme) -> Color {
         scheme == .dark
@@ -226,6 +240,12 @@ enum ReadingTypeTunables {
         book?.readingPosition?.presentationMode
             .flatMap(PresentationMode.init(rawValue:)) ?? .fallback
     }
+
+    @MainActor
+    static func typographyPreset(for book: Book?) -> TypographyPreset {
+        book?.readingPosition?.typographyPreset
+            .flatMap(TypographyPreset.init(rawValue:)) ?? .fallback
+    }
 }
 
 // MARK: - Reading view
@@ -246,6 +266,7 @@ struct ReadingView: View {
     /// part of `layoutSpec` — both surfaces render the same laid-out words,
     /// so switching is free and pre-warming never needs to know.
     @State private var presentationMode: PresentationMode
+    @State private var typographyPreset: TypographyPreset
     @State private var showTypeControls = false
     @State private var showPaceControls = false
     @State private var chapterIndex: Int = 0
@@ -420,6 +441,9 @@ struct ReadingView: View {
         _presentationMode = State(
             initialValue: ReadingTypeTunables.presentationMode(for: book)
         )
+        _typographyPreset = State(
+            initialValue: ReadingTypeTunables.typographyPreset(for: book)
+        )
         // Read once, at construction, and deliberately never re-derived from
         // the model afterwards: `addToLibrary` clears `isPreview` immediately
         // so nothing downstream treats the book as provisional for a moment
@@ -482,9 +506,16 @@ struct ReadingView: View {
     private var layoutSpec: ColumnLayoutSpec? {
         guard pageArea.width > 60, pageArea.height > 120 else { return nil }
         return ColumnLayoutSpec(
-            fontSize: fontSize, pageWidth: pageArea.width, dark: scheme == .dark,
-            mode: readingMode
+            fontSize: typographyPreset.renderedSize(fontSize),
+            pageWidth: pageArea.width,
+            dark: scheme == .dark,
+            mode: typographyPreset.renderedMode(readingMode),
+            typography: typographyPreset
         )
+    }
+
+    private var readingFontSize: CGFloat {
+        typographyPreset.renderedSize(fontSize)
     }
 
     /// Only show a column that belongs to the current chapter — never stale
@@ -560,6 +591,9 @@ struct ReadingView: View {
             }
             .onChange(of: presentationMode) {
                 book?.readingPosition?.presentationMode = presentationMode.rawValue
+            }
+            .onChange(of: typographyPreset) {
+                book?.readingPosition?.typographyPreset = typographyPreset.rawValue
             }
             .task(id: copyPulse) {
                 guard copyPulse > 0 else { return }
@@ -797,10 +831,34 @@ struct ReadingView: View {
         viewport.rect.height > 0 ? viewport.rect.height : pageArea.height
     }
 
+    /// Clear space kept above a navigation target inside the already-clipped
+    /// reading surface. This is independent of the window toolbar height, so
+    /// open, search, and arrow navigation all land by the same rule.
+    private var navigationTopInset: CGFloat {
+        max(readingFontSize * 1.35, 28)
+    }
+
+    private func navigationTargetY(
+        for wordIndex: Int, in column: ChapterLayout
+    ) -> CGFloat? {
+        guard let frame = column.frame(ofWord: wordIndex) else { return nil }
+        var target = max(frame.midY - viewportHeight * 0.3, 0)
+        // When a landing is near the start of a titled section, keep the title
+        // with it instead of centering the first body word and clipping the
+        // heading just above the viewport.
+        if let heading = column.blocks.last(where: { block in
+            guard let id = block.headingWordID, id <= wordIndex else { return false }
+            return frame.minY - block.frame.maxY < viewportHeight * 0.38
+        }) {
+            target = min(target, max(heading.frame.minY - navigationTopInset, 0))
+        }
+        let maxOffset = max(column.totalHeight - viewportHeight, 0)
+        return min(max(target, 0), maxOffset)
+    }
+
     /// Ride the viewport so `cursor` sits ~30% from the top.
     private func scrollToCursor(_ column: ChapterLayout, animated: Bool) {
-        guard let frame = column.frame(ofWord: cursor) else { return }
-        let target = max(frame.midY - viewportHeight * 0.3, 0)
+        guard let target = navigationTargetY(for: cursor, in: column) else { return }
         // Reduce Motion means NO slide, not a shorter one. `.default` is still
         // a ~0.35s eased travel of the whole viewport, which is precisely the
         // motion the setting exists to refuse — and it fired on every landing.
@@ -863,9 +921,18 @@ struct ReadingView: View {
         guard let column = displayedLayout, viewportHeight > 0 else { return }
         let current = viewport.rect.minY
         let maxOffset = max(column.totalHeight - viewportHeight, 0)
-        let target = min(
+        var target = min(
             max(current + CGFloat(direction) * viewportHeight * 0.85, 0), maxOffset
         )
+        // A viewport-sized step can otherwise strand a heading behind the top
+        // edge. If one crosses the landing inset, snap it fully into view.
+        if let heading = column.blocks.first(where: { block in
+            block.headingWordID != nil
+                && block.frame.maxY > target
+                && block.frame.minY < target + navigationTopInset
+        }) {
+            target = min(max(heading.frame.minY - navigationTopInset, 0), maxOffset)
+        }
         // See `scrollToCursor`: a paged chevron is a full-viewport slide, so
         // Reduce Motion jumps it rather than easing it.
         if reduceMotion {
@@ -1226,7 +1293,7 @@ struct ReadingView: View {
                     cursor: cursor,
                     isPlaying: isPlaying,
                     held: heldBoundary == cursor,
-                    fontSize: fontSize,
+                    fontSize: readingFontSize,
                     wordsPerMinute: wpm,
                     scheme: scheme,
                     reduceMotion: reduceMotion,
@@ -1315,7 +1382,7 @@ struct ReadingView: View {
                 InterimChapterHeader(
                     kicker: currentMeta.kicker,
                     title: currentMeta.title,
-                    fontSize: fontSize,
+                    fontSize: readingFontSize,
                     scheme: scheme,
                     reduceMotion: reduceMotion
                 )
@@ -1619,7 +1686,11 @@ struct ReadingView: View {
                     }
                 }
             }
-            .frame(width: min(fontSize * 34, 720, max(pageArea.width, 60)), height: 2)
+            .frame(
+                width: displayedLayout?.spec.columnWidth
+                    ?? min(readingFontSize * 34, 720, max(pageArea.width, 60)),
+                height: 2
+            )
             .opacity(displayedLayout == nil ? 0 : 1)
 
             HStack(spacing: 2) {
@@ -1826,6 +1897,25 @@ struct ReadingView: View {
                             .frame(width: 180)
                         Text("Aa").font(.system(size: 22, design: .serif))
                     }
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Typography")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("Typography", selection: $typographyPreset) {
+                        ForEach(TypographyPreset.allCases) { preset in
+                            Text(preset.label).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
+                    Text(typographyPreset.help)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(height: 28, alignment: .top)
+                        .frame(width: 240, alignment: .leading)
                 }
                 Divider()
                 // Page vs Focus Stream. Lives here with the other "how this

@@ -562,10 +562,31 @@ struct ColumnView: View {
                 .position(x: f.midX, y: f.midY)
         case .listMarker(let marker):
             Text(marker)
-                .font(.system(size: layout.spec.fontSize * 0.92, design: .serif))
-                .foregroundStyle(ReadingPalette.brand(scheme).opacity(0.85))
-                .frame(width: max(f.width - 10, 4), height: f.height, alignment: .trailing)
-                .position(x: max(f.width - 10, 4) / 2, y: f.midY)
+                .font(.system(
+                    size: layout.spec.fontSize * 0.96,
+                    weight: .semibold,
+                    design: .serif
+                ))
+                .foregroundStyle(ReadingPalette.brand(scheme))
+                .frame(width: max(f.width - 8, 4), height: f.height, alignment: .trailing)
+                .position(x: max(f.width - 8, 4) / 2, y: f.midY)
+        case .tableRow(let header, let columns):
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: header ? 7 : 3, style: .continuous)
+                    .fill(header
+                        ? ReadingPalette.boxFill(scheme)
+                        : ReadingPalette.paperGlow(scheme).opacity(0.45))
+                RoundedRectangle(cornerRadius: header ? 7 : 3, style: .continuous)
+                    .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
+                ForEach(1..<max(columns, 1), id: \.self) { column in
+                    Rectangle()
+                        .fill(ReadingPalette.boxBorder(scheme))
+                        .frame(width: 1, height: f.height)
+                        .offset(x: f.width * CGFloat(column) / CGFloat(columns))
+                }
+            }
+            .frame(width: f.width, height: f.height)
+            .position(x: f.midX, y: f.midY)
         case .kicker(let label):
             // A plate's number, set above its legend in the same small caps a
             // box wears — the two are the same gesture, one with a card and one
@@ -732,10 +753,10 @@ struct ColumnBlocksView: View, Equatable {
                     .tracking(3.2)
                     .foregroundStyle(ReadingPalette.brand(scheme))
             case .chapterTitle(let text):
-                headingTitle(text, size: spec.fontSize * 1.9,
+                headingTitle(text, size: spec.fontSize * spec.chapterTitleScale,
                              weight: .bold, ignited: ignited)
             case .sectionTitle(let text):
-                headingTitle(text, size: spec.fontSize * 1.25,
+                headingTitle(text, size: spec.fontSize * spec.sectionTitleScale,
                              weight: .semibold, ignited: ignited)
             }
         }

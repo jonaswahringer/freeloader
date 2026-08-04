@@ -134,21 +134,27 @@ struct FocusStreamView: View {
             let focusY = geo.size.height * FocusStreamTunables.focusFraction
             let step = FocusStreamTunables.lineStep(for: geo.size.height)
             ZStack {
-                ForEach(1...FocusStreamTunables.contextDepth, id: \.self) { depth in
-                    contextLine(depth: -depth)
-                        .position(
-                            x: geo.size.width / 2,
-                            y: focusY - CGFloat(depth) * step
-                        )
-                    contextLine(depth: depth)
-                        .position(
-                            x: geo.size.width / 2,
-                            y: focusY + CGFloat(depth) * step
-                        )
-                }
+                if let row = layout.tableRow(containing: cursor) {
+                    labeledTableRow(row)
+                        .frame(width: min(geo.size.width * 0.78, 620))
+                        .position(x: geo.size.width / 2, y: focusY)
+                } else {
+                    ForEach(1...FocusStreamTunables.contextDepth, id: \.self) { depth in
+                        contextLine(depth: -depth)
+                            .position(
+                                x: geo.size.width / 2,
+                                y: focusY - CGFloat(depth) * step
+                            )
+                        contextLine(depth: depth)
+                            .position(
+                                x: geo.size.width / 2,
+                                y: focusY + CGFloat(depth) * step
+                            )
+                    }
 
-                focusLine(width: geo.size.width)
-                    .position(x: geo.size.width / 2, y: focusY)
+                    focusLine(width: geo.size.width)
+                        .position(x: geo.size.width / 2, y: focusY)
+                }
 
                 // The focal anchor — the one fixed mark the eye returns to.
                 // Brighter while a HOLD owns the pause, so the structural stop
@@ -179,6 +185,31 @@ struct FocusStreamView: View {
     }
 
     // MARK: Rows
+
+    /// Focus Stream cannot preserve aligned columns without moving the focal
+    /// word. Repeat the headers instead, so each row remains self-describing.
+    private func labeledTableRow(_ row: LayoutTableRow) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(row.cells.enumerated()), id: \.offset) { index, value in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(row.headers.indices.contains(index) ? row.headers[index] : "Column \(index + 1)")
+                        .font(.system(size: max(fontSize * 0.68, 12), weight: .semibold))
+                        .foregroundStyle(ReadingPalette.brand(scheme))
+                        .frame(width: 120, alignment: .trailing)
+                    Text(value)
+                        .font(.system(size: max(fontSize * 0.78, 14), design: .serif))
+                        .foregroundStyle(ReadingPalette.ink(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(18)
+        .background(ReadingPalette.boxFill(scheme), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
+        )
+    }
 
     /// One context line: a run of `wordsPerContextLine` words at `depth` rows
     /// from the focus (negative = already read, positive = upcoming), faded
@@ -267,7 +298,8 @@ struct FocusStreamView: View {
                 .font(.system(
                     size: FocusStreamTunables.focusSize(for: fontSize),
                     weight: .medium,
-                    design: word?.role == .code ? .monospaced : .serif
+                    design: word?.role == .code || word?.role == .inlineCode
+                        ? .monospaced : .serif
                 ))
                 .foregroundStyle(
                     heading != nil
@@ -307,7 +339,8 @@ struct FocusStreamView: View {
             .font(.system(
                 size: heading != nil ? size * 0.9 : size,
                 weight: heading != nil ? .semibold : .regular,
-                design: word.role == .code ? .monospaced : .serif
+                design: word.role == .code || word.role == .inlineCode
+                    ? .monospaced : .serif
             ))
             .foregroundStyle(
                 heading != nil

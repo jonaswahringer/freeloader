@@ -46,4 +46,22 @@ final class ReadingPreferencesTests: XCTestCase {
 
         XCTAssertEqual(ReadingTypeTunables.presentationMode(for: book), .page)
     }
+
+    @MainActor
+    func testTypographyPresetDefaultsAndPersistsTechnicalMode() {
+        XCTAssertEqual(ReadingTypeTunables.typographyPreset(for: nil), .focused)
+
+        let book = Book(title: "Technical Book")
+        book.readingPosition = ReadingPosition(typographyPreset: "technical")
+
+        XCTAssertEqual(ReadingTypeTunables.typographyPreset(for: book), .technical)
+        XCTAssertLessThan(
+            TypographyPreset.technical.renderedSize(25),
+            TypographyPreset.focused.renderedSize(25)
+        )
+        XCTAssertEqual(
+            TypographyPreset.technical.renderedMode(.meaning),
+            .plain
+        )
+    }
 }

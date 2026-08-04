@@ -30,6 +30,9 @@ enum ReadingTypeScale {
     static let aside: CGFloat = 0.82
     /// Verbatim code lines.
     static let code: CGFloat = 0.92
+    /// Inline literals sit inside prose and should be distinct without gaining
+    /// the visual weight of a fenced listing.
+    static let inlineCode: CGFloat = 0.88
 }
 
 // MARK: - Bionic rendering (pure functions, callable off-main)
@@ -66,7 +69,8 @@ enum Bionic {
         scheme: ColorScheme,
         emphasis: Emphasis = .body,
         mode: ReadingMode = .fallback,
-        terms: TermWeights = .none
+        terms: TermWeights = .none,
+        inlineCodeRanges: [Range<Int>] = []
     ) -> BuiltParagraph {
         // Quotes read quieter: the bold anchor uses the faded ink, the tail a
         // further-softened ink, and the whole run is italic serif. Asides are
@@ -84,7 +88,9 @@ enum Bionic {
         // Ticket 26: settled for the paragraph in one pass, because a word's
         // bold length depends on the clause it sits in.
         let emphases = wordEmphases(for: words, mode: mode, terms: terms)
+        var settledEmphases: [WordEmphasis] = []
         wordRanges.reserveCapacity(words.count)
+        settledEmphases.reserveCapacity(words.count)
         for (i, word) in words.enumerated() {
             if i > 0 {
                 var gap = AttributedString(" ")
@@ -94,14 +100,37 @@ enum Bionic {
                 offset += 1
             }
             let count = word.count
-            wordRanges.append(offset..<(offset + count))
-            result += bionicWord(
-                String(word), emphasis: emphases[i],
-                size: size, ink: ink, faded: faded, italic: italic
-            )
+            let wordRange = offset..<(offset + count)
+            wordRanges.append(wordRange)
+            let isInlineCode = inlineCodeRanges.contains { $0.overlaps(wordRange) }
+            if isInlineCode {
+                let codeEmphasis = WordEmphasis(
+                    boldCount: 0, headInk: 1, salience: 0, inlineCode: true
+                )
+                settledEmphases.append(codeEmphasis)
+                result += inlineCodeWord(String(word), size: size, scheme: scheme)
+            } else {
+                settledEmphases.append(emphases[i])
+                result += bionicWord(
+                    String(word), emphasis: emphases[i],
+                    size: size, ink: ink, faded: faded, italic: italic
+                )
+            }
             offset += count
         }
-        return BuiltParagraph(text: result, wordRanges: wordRanges, emphases: emphases)
+        return BuiltParagraph(
+            text: result, wordRanges: wordRanges, emphases: settledEmphases
+        )
+    }
+
+    private static func inlineCodeWord(
+        _ word: String, size: CGFloat, scheme: ColorScheme
+    ) -> AttributedString {
+        var attr = AttributedString(word)
+        attr.font = .system(size: size * ReadingTypeScale.inlineCode, design: .monospaced)
+        attr.foregroundColor = ReadingPalette.inlineCodeInk(scheme)
+        attr.backgroundColor = ReadingPalette.inlineCodeFill(scheme)
+        return attr
     }
 
     /// Builds one verbatim code line as a SINGLE monospaced word (ticket 20):
@@ -177,6 +206,21 @@ enum Bionic {
         /// attenuation. Carried so pacing can read the same number the ink
         /// does (ticket 26 decision 5) rather than recomputing an isolated one.
         let salience: Double
+
+        /// True when Markdown declared this word (or part of it) as inline
+        /// code. The layout pass uses the same flag to measure the monospace
+        /// glyphs that were drawn here.
+        let inlineCode: Bool
+
+        init(
+            boldCount: Int, headInk: Double, salience: Double,
+            inlineCode: Bool = false
+        ) {
+            self.boldCount = boldCount
+            self.headInk = headInk
+            self.salience = salience
+            self.inlineCode = inlineCode
+        }
     }
 
     /// Everything the emphasis curve needs about one word, gathered once so a
@@ -551,6 +595,22 @@ struct BuiltBlock: Sendable {
     let kind: ContentBlockKind
     let label: String?
     let items: [BuiltItem]
+    /// Table cells, including the header row. Empty for every other block and
+    /// for legacy flattened tables.
+    let tableCells: [[BuiltParagraph]]
+    /// Plain headers used by Focus Stream's labeled-row fallback.
+    let tableHeaders: [String]
+
+    init(
+        kind: ContentBlockKind, label: String?, items: [BuiltItem],
+        tableCells: [[BuiltParagraph]] = [], tableHeaders: [String] = []
+    ) {
+        self.kind = kind
+        self.label = label
+        self.items = items
+        self.tableCells = tableCells
+        self.tableHeaders = tableHeaders
+    }
 }
 
 struct BuiltSection: Sendable {
@@ -710,17 +770,19 @@ actor ChapterBuilder {
                         marker: nil,
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme,
-                            emphasis: .quote, mode: mode
+                            emphasis: .quote, mode: mode,
+                            inlineCodeRanges: item.inlineCodeRanges ?? []
                         )
                     )
                 }
             case .bulletList, .numberedList:
                 items = block.items.map { item in
                     BuiltItem(
-                        marker: item.marker,
+                        marker: block.kind == .bulletList ? "•" : item.marker,
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme, mode: mode,
-                            terms: terms
+                            terms: terms,
+                            inlineCodeRanges: item.inlineCodeRanges ?? []
                         )
                     )
                 }
@@ -735,21 +797,58 @@ actor ChapterBuilder {
                         marker: item.marker,
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size * ReadingTypeScale.aside,
-                            scheme: scheme, emphasis: .aside, mode: mode, terms: terms
+                            scheme: scheme, emphasis: .aside, mode: mode, terms: terms,
+                            inlineCodeRanges: item.inlineCodeRanges ?? []
                         )
                     )
                 }
-            case .paragraph, .box, .table:
-                // Box body, plain paragraphs, and the table placeholder case all
-                // render as ordinary bionic prose (the box gets its card chrome
-                // from the layout pass; table is a harmless paragraph-like
-                // fallback until real extraction exists).
-                items = block.items.map { item in
+            case .table:
+                // `items` is the readable labeled-row fallback used on narrow
+                // pages. A separate cell matrix retains real columns on a page
+                // with enough measure.
+                let headers = block.items.first?.columns ?? []
+                let fallbackItems: [ContentBlockItem]
+                if headers.isEmpty {
+                    fallbackItems = block.items
+                } else {
+                    fallbackItems = block.items.dropFirst().map { item in
+                        let cells = item.columns ?? []
+                        let labels = zip(headers, cells).map { "\($0): \($1)" }
+                        return ContentBlockItem(
+                            marker: nil,
+                            text: labels.joined(separator: " / ")
+                        )
+                    }
+                }
+                items = fallbackItems.map { item in
                     BuiltItem(
                         marker: nil,
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme, mode: mode,
                             terms: terms
+                        )
+                    )
+                }
+                let cells = block.items.compactMap(\.columns).map { row in
+                    row.map {
+                        Bionic.buildParagraph(
+                            $0, size: size * 0.82, scheme: scheme,
+                            mode: .plain, terms: terms
+                        )
+                    }
+                }
+                return BuiltBlock(
+                    kind: block.kind, label: block.label, items: items,
+                    tableCells: cells, tableHeaders: headers
+                )
+            case .paragraph, .box:
+                items = block.items.map { item in
+                    BuiltItem(
+                        marker: nil,
+                        paragraph: Bionic.buildParagraph(
+                            item.text, size: size, scheme: scheme, mode: mode,
+                            terms: terms,
+                            inlineCodeRanges: item.inlineCodeRanges ?? []
                         )
                     )
                 }

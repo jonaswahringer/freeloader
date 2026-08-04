@@ -462,6 +462,7 @@ struct LayoutWord: Sendable, Identifiable {
 /// Rendering/pacing role of a laid-out word within its content block.
 enum WordRole: UInt8, Sendable, Equatable {
     case body
+    case inlineCode
     case code
     /// A quote's citation ("King Lear 1.4").
     ///
@@ -503,6 +504,8 @@ struct LayoutDecoration: Sendable, Identifiable {
         case attribution(String)
         case code
         case listMarker(String)
+        /// Shaded row and column rules behind a semantic table grid.
+        case tableRow(header: Bool, columns: Int)
     }
     let id: Int
     let kind: Kind
@@ -559,6 +562,14 @@ struct LayoutLine: Sendable {
     let wordRange: Range<Int>
 }
 
+/// One data row retained for Focus Stream, which cannot show a column grid.
+/// Its word range maps the pacing cursor back to the row's labeled values.
+struct LayoutTableRow: Sendable {
+    let wordRange: Range<Int>
+    let headers: [String]
+    let cells: [String]
+}
+
 struct ChapterLayout: Sendable {
     let chapterID: String
     /// The layout spec these frames were built for — the view must render
@@ -569,6 +580,7 @@ struct ChapterLayout: Sendable {
     /// Content-block chrome (box cards, quote rules, code panels, list markers).
     let decorations: [LayoutDecoration]
     let lines: [LayoutLine]
+    let tableRows: [LayoutTableRow]
     /// Full column height (includes top/bottom insets).
     let totalHeight: CGFloat
 
@@ -577,6 +589,10 @@ struct ChapterLayout: Sendable {
     func frame(ofWord index: Int) -> CGRect? {
         guard words.indices.contains(index) else { return nil }
         return words[index].frame
+    }
+
+    func tableRow(containing wordIndex: Int) -> LayoutTableRow? {
+        tableRows.first { $0.wordRange.contains(wordIndex) }
     }
 
     /// Words whose lines intersect the vertical band — the render window.
@@ -672,7 +688,8 @@ struct ChapterLayout: Sendable {
     func sentenceRange(containing index: Int) -> Range<Int>? {
         guard words.indices.contains(index) else { return nil }
         let word = words[index]
-        guard !word.isHeading, word.role == .body else { return nil }
+        guard !word.isHeading,
+              word.role == .body || word.role == .inlineCode else { return nil }
         let section = word.sectionIndex
 
         // Both walks are capped. Extraction can produce a long run carrying no
@@ -684,7 +701,8 @@ struct ChapterLayout: Sendable {
         var start = index
         while start > 0, index - start < Self.sentenceWalkLimit {
             let prev = words[start - 1]
-            guard prev.role == .body, prev.sectionIndex == section,
+            guard (prev.role == .body || prev.role == .inlineCode),
+                  prev.sectionIndex == section,
                   prev.pacing.boundary == .none else { break }
             start -= 1
         }
@@ -696,7 +714,8 @@ struct ChapterLayout: Sendable {
         while end + 1 < words.count, end - index < Self.sentenceWalkLimit,
               words[end].pacing.boundary == .none {
             let next = words[end + 1]
-            guard next.role == .body, next.sectionIndex == section else { break }
+            guard (next.role == .body || next.role == .inlineCode),
+                  next.sectionIndex == section else { break }
             end += 1
         }
         guard end - index < Self.sentenceWalkLimit else { return nil }
@@ -716,6 +735,7 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     /// every glyph after the first bold run would sit wrong. Mode changes
     /// glyph widths, so it belongs in the layout identity, not beside it.
     var mode: ReadingMode = .fallback
+    var typography: TypographyPreset = .fallback
 
     var lineSpacing: CGFloat { fontSize * 0.58 }
     var paragraphSpacing: CGFloat { lineSpacing * 1.6 }
@@ -754,13 +774,17 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     /// (space width is measured; kern 0.28×size added on top).
     var extraKern: CGFloat { fontSize * 0.28 }
     /// Breathing room baked into the column coordinates.
-    var topInset: CGFloat { 8 }
+    /// Keeps the full opening title clear of the clipped scroll surface.
+    var topInset: CGFloat { max(fontSize * 1.6, 32) }
     var bottomInset: CGFloat { fontSize * 3 }
 
     // --- Content-block geometry (ticket 20) ---
     /// Left indent for indented blocks (quotes, boxes, code, and the list text
     /// column past its marker gutter).
     var blockIndent: CGFloat { fontSize * 1.35 }
+    /// A real hanging indent: enough gutter for multi-digit markers, with all
+    /// wrapped lines returning to the text edge rather than the marker.
+    var listGutter: CGFloat { fontSize * 1.7 }
     /// Inner padding of a box card (also the code inset padding).
     var boxPadding: CGFloat { fontSize * 0.7 }
     /// Vertical rhythm between successive list items (roomier than a wrapped
@@ -779,11 +803,17 @@ struct ColumnLayoutSpec: Hashable, Sendable {
     var asideSize: CGFloat { fontSize * ReadingTypeScale.aside }
     /// Gutter a note's number is set in, to the left of the note's own measure.
     var noteGutter: CGFloat { fontSize * 1.4 }
+    var tableCellPadding: CGFloat { max(fontSize * 0.45, 7) }
+    var tableRowSpacing: CGFloat { max(fontSize * 0.28, 5) }
+    var tableMinimumColumnWidth: CGFloat { max(fontSize * 6.2, 104) }
+    var chapterTitleScale: CGFloat { typography == .technical ? 2.15 : 1.9 }
+    var sectionTitleScale: CGFloat { typography == .technical ? 1.48 : 1.25 }
 }
 
 extension ColumnLayoutSpec {
     /// Widest the column ever gets, however large the window.
     static let maxColumnWidth: CGFloat = 720
+    static let technicalMaxColumnWidth: CGFloat = 880
 
     /// THE derivation of a spec from the three things that vary (ticket 27).
     ///
@@ -795,13 +825,18 @@ extension ColumnLayoutSpec {
     /// One function, both callers.
     init(
         fontSize: CGFloat, pageWidth: CGFloat, dark: Bool,
-        mode: ReadingMode = .fallback
+        mode: ReadingMode = .fallback,
+        typography: TypographyPreset = .fallback
     ) {
+        let maximum = typography == .technical
+            ? Self.technicalMaxColumnWidth : Self.maxColumnWidth
+        let ems: CGFloat = typography == .technical ? 43 : 34
         self.init(
             fontSize: fontSize,
-            columnWidth: min(fontSize * 34, Self.maxColumnWidth, pageWidth).rounded(),
+            columnWidth: min(fontSize * ems, maximum, pageWidth).rounded(),
             dark: dark,
-            mode: mode
+            mode: mode,
+            typography: typography
         )
     }
 }
@@ -926,6 +961,7 @@ actor ChapterLayoutEngine {
     private static func build(_ chapter: BuiltChapter, spec: ColumnLayoutSpec) -> ChapterLayout {
         let bold = serifFont(size: spec.fontSize, weight: .bold)
         let regular = serifFont(size: spec.fontSize, weight: .regular)
+        let inlineMono = monoFont(size: spec.fontSize * ReadingTypeScale.inlineCode)
 
         // ascender is positive, descender negative on both platforms.
         let lineHeight = ceil(regular.ascender - regular.descender)
@@ -944,11 +980,21 @@ actor ChapterLayoutEngine {
         struct WidthKey: Hashable {
             let word: String
             let boldCount: Int
+            let inlineCode: Bool
         }
         var widthCache: [WidthKey: CGFloat] = [:]
-        func measure(_ word: String, boldCount: Int) -> CGFloat {
-            let key = WidthKey(word: word, boldCount: boldCount)
+        func measure(_ word: String, boldCount: Int, inlineCode: Bool) -> CGFloat {
+            let key = WidthKey(
+                word: word, boldCount: boldCount, inlineCode: inlineCode
+            )
             if let w = widthCache[key] { return w }
+            if inlineCode {
+                let w = lineWidth(NSAttributedString(
+                    string: word, attributes: [.font: inlineMono]
+                ))
+                widthCache[key] = w
+                return w
+            }
             let attr = NSMutableAttributedString(
                 string: word,
                 attributes: [.font: regular]
@@ -994,10 +1040,20 @@ actor ChapterLayoutEngine {
         // of fonts.
         let asideRegular = serifFont(size: spec.asideSize, weight: .regular)
         let asideBold = serifFont(size: spec.asideSize, weight: .bold)
+        let asideInlineMono = monoFont(size: spec.asideSize * ReadingTypeScale.inlineCode)
         var asideWidths: [WidthKey: CGFloat] = [:]
-        func measureAside(_ word: String, boldCount: Int) -> CGFloat {
-            let key = WidthKey(word: word, boldCount: boldCount)
+        func measureAside(_ word: String, boldCount: Int, inlineCode: Bool) -> CGFloat {
+            let key = WidthKey(
+                word: word, boldCount: boldCount, inlineCode: inlineCode
+            )
             if let w = asideWidths[key] { return w }
+            if inlineCode {
+                let w = lineWidth(NSAttributedString(
+                    string: word, attributes: [.font: asideInlineMono]
+                ))
+                asideWidths[key] = w
+                return w
+            }
             let attr = NSMutableAttributedString(
                 string: word, attributes: [.font: asideRegular]
             )
@@ -1018,7 +1074,7 @@ actor ChapterLayoutEngine {
         /// The metrics one flowing unit is measured and stacked with. Body prose
         /// uses the reading size; an aside its own smaller one.
         struct FlowMetrics {
-            let measure: (String, Int) -> CGFloat
+            let measure: (String, Int, Bool) -> CGFloat
             let lineHeight: CGFloat
             let lineAdvance: CGFloat
             let gap: CGFloat
@@ -1034,10 +1090,37 @@ actor ChapterLayoutEngine {
             gap: lineWidth(NSAttributedString(string: " ", attributes: [.font: asideRegular]))
                 + spec.asideSize * 0.28
         )
+        let tableSize = spec.fontSize * 0.82
+        let tableRegular = serifFont(size: tableSize, weight: .regular)
+        let tableBold = serifFont(size: tableSize, weight: .semibold)
+        let tableLineHeight = ceil(tableRegular.ascender - tableRegular.descender)
+        var tableWidths: [WidthKey: CGFloat] = [:]
+        func measureTable(_ word: String, boldCount: Int, inlineCode: Bool) -> CGFloat {
+            let key = WidthKey(
+                word: word, boldCount: boldCount, inlineCode: inlineCode
+            )
+            if let width = tableWidths[key] { return width }
+            let font = inlineCode
+                ? monoFont(size: tableSize * ReadingTypeScale.inlineCode)
+                : (boldCount > 0 ? tableBold : tableRegular)
+            let width = lineWidth(NSAttributedString(
+                string: word, attributes: [.font: font]
+            ))
+            tableWidths[key] = width
+            return width
+        }
+        let tableMetrics = FlowMetrics(
+            measure: measureTable,
+            lineHeight: tableLineHeight,
+            lineAdvance: tableLineHeight + spec.tableRowSpacing,
+            gap: lineWidth(NSAttributedString(
+                string: " ", attributes: [.font: tableRegular]
+            )) + tableSize * 0.18
+        )
 
         // Header / title metrics (measured with the fonts the view uses).
-        let titleFont = serifFont(size: spec.fontSize * 1.9, weight: .bold)
-        let sectionFont = serifFont(size: spec.fontSize * 1.25, weight: .semibold)
+        let titleFont = serifFont(size: spec.fontSize * spec.chapterTitleScale, weight: .bold)
+        let sectionFont = serifFont(size: spec.fontSize * spec.sectionTitleScale, weight: .semibold)
         let kickerHeight: CGFloat = 16
 
         var words: [LayoutWord] = []
@@ -1057,6 +1140,7 @@ actor ChapterLayoutEngine {
         var blocks: [LayoutBlock] = []
         var decorations: [LayoutDecoration] = []
         var lines: [LayoutLine] = []
+        var tableRows: [LayoutTableRow] = []
         var blockID = 0
         var decorationID = 0
         var lineIndex = 0
@@ -1107,7 +1191,9 @@ actor ChapterLayoutEngine {
             var lineStartWord = words.count
             var firstWord = true
             for (i, slice) in slices.enumerated() {
-                let w = metrics.measure(slice.plain, slice.boldCount)
+                let w = metrics.measure(
+                    slice.plain, slice.boldCount, slice.inlineCode
+                )
                 if x > 0, x + w > width {
                     lines.append(LayoutLine(
                         minY: y, maxY: y + lineHeight,
@@ -1121,7 +1207,9 @@ actor ChapterLayoutEngine {
                 words.append(LayoutWord(
                     id: words.count, text: slice.text, plain: slice.plain,
                     frame: CGRect(x: indentX + x, y: y, width: w, height: lineHeight),
-                    line: lineIndex, sectionIndex: sectionIndex, pacing: .neutral
+                    line: lineIndex, sectionIndex: sectionIndex,
+                    role: slice.inlineCode ? .inlineCode : .body,
+                    pacing: .neutral
                 ))
                 pacingInputs.append((
                     features: WordFeatureStore.shared.features(for: slice.plain),
@@ -1244,6 +1332,132 @@ actor ChapterLayoutEngine {
             decorationID += 1
         }
 
+        /// Lay a semantic table as an equal-column grid. Each visual band is
+        /// appended as one `LayoutLine`, even though its words come from
+        /// several cells, which keeps the line index sorted for windowing.
+        func layoutTable(_ block: BuiltBlock, sectionIndex: Int) {
+            guard let first = block.tableCells.first, !first.isEmpty else {
+                // Legacy table rows were persisted before cells were retained.
+                for item in block.items {
+                    flowUnit(
+                        item.paragraph, indentX: 0, width: spec.columnWidth,
+                        sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
+                    )
+                    y += spec.paragraphSpacing
+                }
+                return
+            }
+            let columnCount = first.count
+            guard spec.columnWidth / CGFloat(columnCount) >= spec.tableMinimumColumnWidth else {
+                // A grid below the minimum becomes a set of labeled rows; the
+                // importer already stored each data row in that form.
+                for item in block.items {
+                    let cardTop = y
+                    y += spec.tableCellPadding
+                    flowUnit(
+                        item.paragraph,
+                        indentX: spec.tableCellPadding,
+                        width: spec.columnWidth - spec.tableCellPadding * 2,
+                        sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
+                    )
+                    y += spec.tableCellPadding
+                    decorations.append(LayoutDecoration(
+                        id: decorationID, kind: .box(label: nil),
+                        frame: CGRect(
+                            x: 0, y: cardTop, width: spec.columnWidth,
+                            height: y - cardTop
+                        )
+                    ))
+                    decorationID += 1
+                    y += spec.tableRowSpacing
+                }
+                y += spec.paragraphSpacing
+                return
+            }
+
+            let cellWidth = spec.columnWidth / CGFloat(columnCount)
+            let contentWidth = cellWidth - spec.tableCellPadding * 2
+            for (rowIndex, sourceCells) in block.tableCells.enumerated() {
+                let cells = Array(sourceCells.prefix(columnCount))
+                let wrapped: [[[WordSlice]]] = cells.map { paragraph in
+                    let slices = wordSlices(of: paragraph)
+                    var result: [[WordSlice]] = [[]]
+                    var x: CGFloat = 0
+                    for slice in slices {
+                        let width = tableMetrics.measure(
+                            slice.plain, slice.boldCount, slice.inlineCode
+                        )
+                        if x > 0, x + width > contentWidth {
+                            result.append([])
+                            x = 0
+                        }
+                        result[result.count - 1].append(slice)
+                        x += width + tableMetrics.gap
+                    }
+                    return result
+                }
+                let visualLineCount = max(wrapped.map(\.count).max() ?? 1, 1)
+                let rowTop = y
+                let rowStartWord = words.count
+                y += spec.tableCellPadding
+                for visualLine in 0..<visualLineCount {
+                    let lineStartWord = words.count
+                    for column in cells.indices {
+                        guard wrapped[column].indices.contains(visualLine) else { continue }
+                        var x = CGFloat(column) * cellWidth + spec.tableCellPadding
+                        for slice in wrapped[column][visualLine] {
+                            let width = tableMetrics.measure(
+                                slice.plain, slice.boldCount, slice.inlineCode
+                            )
+                            words.append(LayoutWord(
+                                id: words.count, text: slice.text, plain: slice.plain,
+                                frame: CGRect(
+                                    x: x, y: y, width: width,
+                                    height: tableMetrics.lineHeight
+                                ),
+                                line: lineIndex, sectionIndex: sectionIndex,
+                                role: slice.inlineCode ? .inlineCode : .body,
+                                pacing: .neutral
+                            ))
+                            pacingInputs.append((
+                                features: WordFeatureStore.shared.features(for: slice.plain),
+                                punct: PacingClassifier.punctuation(of: slice.plain),
+                                paraEnd: false, headingLevel: nil,
+                                entryDwell: 0, salience: slice.salience
+                            ))
+                            x += width + tableMetrics.gap
+                        }
+                    }
+                    if lineStartWord < words.count {
+                        lines.append(LayoutLine(
+                            minY: y, maxY: y + tableMetrics.lineHeight,
+                            wordRange: lineStartWord..<words.count
+                        ))
+                        lineIndex += 1
+                    }
+                    y += tableMetrics.lineAdvance
+                }
+                y += spec.tableCellPadding - spec.tableRowSpacing
+                decorations.append(LayoutDecoration(
+                    id: decorationID,
+                    kind: .tableRow(header: rowIndex == 0, columns: columnCount),
+                    frame: CGRect(
+                        x: 0, y: rowTop, width: spec.columnWidth,
+                        height: y - rowTop
+                    )
+                ))
+                decorationID += 1
+                if rowIndex > 0, rowStartWord < words.count {
+                    tableRows.append(LayoutTableRow(
+                        wordRange: rowStartWord..<words.count,
+                        headers: block.tableHeaders,
+                        cells: cells.map { String($0.text.characters) }
+                    ))
+                }
+            }
+            y += spec.paragraphSpacing
+        }
+
         // Chapter header at the top of the column.
         blocks.append(LayoutBlock(
             id: blockID, kind: .kicker(chapter.kicker),
@@ -1362,10 +1576,7 @@ actor ChapterLayoutEngine {
                     }
                     y += spec.paragraphSpacing
 
-                case .paragraph, .table:
-                    // Plain prose, full width. (table is a placeholder case with
-                    // no real extractor output yet — a harmless paragraph-like
-                    // fallback so nothing crashes if it appears.)
+                case .paragraph:
                     for item in block.items {
                         flowUnit(
                             item.paragraph, indentX: 0, width: spec.columnWidth,
@@ -1374,10 +1585,13 @@ actor ChapterLayoutEngine {
                         y += spec.paragraphSpacing
                     }
 
+                case .table:
+                    layoutTable(block, sectionIndex: sectionIndex)
+
                 case .bulletList, .numberedList:
                     // Indented text column past a marker gutter; a comfortable
                     // beat between items.
-                    let gutter = spec.blockIndent
+                    let gutter = spec.listGutter
                     let textWidth = spec.columnWidth - gutter
                     for (i, item) in block.items.enumerated() {
                         let itemTop = y
@@ -1516,6 +1730,7 @@ actor ChapterLayoutEngine {
             blocks: blocks,
             decorations: decorations,
             lines: lines,
+            tableRows: tableRows,
             totalHeight: y + spec.bottomInset
         )
     }
@@ -1531,6 +1746,7 @@ actor ChapterLayoutEngine {
         let plain: String
         let boldCount: Int
         let salience: Double
+        let inlineCode: Bool
     }
 
     private static func wordSlices(of paragraph: BuiltParagraph) -> [WordSlice] {
@@ -1557,7 +1773,8 @@ actor ChapterLayoutEngine {
             result.append(WordSlice(
                 text: sub, plain: String(chars[start..<end]),
                 boldCount: emphasis?.boldCount ?? 0,
-                salience: emphasis?.salience ?? 0
+                salience: emphasis?.salience ?? 0,
+                inlineCode: emphasis?.inlineCode ?? false
             ))
         }
         return result
