@@ -1227,6 +1227,7 @@ struct ReadingView: View {
                     isPlaying: isPlaying,
                     held: heldBoundary == cursor,
                     fontSize: fontSize,
+                    wordsPerMinute: wpm,
                     scheme: scheme,
                     reduceMotion: reduceMotion,
                     onTapWord: { jump(toWord: $0) }

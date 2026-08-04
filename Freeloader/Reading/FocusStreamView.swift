@@ -3,10 +3,8 @@ import SwiftUI
 // Focus Stream (see PresentationMode.focusStream): the text moves, the eye
 // does not. The active word sits pinned at one focal point — horizontally
 // centered, 30% down the surface — and the chapter streams through it at the
-// pacing loop's rhythm. Around it, seven fixed lines: three of what was just
-// read above, the focus line, three of what is coming below, each one more
-// blurred, dimmer and deeper in shadow than the last, so the past and future
-// read as atmosphere rather than as competing text.
+// pacing loop's rhythm. A quiet line above and below preserves nearby context
+// without asking the eye to scan a wall of moving text.
 //
 // Graduated from FocusStreamPrototype.html's Variant B ("centered context
 // block"), the layout the user picked; the ramps below carry the prototype's
@@ -30,46 +28,54 @@ enum FocusStreamTunables {
     /// 30% from the top (the user's "70% up from the bottom").
     static let focusFraction: CGFloat = 0.30
     /// Words shown on each side of the active word on the focus line.
-    static let wordsBesideFocus = 4
+    static let wordsBesideFocus = 2
     /// Words per context line above/below the focus line.
-    static let wordsPerContextLine = 8
-    /// Context lines in each direction (7 rows total with the focus line).
-    static let contextDepth = 3
+    static let wordsPerContextLine = 6
+    /// Context lines in each direction (3 rows total with the focus line).
+    static let contextDepth = 1
+
+    /// Empty space between the active word's measured bounds and either side
+    /// lane. This belongs to the center lane, so side content cannot consume it.
+    static let protectedGap: CGFloat = 28
+    /// Keep a useful sliver of each side lane in narrow windows. The active
+    /// token shrinks or truncates inside its own lane instead of moving them.
+    static let minimumSideLaneWidth: CGFloat = 72
 
     /// Line-level opacity by distance from the focus row, playing → paused.
     /// Paused values are the "sharpen on pause" state: the haze thins so the
     /// neighborhood becomes re-readable without leaving the stream.
-    static let lineOpacity: [Double] = [1, 0.44, 0.18, 0.06]
-    static let pausedLineOpacity: [Double] = [1, 0.66, 0.38, 0.16]
+    static let lineOpacity: [Double] = [1, 0.14]
+    static let pausedLineOpacity: [Double] = [1, 0.42]
 
     static func lineBlur(depth: Int, paused: Bool) -> CGFloat {
         guard depth > 0 else { return 0 }
-        let blur = 1.1 + CGFloat(depth) * 2.15
-        return paused ? blur * 0.35 : blur
+        let blur = 0.55 + CGFloat(depth) * 0.9
+        return paused ? blur * 0.2 : blur
     }
 
     /// Per-word softening on the focus line's own halves — nearer neighbors
     /// stay readable (they are the phrase in flight), outer ones dissolve.
     static func tokenOpacity(distance: Int, paused: Bool) -> Double {
-        let base = max(0.14, 0.76 - Double(distance) * 0.1)
-        return paused ? min(1, base + 0.2) : base
+        let playing = distance == 1 ? 0.56 : 0.28
+        let resting = distance == 1 ? 0.86 : 0.62
+        return paused ? resting : playing
     }
 
     static func tokenBlur(distance: Int, paused: Bool) -> CGFloat {
-        let blur = min(4.8, 0.65 + CGFloat(distance) * 0.48)
-        return paused ? blur * 0.35 : blur
+        guard !paused else { return 0 }
+        return distance == 1 ? 0 : 0.35
     }
 
     /// Vertical distance between rows, bounded so small windows still fit
-    /// seven lines above the bottom bar.
+    /// the context lines above the bottom bar.
     static func lineStep(for height: CGFloat) -> CGFloat {
         min(66, height / 12.5)
     }
 
     /// The focal word's type size, from the reader's chosen size. Roughly the
-    /// prototype's 42–66px band at the app's 15–27pt setting range.
+    /// prototype's size band, with a calmer jump from the nearby context.
     static func focusSize(for fontSize: CGFloat) -> CGFloat {
-        min(max(fontSize * 2.1, 34), 60)
+        min(max(fontSize * 1.7, 32), 52)
     }
 
     /// Context type size, from the same setting.
@@ -77,13 +83,20 @@ enum FocusStreamTunables {
         max(14, fontSize * 0.84)
     }
 
-    /// Per-word stream motion. Deliberately quicker than the page cursor's
-    /// 0.26s: at 475 WPM a word arrives every ~126ms, and a spring still
-    /// settling when the next word lands reads as a continuous smear — the
-    /// prototype's 220ms had the same problem at speed. This overrides the
-    /// `withAnimation(ReadingMotion.cursor)` that `advance()` wraps cursor
-    /// changes in (`.animation(_:value:)` wins inside its subtree).
-    static let stream = Animation.smooth(duration: 0.14)
+    /// Width reserved for the active token and its protected space. The two
+    /// side lanes divide everything left over evenly, keeping the focal point
+    /// at the exact horizontal center.
+    static func centerLaneWidth(for width: CGFloat, fontSize: CGFloat) -> CGFloat {
+        let available = max(0, width - minimumSideLaneWidth * 2)
+        let preferred = max(240, focusSize(for: fontSize) * 7.5)
+        return min(preferred, available)
+    }
+
+    /// Only the active token fades. It always settles before the next plain
+    /// WPM beat; slower structural beats simply leave it resting longer.
+    static func transitionDuration(wpm: Double) -> Double {
+        min(0.08, (60 / max(wpm, 40)) * 0.55)
+    }
 }
 
 struct FocusStreamView: View {
@@ -94,6 +107,7 @@ struct FocusStreamView: View {
     /// structural, nudge play to continue" (the page mode's held treatment).
     let held: Bool
     let fontSize: CGFloat
+    let wordsPerMinute: Double
     let scheme: ColorScheme
     let reduceMotion: Bool
     let onTapWord: (Int) -> Void
@@ -161,11 +175,6 @@ struct FocusStreamView: View {
                 )
             )
         }
-        // Every cursor change animates with the stream's own (quicker)
-        // motion — including taps/landings that arrive unanimated. Reduce
-        // Motion swaps instantly; the whole mode is motion, and the ramps
-        // alone still carry the depth.
-        .animation(reduceMotion ? nil : FocusStreamTunables.stream, value: cursor)
         .animation(reduceMotion ? nil : ReadingMotion.controls, value: isPlaying)
     }
 
@@ -202,22 +211,32 @@ struct FocusStreamView: View {
             radius: 4 + CGFloat(magnitude) * 2,
             y: depth < 0 ? -4 : 4
         )
+        // Cursor updates arrive inside ReadingView's page-cursor animation.
+        // Context is intentionally an instant swap so its geometry never
+        // chases playback.
+        .transaction { $0.animation = nil }
     }
 
-    /// The focus line: two flexible halves flanking the pinned word — the
-    /// prototype's `1fr auto 1fr` grid, which is what keeps the active word
-    /// at the same horizontal position no matter how long its neighbors run.
+    /// Three independent lanes. The fixed-width center owns both the active
+    /// word and its safety gap; the equal flexible sides can clip but can
+    /// never remeasure or displace the focal token.
     private func focusLine(width: CGFloat) -> some View {
-        HStack(spacing: 16) {
+        let laneWidth = FocusStreamTunables.centerLaneWidth(
+            for: width, fontSize: fontSize
+        )
+        return HStack(spacing: 0) {
             focusHalf(before: true)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .clipped()
+                .transaction { $0.animation = nil }
 
             currentToken
+                .frame(width: laneWidth)
 
             focusHalf(before: false)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipped()
+                .transaction { $0.animation = nil }
         }
         .frame(width: width)
     }
@@ -242,21 +261,34 @@ struct FocusStreamView: View {
     private var currentToken: some View {
         let word = layout.words.indices.contains(cursor) ? layout.words[cursor] : nil
         let heading = word.flatMap { headingTitles[$0.id] }
-        return Text(heading ?? word?.plain ?? "")
-            .font(.system(
-                size: FocusStreamTunables.focusSize(for: fontSize),
-                weight: .medium,
-                design: word?.role == .code ? .monospaced : .serif
-            ))
-            .foregroundStyle(
-                heading != nil ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme)
-            )
-            .lineLimit(1)
-            .fixedSize()
-            .shadow(
-                color: ReadingPalette.brand(scheme).opacity(scheme == .dark ? 0.28 : 0.14),
-                radius: 18
-            )
+        let duration = FocusStreamTunables.transitionDuration(wpm: wordsPerMinute)
+        return ZStack {
+            Text(heading ?? word?.plain ?? "")
+                .font(.system(
+                    size: FocusStreamTunables.focusSize(for: fontSize),
+                    weight: .medium,
+                    design: word?.role == .code ? .monospaced : .serif
+                ))
+                .foregroundStyle(
+                    heading != nil
+                        ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme)
+                )
+                .lineLimit(1)
+                .minimumScaleFactor(0.25)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, FocusStreamTunables.protectedGap)
+                .shadow(
+                    color: ReadingPalette.brand(scheme)
+                        .opacity(scheme == .dark ? 0.28 : 0.14),
+                    radius: 18
+                )
+                .id(cursor)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        }
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: duration),
+            value: cursor
+        )
     }
 
     // MARK: Tokens
