@@ -593,27 +593,87 @@ enum MarkdownImporter {
     /// that were enclosed in backticks. This keeps the persisted text clean
     /// for search/copy and gives the renderer enough information to restore a
     /// real inline-code treatment.
+    /// Links are matched structurally rather than by regex, because a link's
+    /// label is Markdown in its own right and very often holds inline code —
+    /// ``[`sysctl(3)`](https://…)`` is the ordinary way to cite a man page.
+    /// Splitting on backticks first left the `[` in one fragment and the
+    /// `](url)` in another, so no per-fragment regex could ever see a whole
+    /// link and the raw syntax reached the page.
     private static func parseInline(_ text: String) -> ParsedInline {
         var output = ""
         var ranges: [Range<Int>] = []
-        var remainder = text[...]
-        while let open = remainder.firstIndex(of: "`") {
-            let before = String(remainder[..<open])
-            output += stripInlineDecoration(before)
-            let afterOpen = remainder.index(after: open)
-            guard let close = remainder[afterOpen...].firstIndex(of: "`") else {
-                output += stripInlineDecoration(String(remainder[open...]))
-                remainder = ""[...]
-                break
-            }
-            let code = String(remainder[afterOpen..<close])
-            let start = output.count
-            output += code
-            if !code.isEmpty { ranges.append(start..<(start + code.count)) }
-            remainder = remainder[remainder.index(after: close)...]
+        // Non-code text accrues here so emphasis is stripped from whole runs
+        // rather than from fragments a code span happened to cut in half.
+        var literal = ""
+        func flushLiteral() {
+            guard !literal.isEmpty else { return }
+            output += stripInlineDecoration(literal)
+            literal = ""
         }
-        output += stripInlineDecoration(String(remainder))
+
+        let chars = Array(text)
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            if char == "`", let close = chars[(index + 1)...].firstIndex(of: "`") {
+                flushLiteral()
+                let code = String(chars[(index + 1)..<close])
+                let start = output.count
+                output += code
+                if !code.isEmpty { ranges.append(start..<(start + code.count)) }
+                index = close + 1
+                continue
+            }
+            // An image's alt text reads the same as a link's label.
+            let bracket = char == "!" && index + 1 < chars.count ? index + 1 : index
+            if chars[bracket] == "[", let link = linkParts(chars, from: bracket) {
+                flushLiteral()
+                let label = parseInline(String(link.label))
+                let base = output.count
+                output += label.text
+                ranges.append(contentsOf: label.codeRanges.map {
+                    (base + $0.lowerBound)..<(base + $0.upperBound)
+                })
+                index = link.end
+                continue
+            }
+            literal.append(char)
+            index += 1
+        }
+        flushLiteral()
         return ParsedInline(text: output, codeRanges: ranges)
+    }
+
+    /// Matches `[label](destination)` starting at the `[` in `open`. Brackets
+    /// and parens are counted rather than scanned for, so a nested `[…]` in
+    /// the label and a `(…)` inside the URL both survive. Returns nil when
+    /// what follows is not a link, leaving the `[` to stand as literal text.
+    private static func linkParts(
+        _ chars: [Character], from open: Int
+    ) -> (label: ArraySlice<Character>, end: Int)? {
+        var depth = 0
+        var close = -1
+        for index in open..<chars.count {
+            if chars[index] == "[" { depth += 1 }
+            else if chars[index] == "]" {
+                depth -= 1
+                if depth == 0 { close = index; break }
+            }
+        }
+        guard close > open, close + 1 < chars.count, chars[close + 1] == "(" else {
+            return nil
+        }
+        var parens = 0
+        for index in (close + 1)..<chars.count {
+            if chars[index] == "(" { parens += 1 }
+            else if chars[index] == ")" {
+                parens -= 1
+                if parens == 0 {
+                    return (chars[(open + 1)..<close], index + 1)
+                }
+            }
+        }
+        return nil
     }
 
     private static func inlineItem(_ text: String) -> ContentBlockItem {
@@ -631,12 +691,6 @@ enum MarkdownImporter {
 
     private static func stripInlineDecoration(_ text: String) -> String {
         var result = text
-        result = result.replacingOccurrences(
-            of: #"!\[([^]]*)\]\([^)]+\)"#, with: "$1", options: .regularExpression
-        )
-        result = result.replacingOccurrences(
-            of: #"\[([^]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression
-        )
         result = result.replacingOccurrences(of: "**", with: "")
         result = result.replacingOccurrences(of: "__", with: "")
         result = result.replacingOccurrences(

@@ -70,6 +70,61 @@ final class MarkdownRenderingTests: XCTestCase {
         XCTAssertTrue(built.emphases.contains { $0.inlineCode })
     }
 
+    /// A link whose label is inline code — the ordinary way to cite a man
+    /// page — used to reach the page with its Markdown syntax intact.
+    func testLinkWithBacktickedLabelKeepsOnlyItsLabel() throws {
+        let book = try structure("""
+        # APIs
+
+        ## Families
+
+        | Need | API | Notes |
+        | --- | --- | --- |
+        | Kernel info | [`sysctl(3)`](https://keith.github.io/xcode-man-pages/sysctl.3.html) | Read `hw.ncpu` |
+        | Process info | libproc | See ([xnu `libproc.h`](https://github.com/apple-oss-distributions/xnu/blob/main/libproc.h)) |
+        """)
+
+        let table = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first { $0.kind == .table })
+        XCTAssertEqual(
+            table.items[1].columns, ["Kernel info", "sysctl(3)", "Read hw.ncpu"]
+        )
+        XCTAssertEqual(
+            table.items[2].columns, ["Process info", "libproc", "See (xnu libproc.h)"]
+        )
+    }
+
+    func testLinkLabelKeepsItsInlineCodeRangeInProse() throws {
+        let book = try structure("""
+        # APIs
+
+        ## Calls
+
+        Read [`sysctl(3)`](https://keith.github.io/xcode-man-pages/sysctl.3.html) first.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "Read sysctl(3) first.")
+        let ranges = try XCTUnwrap(item.inlineCodeRanges)
+        XCTAssertEqual(substring(item.text, in: ranges[0]), "sysctl(3)")
+    }
+
+    func testLinkDestinationMayContainParensAndBracketsSurvive() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        See [the page](https://en.wikipedia.org/wiki/Kernel_(operating_system)) and [1] alone.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "See the page and [1] alone.")
+    }
+
+
     func testBulletListsUseVisibleBulletAndHangingIndent() throws {
         let book = try structure("""
         # Lists
