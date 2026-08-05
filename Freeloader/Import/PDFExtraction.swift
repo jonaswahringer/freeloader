@@ -65,11 +65,26 @@ struct ExtractedLine {
     var hasGeometry: Bool { !frame.isNull }
 }
 
+/// One link annotation PDFKit reported, before it has been matched to any
+/// text the extractor kept (ticket 48).
+///
+/// The label is whatever PDFKit selects under the annotation's box. Matching it
+/// to a `ContentBlockItem` is deliberately done on TEXT rather than on
+/// geometry: `blockify` joins lines and repairs hyphens, so character offsets
+/// computed from annotation bounds would be invalidated silently. A label that
+/// cannot be found is dropped and counted, never guessed at.
+struct ExtractedLink {
+    var page: Int
+    var label: String
+    var destination: LinkDestination
+}
+
 struct ExtractedDocument {
     var title: String?
     var author: String?
     var pageCount: Int
     var lines: [ExtractedLine]
+    var links: [ExtractedLink] = []
 }
 
 // MARK: - Content blocks (ticket 20, extraction half)
@@ -113,6 +128,12 @@ struct ContentBlockItem: Codable, Hashable, Sendable {
     /// source-neutral fallback; renderers that understand tables use these
     /// cells to retain the row-and-column relationship.
     var columns: [String]? = nil
+    /// Character ranges in `text` the source declared as links, each with
+    /// where it goes (ticket 48). Optional for exactly the reason
+    /// `inlineCodeRanges` is: an already-persisted block stays decodable with
+    /// no migration. May overlap `inlineCodeRanges` — a linked man-page name
+    /// is both — and both treatments then apply.
+    var linkSpans: [LinkSpan]? = nil
 }
 
 struct ContentBlock: Codable, Hashable, Sendable {
@@ -231,6 +252,53 @@ enum PDFExtraction {
 
     // MARK: - Extraction
 
+    /// Link annotations on one page (ticket 48).
+    ///
+    /// `page.selection(for:)` is used rather than any geometry of our own, so
+    /// PDFKit owns the mapping from a rectangle to the characters under it.
+    /// A go-to link is emitted with a page key that `BookLinks.resolvingLinks`
+    /// rewrites once the chapter split is known.
+    ///
+    /// Named destinations are NOT attempted: public PDFKit exposes no way to
+    /// resolve a `/Dest` name to a page (`PDFActionNamed` is Next/Prev/GoBack,
+    /// a different thing), and a guess here would send the reader somewhere
+    /// arbitrary.
+    private static func linkAnnotations(
+        on page: PDFPage, at index: Int, in document: PDFDocument
+    ) -> [ExtractedLink] {
+        var found: [ExtractedLink] = []
+        for annotation in page.annotations where annotation.type == "Link" {
+            guard let label = page.selection(for: annotation.bounds)?.string,
+                  !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+
+            let destination: LinkDestination
+            if let url = (annotation.action as? PDFActionURL)?.url ?? annotation.url {
+                guard BookLinks.isSafe(url.absoluteString) else { continue }
+                destination = .external(url: url.absoluteString)
+            } else if let target = ((annotation.action as? PDFActionGoTo)?.destination
+                        ?? annotation.destination)?.page {
+                let targetIndex = document.index(for: target)
+                guard targetIndex != NSNotFound else { continue }
+                destination = .external(url: BookLinks.pageKey(targetIndex))
+            } else {
+                continue
+            }
+            found.append(ExtractedLink(
+                page: index, label: normalizedWhitespace(label), destination: destination
+            ))
+        }
+        return found
+    }
+
+    /// Whitespace collapsed to single spaces — the form both a PDF selection
+    /// and an extracted line have to be reduced to before they can be compared.
+    static func normalizedWhitespace(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     static func extract(url: URL) throws -> ExtractedDocument {
         guard let doc = PDFDocument(url: url) else { throw PDFImportError.cannotOpen }
         if doc.isLocked { throw PDFImportError.locked }
@@ -243,6 +311,7 @@ enum PDFExtraction {
         let cgDoc = CGPDFDocument(url as CFURL)
 
         var lines: [ExtractedLine] = []
+        var links: [ExtractedLink] = []
         var pageWidths: [Int: CGFloat] = [:]
         var charsPerPage: [Int] = []
         var styledPages = 0
@@ -262,6 +331,7 @@ enum PDFExtraction {
             if faces != nil { styledPages += 1 }
             pageWidths[p] = page.bounds(for: .mediaBox).width
             lines.append(contentsOf: linesFrom(attr, pdfPage: page, page: p, faces: faces))
+            links.append(contentsOf: linkAnnotations(on: page, at: p, in: doc))
         }
         // Note bands and reading order are settled here, with the whole book in
         // hand, because both of them turn on the body size — see `paginated`.
@@ -284,7 +354,8 @@ enum PDFExtraction {
             title: (title?.isEmpty == false) ? title : nil,
             author: (author?.isEmpty == false) ? author : nil,
             pageCount: doc.pageCount,
-            lines: lines
+            lines: lines,
+            links: links
         )
     }
 
@@ -1058,21 +1129,40 @@ enum PDFExtraction {
         var currentSection = StructuredSection(title: nil, blocks: [])
         var buffer: [ExtractedLine] = []
 
+        // Ticket 48: which pages each section was built from. Recorded HERE,
+        // where the source lines are still in hand, rather than by threading a
+        // page range through `blockify` — the block-detection heuristics have
+        // no business knowing about links. Staged and committed like every
+        // other index in this file, because an empty section or chapter is
+        // dropped and its index would belong to whatever lands there next.
+        var sectionSpans: [(chapter: Int, section: Int, pages: ClosedRange<Int>)] = []
+        var pendingSpans: [(section: Int, pages: ClosedRange<Int>)] = []
+        var sectionPages: Set<Int> = []
+
         func closeSection(nextTitle: String? = nil) {
+            for line in buffer { sectionPages.insert(line.page) }
             currentSection.blocks.append(contentsOf: blockify(
                 buffer, bodySize: bodySize, medianLen: medianLen, measures: bodyMeasures
             ))
             buffer = []
             if !currentSection.blocks.isEmpty || currentSection.title != nil {
+                if let low = sectionPages.min(), let high = sectionPages.max() {
+                    pendingSpans.append((currentChapter.sections.count, low...high))
+                }
                 currentChapter.sections.append(currentSection)
             }
+            sectionPages = []
             currentSection = StructuredSection(title: nextTitle, blocks: [])
         }
         func closeChapter(nextTitle: String? = nil) {
             closeSection()
             if !currentChapter.sections.isEmpty {
+                for pending in pendingSpans {
+                    sectionSpans.append((chapters.count, pending.section, pending.pages))
+                }
                 chapters.append(currentChapter)
             }
+            pendingSpans = []
             currentChapter = StructuredChapter(title: nextTitle ?? "", sections: [])
         }
 
@@ -1119,7 +1209,102 @@ enum PDFExtraction {
             .joined(separator: ", ")
         diags.append("Block histogram: \(histogram)")
 
-        return StructuredBook(title: title, author: doc.author, chapters: chapters, diagnostics: diags)
+        var book = StructuredBook(
+            title: title, author: doc.author, chapters: chapters, diagnostics: diags
+        )
+        book = attachLinks(doc.links, to: book, spans: sectionSpans)
+        return book
+    }
+
+    // MARK: - Links (ticket 48)
+
+    /// Puts each link annotation onto the text it covers, then resolves the
+    /// go-to ones against the pages the sections were built from.
+    ///
+    /// Both halves are page-scoped, which is what keeps a table of contents
+    /// honest: a chapter title appears both in the TOC and at the head of its
+    /// chapter, and only the page tells the two apart.
+    private static func attachLinks(
+        _ links: [ExtractedLink], to book: StructuredBook,
+        spans: [(chapter: Int, section: Int, pages: ClosedRange<Int>)]
+    ) -> StructuredBook {
+        guard !links.isEmpty else { return book }
+        var book = book
+
+        // A page key resolves to the FIRST section built from that page.
+        // Within-page precision is deliberately not attempted: a PDF go-to
+        // link is a table-of-contents link, and the head of the page's first
+        // section is where it means.
+        var anchors: BookLinks.AnchorTable = [:]
+        for span in spans {
+            for page in span.pages {
+                let key = BookLinks.pageKey(page)
+                if anchors[key] == nil {
+                    anchors[key] = BookAnchor(
+                        chapterIndex: span.chapter, sectionIndex: span.section
+                    )
+                }
+            }
+        }
+
+        var attached = 0
+        for link in links {
+            var placed = false
+            for span in spans where span.pages.contains(link.page) {
+                guard book.chapters.indices.contains(span.chapter),
+                      book.chapters[span.chapter].sections.indices.contains(span.section)
+                else { continue }
+                let blocks = book.chapters[span.chapter].sections[span.section].blocks
+                for block in blocks.indices where !placed {
+                    // Never inside a listing: a link the reader could follow
+                    // out of verbatim code is not something a PDF meant.
+                    guard blocks[block].kind != .code else { continue }
+                    for item in blocks[block].items.indices {
+                        guard let range = linkRange(
+                            forLabel: link.label, in: blocks[block].items[item].text
+                        ) else { continue }
+                        let path = \StructuredBook.chapters[span.chapter]
+                            .sections[span.section].blocks[block].items[item].linkSpans
+                        book[keyPath: path] = (book[keyPath: path] ?? []) + [
+                            LinkSpan(range: range, destination: link.destination)
+                        ]
+                        placed = true
+                        attached += 1
+                        break
+                    }
+                }
+                if placed { break }
+            }
+        }
+
+        book.diagnostics.append(
+            "PDF links: \(attached) of \(links.count) annotations placed on text"
+        )
+        return BookLinks.resolvingLinks(in: book, anchors: anchors)
+    }
+
+    /// Where a PDF annotation's label sits inside an extracted item, or nil.
+    ///
+    /// Three tiers, because the text PDFKit selects under a rectangle and the
+    /// text the extractor kept disagree in exactly three ways: raw whitespace,
+    /// collapsed whitespace, and the line-break hyphen `blockify` repaired.
+    /// No match after all three means the link is dropped — a link placed on
+    /// the wrong words is worse than a link the reader never sees.
+    static func linkRange(forLabel label: String, in text: String) -> Range<Int>? {
+        let candidates = [
+            label,
+            normalizedWhitespace(label),
+            normalizedWhitespace(label)
+                .replacingOccurrences(of: "- ", with: "")
+                .replacingOccurrences(of: "\u{00AD}", with: "")
+        ]
+        for candidate in candidates where !candidate.isEmpty {
+            guard let found = text.range(of: candidate) else { continue }
+            let lower = text.distance(from: text.startIndex, to: found.lowerBound)
+            let upper = text.distance(from: text.startIndex, to: found.upperBound)
+            return lower..<upper
+        }
+        return nil
     }
 
     // MARK: - Helpers

@@ -73,6 +73,11 @@ enum HTMLImporter {
         var author: String?
         var chapter: StructuredChapter
         var diagnostics: [String]
+        /// Every `id` this article declared on a heading, mapped to the
+        /// section that heading opens (ticket 48). Chapter-relative, because
+        /// only `plan` knows which chapter index this article lands at —
+        /// articles that fail to fetch are skipped.
+        var anchors: [String: Int] = [:]
     }
 
     private enum Token {
@@ -85,6 +90,9 @@ enum HTMLImporter {
         var tag: String
         var attributes: [String: String]
         var text = ""
+        /// Links closed inside this capture so far (ticket 48), as ranges into
+        /// the NORMALIZED text this capture will eventually produce.
+        var links: [LinkSpan] = []
     }
 
     /// Fetch and parse an index or direct article. Index imports return one
@@ -97,12 +105,17 @@ enum HTMLImporter {
         let index = parseIndex(tokens, baseURL: sourceURL)
 
         guard !index.volumes.isEmpty else {
-            let article = try parseArticle(tokens, fallbackTitle: fallbackTitle(sourceURL))
-            let book = StructuredBook(
+            let article = try parseArticle(
+                tokens, fallbackTitle: fallbackTitle(sourceURL), baseURL: sourceURL
+            )
+            var book = StructuredBook(
                 title: article.title,
                 author: article.author,
                 chapters: [article.chapter],
                 diagnostics: ["HTML article: \(sourceURL.absoluteString)"] + article.diagnostics
+            )
+            book = BookLinks.resolvingLinks(
+                in: book, anchors: anchorTable(article.anchors, at: 0, url: sourceURL)
             )
             return HTMLImportPlan(
                 collectionTitle: nil,
@@ -116,15 +129,24 @@ enum HTMLImporter {
         for volume in index.volumes {
             var chapters: [StructuredChapter] = []
             var volumeDiagnostics: [String] = []
+            var anchors: BookLinks.AnchorTable = [:]
             for entry in volume.entries where isSameHost(entry.url, as: sourceURL) {
                 do {
                     let articleHTML = try await fetch(entry.url)
                     let article = try parseArticle(
                         try tokenize(articleHTML, named: entry.url.lastPathComponent),
                         fallbackTitle: entry.title,
-                        chapterTitle: entry.title
+                        chapterTitle: entry.title,
+                        baseURL: entry.url
                     )
+                    // Built as chapters LAND, never from `volume.entries`: the
+                    // catch below skips an article that failed to fetch, and
+                    // every later index would otherwise be off by one.
+                    let index = chapters.count
                     chapters.append(article.chapter)
+                    anchors.merge(
+                        anchorTable(article.anchors, at: index, url: entry.url)
+                    ) { first, _ in first }
                     volumeDiagnostics.append(contentsOf: article.diagnostics)
                 } catch is CancellationError {
                     throw CancellationError()
@@ -138,7 +160,7 @@ enum HTMLImporter {
                 diagnostics.append("Skipped \(volume.title): no readable same-host chapters")
                 continue
             }
-            let book = StructuredBook(
+            var book = StructuredBook(
                 title: volume.title,
                 author: nil,
                 chapters: chapters,
@@ -147,6 +169,10 @@ enum HTMLImporter {
                     "Static chapters: \(chapters.count)"
                 ] + volumeDiagnostics
             )
+            // Each volume is its own book, so a link into a DIFFERENT volume
+            // must stay external. That falls out for free: its URL is simply
+            // not in this volume's table.
+            book = BookLinks.resolvingLinks(in: book, anchors: anchors)
             imported.append(HTMLImportedVolume(title: volume.title, sourceURL: sourceURL, book: book))
         }
         guard !imported.isEmpty else { throw HTMLImportError.noReadableBooks }
@@ -304,6 +330,23 @@ enum HTMLImporter {
         return path.hasSuffix(".html") || path.hasSuffix(".htm")
     }
 
+    /// Turns one article's relative heading anchors into absolute keys, plus
+    /// the article's own URL so a plain cross-file `href="ch3.html"` lands at
+    /// the top of that chapter.
+    private static func anchorTable(
+        _ anchors: [String: Int], at chapterIndex: Int, url: URL
+    ) -> BookLinks.AnchorTable {
+        var table: BookLinks.AnchorTable = [:]
+        let base = (withoutFragment(url) ?? url).absoluteString
+        table[base] = BookAnchor(chapterIndex: chapterIndex, sectionIndex: 0)
+        for (fragment, section) in anchors {
+            table[base + fragment] = BookAnchor(
+                chapterIndex: chapterIndex, sectionIndex: section
+            )
+        }
+        return table
+    }
+
     private static func withoutFragment(_ url: URL) -> URL? {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         components?.fragment = nil
@@ -311,7 +354,8 @@ enum HTMLImporter {
     }
 
     private static func parseArticle(
-        _ tokens: [Token], fallbackTitle: String, chapterTitle: String? = nil
+        _ tokens: [Token], fallbackTitle: String, chapterTitle: String? = nil,
+        baseURL: URL? = nil
     ) throws -> ParsedArticle {
         var captures: [Capture] = []
         var ignoredTags: [String] = []
@@ -326,13 +370,22 @@ enum HTMLImporter {
         var h1 = ""
         var author: String?
         var diagnostics: [String] = []
+        // Anchors are staged like Markdown's, because `closeSection` drops a
+        // section with no blocks and its index would then belong to whatever
+        // lands there next.
+        var anchors: [String: Int] = [:]
+        var pendingSection: [String] = []
 
         func appendText(_ text: String) {
             guard ignoredTags.isEmpty else { return }
             for index in captures.indices { captures[index].text += text }
         }
         func closeSection() {
-            if !section.blocks.isEmpty || section.title != nil { sections.append(section) }
+            if !section.blocks.isEmpty || section.title != nil {
+                for fragment in pendingSection { anchors[fragment] = sections.count }
+                sections.append(section)
+            }
+            pendingSection = []
             section = StructuredSection(title: nil, blocks: [])
         }
         func appendBlock(_ block: ContentBlock) {
@@ -353,7 +406,11 @@ enum HTMLImporter {
                     continue
                 }
                 if tag == "br" { appendText("\n") }
-                if ["h1", "h2", "h3", "p", "pre", "blockquote", "figcaption", "li", "td", "th"].contains(tag) {
+                // `a` joins the captured tags (ticket 48). `appendText` fans
+                // into every open capture, so an anchor inside a paragraph
+                // accumulates its own label while the paragraph still sees the
+                // text exactly once.
+                if ["h1", "h2", "h3", "p", "pre", "blockquote", "figcaption", "li", "td", "th", "a"].contains(tag) {
                     captures.append(Capture(tag: tag, attributes: attributes))
                 }
                 if tag == "ul" { listKind = .bulletList; listItems = [] }
@@ -403,30 +460,75 @@ enum HTMLImporter {
                 // `<br>` in AOSA's H1 separates the volume name from the
                 // article name. Keep that structural newline until
                 // `articleTitle` chooses the latter for a direct import.
-                case "h1": h1 = capture.text
+                case "h1":
+                    h1 = capture.text
+                    // The article's own H1 names the chapter, so it addresses
+                    // the top of it rather than any section within.
+                    if let id = capture.attributes["id"] { anchors["#" + id] = 0 }
                 case "h2":
                     closeSection()
                     section.title = text
-                case "h3": appendBlock(paragraph(text))
+                    if let id = capture.attributes["id"] { pendingSection.append("#" + id) }
+                case "h3":
+                    // An H3 becomes a paragraph rather than a section, so its
+                    // id addresses the section it sits in.
+                    if let id = capture.attributes["id"] { pendingSection.append("#" + id) }
+                    appendBlock(paragraph(text))
                 case "p":
                     if capture.attributes["class"]?.lowercased().contains("author") == true {
                         author = text
                     } else if listKind == nil, blockquoteDepth == 0, tableDepth == 0 {
-                        appendBlock(paragraph(text))
+                        appendBlock(paragraph(text, links: capture.links))
                     }
                 case "blockquote":
-                    appendBlock(ContentBlock(kind: .quote, items: [ContentBlockItem(marker: nil, text: text)], label: nil))
+                    appendBlock(ContentBlock(
+                        kind: .quote,
+                        items: [ContentBlockItem(
+                            marker: nil, text: text,
+                            linkSpans: capture.links.isEmpty ? nil : capture.links
+                        )],
+                        label: nil
+                    ))
                     blockquoteDepth = max(0, blockquoteDepth - 1)
                 case "pre": appendBlock(ContentBlock(
                     kind: .code,
                     items: text.components(separatedBy: .newlines).map { ContentBlockItem(marker: nil, text: $0) },
                     label: nil
                 ))
-                case "figcaption": appendBlock(ContentBlock(kind: .caption, items: [ContentBlockItem(marker: nil, text: text)], label: nil))
+                case "figcaption": appendBlock(ContentBlock(
+                    kind: .caption,
+                    items: [ContentBlockItem(
+                        marker: nil, text: text,
+                        linkSpans: capture.links.isEmpty ? nil : capture.links
+                    )],
+                    label: nil
+                ))
                 case "li":
                     guard let listKind else { continue }
                     let ordinal = listItems.count + 1
-                    listItems.append(ContentBlockItem(marker: listKind == .numberedList ? "\(ordinal)." : "•", text: text))
+                    listItems.append(ContentBlockItem(
+                        marker: listKind == .numberedList ? "\(ordinal)." : "•",
+                        text: text,
+                        linkSpans: capture.links.isEmpty ? nil : capture.links
+                    ))
+                case "a":
+                    // The offset problem: `Capture.text` is raw and gets
+                    // whitespace-collapsed later, so an offset recorded during
+                    // accumulation would not survive. No index map is needed —
+                    // normalization is prefix-stable, and at this instant an
+                    // enclosing capture's text IS its prefix plus this label,
+                    // so the label's start is just the difference in length.
+                    guard let href = capture.attributes["href"],
+                          let resolved = absolute(href, from: baseURL) else { continue }
+                    for enclosing in captures.indices
+                    where linkableTags.contains(captures[enclosing].tag) {
+                        let start = normalized(captures[enclosing].text).count - text.count
+                        guard start >= 0 else { continue }
+                        captures[enclosing].links.append(LinkSpan(
+                            range: start..<(start + text.count),
+                            destination: .external(url: resolved)
+                        ))
+                    }
                 case "td", "th": tableCells.append(text)
                 default: break
                 }
@@ -443,7 +545,8 @@ enum HTMLImporter {
             title: title,
             author: author,
             chapter: StructuredChapter(title: title, sections: sections),
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            anchors: anchors
         )
     }
 
@@ -452,8 +555,32 @@ enum HTMLImporter {
         return lines.last ?? fallback
     }
 
-    private static func paragraph(_ text: String) -> ContentBlock {
-        ContentBlock(kind: .paragraph, items: [ContentBlockItem(marker: nil, text: text)], label: nil)
+    private static func paragraph(_ text: String, links: [LinkSpan] = []) -> ContentBlock {
+        ContentBlock(
+            kind: .paragraph,
+            items: [ContentBlockItem(
+                marker: nil, text: text, linkSpans: links.isEmpty ? nil : links
+            )],
+            label: nil
+        )
+    }
+
+    /// The blocks a link may live in. `pre` is absent on purpose — a link
+    /// inside a listing is not something the reader should be able to follow —
+    /// and so are `td`/`th`, whose `columns` have no range companion yet.
+    private static let linkableTags: Set<String> = ["p", "blockquote", "figcaption", "li"]
+
+    /// Resolves an href against the article it was found in, so every
+    /// destination lives in ONE key space: a bare `#id` becomes
+    /// `https://…/ch3.html#id` and can never be confused with the same `#id`
+    /// in a different article of the same volume.
+    private static func absolute(_ href: String, from baseURL: URL?) -> String? {
+        let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let baseURL, let resolved = URL(string: trimmed, relativeTo: baseURL) {
+            return resolved.absoluteURL.absoluteString
+        }
+        return URL(string: trimmed) == nil ? nil : trimmed
     }
 
     private static func ignores(tag: String, attributes: [String: String]) -> Bool {

@@ -125,6 +125,165 @@ final class MarkdownRenderingTests: XCTestCase {
     }
 
 
+    // MARK: Links (ticket 48)
+
+    func testExternalDestinationSurvivesImportOverItsLabel() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        Read [the page](https://example.com/a) before anything else.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        let spans = try XCTUnwrap(item.linkSpans)
+        XCTAssertEqual(spans.count, 1)
+        XCTAssertEqual(substring(item.text, in: spans[0].range), "the page")
+        XCTAssertEqual(spans[0].destination, .external(url: "https://example.com/a"))
+    }
+
+    func testLinkTitleIsNotPartOfTheDestination() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        See [the page](https://example.com/a "Why this matters").
+        """)
+
+        let spans = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first?.linkSpans)
+        XCTAssertEqual(spans[0].destination, .external(url: "https://example.com/a"))
+    }
+
+    /// A linked man-page name is both a link and inline code. Both treatments
+    /// must survive, over the same characters.
+    func testCodeLabelledLinkKeepsBothItsCodeRangeAndItsDestination() throws {
+        let book = try structure("""
+        # APIs
+
+        ## Calls
+
+        Read [`sysctl(3)`](https://example.com/sysctl) first.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "Read sysctl(3) first.")
+        let code = try XCTUnwrap(item.inlineCodeRanges)
+        let spans = try XCTUnwrap(item.linkSpans)
+        XCTAssertEqual(code[0], spans[0].range)
+        XCTAssertEqual(substring(item.text, in: spans[0].range), "sysctl(3)")
+    }
+
+    func testInternalAnchorResolvesToTheHeadingItNames() throws {
+        let book = try structure("""
+        # Handbook
+
+        ## Runtime APIs
+
+        Jump to [practice](#practice-notes) when ready.
+
+        ## Practice Notes
+
+        Here.
+        """)
+
+        let spans = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first?.linkSpans)
+        XCTAssertEqual(
+            spans[0].destination,
+            .internalTarget(
+                anchor: BookAnchor(chapterIndex: 1, sectionIndex: 0),
+                fragment: "#practice-notes"
+            )
+        )
+    }
+
+    func testAnchorNamingNoHeadingIsDroppedRatherThanLeftDead() throws {
+        let book = try structure("""
+        # Handbook
+
+        ## Runtime APIs
+
+        Jump to [nowhere](#no-such-heading) when ready.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "Jump to nowhere when ready.", "the label stays as prose")
+        XCTAssertNil(item.linkSpans)
+    }
+
+    func testScriptDestinationsNeverReachTheReader() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        Tap [here](javascript:alert(1)) now.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "Tap here now.")
+        XCTAssertNil(item.linkSpans)
+    }
+
+    /// An image's destination points at bytes the importer never read, so its
+    /// alt text must stay ordinary prose.
+    func testImagesGetNoLinkSpan() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        Before ![a diagram](https://example.com/d.png) after.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "Before a diagram after.")
+        XCTAssertNil(item.linkSpans)
+    }
+
+    func testDestinationWithParensSurvivesWholeAlongsideItsLabel() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        See [the page](https://en.wikipedia.org/wiki/Kernel_(operating_system)) and [1] alone.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "See the page and [1] alone.")
+        let spans = try XCTUnwrap(item.linkSpans)
+        XCTAssertEqual(spans.count, 1, "the bare [1] is not a link")
+        XCTAssertEqual(
+            spans[0].destination,
+            .external(url: "https://en.wikipedia.org/wiki/Kernel_(operating_system)")
+        )
+    }
+
+    func testScriptLinkLeavesNoStrayPunctuationBehind() throws {
+        let book = try structure("""
+        # Refs
+
+        ## Sources
+
+        A [script link](javascript:alert(1)) must never be followable.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "A script link must never be followable.")
+        XCTAssertNil(item.linkSpans)
+    }
+
     func testBulletListsUseVisibleBulletAndHangingIndent() throws {
         let book = try structure("""
         # Lists
@@ -143,6 +302,106 @@ final class MarkdownRenderingTests: XCTestCase {
             fontSize: 20, columnWidth: 600, dark: true
         )
         XCTAssertGreaterThan(spec.listGutter, spec.blockIndent)
+    }
+
+    /// The carry from import through build to layout: every word of a label
+    /// shares one id, and the id resolves to the destination the source wrote.
+    func testMultiWordLabelSharesOneLinkIDThroughLayout() async throws {
+        let layout = try await laidOut("""
+        # Refs
+
+        ## Sources
+
+        Read [the whole page](https://example.com/a) before anything else.
+        """)
+
+        let linked = layout.words.filter(\.isLink)
+        XCTAssertEqual(linked.map(\.plain), ["the", "whole", "page"])
+        XCTAssertEqual(Set(linked.map(\.linkID)).count, 1, "one label, one id")
+        XCTAssertEqual(layout.links.destinations.count, 1)
+
+        let first = try XCTUnwrap(linked.first)
+        XCTAssertEqual(
+            layout.destination(ofWord: first.id), .external(url: "https://example.com/a")
+        )
+        let run = try XCTUnwrap(layout.linkRun(containing: first.id))
+        XCTAssertEqual(run.count, 3)
+        XCTAssertFalse(
+            layout.words[run.upperBound].isLink, "the run stops at the label's edge"
+        )
+    }
+
+    /// A URL too wide for the column is cut at its own seams. Every piece must
+    /// keep the destination, or the second half of a wrapped link goes dead.
+    func testWrappedURLKeepsItsDestinationOnEveryPiece() async throws {
+        let url = "https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h"
+        let layout = try await laidOut("""
+        # Refs
+
+        ## Sources
+
+        See [\(url)](\(url)) for the header.
+        """, columnWidth: 260)
+
+        let linked = layout.words.filter(\.isLink)
+        XCTAssertGreaterThan(linked.count, 1, "the label should have been split")
+        XCTAssertEqual(Set(linked.map(\.linkID)).count, 1)
+        for word in linked {
+            XCTAssertEqual(layout.destination(ofWord: word.id), .external(url: url))
+        }
+    }
+
+    /// Inline code and link-ness are orthogonal — a linked man-page name is
+    /// both, and forcing an either/or would silently change magnification.
+    func testCodeLabelledLinkIsBothInlineCodeAndALink() async throws {
+        let layout = try await laidOut("""
+        # APIs
+
+        ## Calls
+
+        Read [`sysctl(3)`](https://example.com/sysctl) first.
+        """)
+
+        let word = try XCTUnwrap(layout.words.first { $0.plain == "sysctl(3)" })
+        XCTAssertEqual(word.role, .inlineCode)
+        XCTAssertTrue(word.isLink)
+        XCTAssertTrue(word.magnifies)
+    }
+
+    func testProseCarriesNoLinkState() async throws {
+        let layout = try await laidOut("""
+        # Refs
+
+        ## Sources
+
+        Nothing here points anywhere at all.
+        """)
+
+        XCTAssertTrue(layout.words.allSatisfy { !$0.isLink })
+        XCTAssertTrue(layout.links.destinations.isEmpty)
+    }
+
+    private func laidOut(
+        _ markdown: String, columnWidth: CGFloat = 720
+    ) async throws -> ChapterLayout {
+        let book = try structure(markdown)
+        let chapter = try XCTUnwrap(book.chapters.first)
+        let source = ChapterSource(
+            id: UUID().uuidString, kicker: book.title, title: chapter.title,
+            sections: chapter.sections.map {
+                ChapterSource.Section(
+                    title: $0.title, blocks: $0.blocks,
+                    wordCount: ContentBlock.approxWordCount($0.blocks)
+                )
+            }
+        )
+        let built = await ChapterBuilder.shared.built(
+            for: source, size: 20, scheme: .dark, mode: .plain
+        )
+        return await ChapterLayoutEngine.shared.layout(
+            built,
+            spec: ColumnLayoutSpec(fontSize: 20, columnWidth: columnWidth, dark: true)
+        )
     }
 
     func testTableLayoutBuildsGridAndFocusStreamRowMetadata() async throws {

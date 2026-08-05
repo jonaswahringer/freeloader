@@ -35,6 +35,36 @@ enum ReadingTypeScale {
     static let inlineCode: CGFloat = 0.88
 }
 
+/// One chapter's link destinations, addressed by a small integer (ticket 48).
+///
+/// Words carry an `Int32` into this table and never a URL. A `String` on every
+/// `LayoutWord` would put per-word heap traffic back into exactly the path that
+/// was cleared to make the reading page cheap — and the overwhelming majority
+/// of words are not links, so they should cost one optional word of storage.
+///
+/// Destinations are deduped, so the several words of one label share an id.
+/// Two adjacent links to the same place merging into one run is harmless: they
+/// activate identically. Two links to different places always get different
+/// ids, so they never merge.
+struct LinkTable: Sendable, Equatable {
+    private(set) var destinations: [LinkDestination] = []
+    private var ids: [LinkDestination: Int32] = [:]
+
+    init() {}
+
+    mutating func id(for destination: LinkDestination) -> Int32 {
+        if let existing = ids[destination] { return existing }
+        let next = Int32(destinations.count)
+        destinations.append(destination)
+        ids[destination] = next
+        return next
+    }
+
+    subscript(id: Int32) -> LinkDestination? {
+        destinations.indices.contains(Int(id)) ? destinations[Int(id)] : nil
+    }
+}
+
 // MARK: - Bionic rendering (pure functions, callable off-main)
 
 enum Bionic {
@@ -63,6 +93,10 @@ enum Bionic {
     }
 
     /// Builds a bionic paragraph plus per-word character ranges.
+    ///
+    /// The convenience form for the callers that have no links to declare —
+    /// legacy flattened text, table cells, the tests. It keeps a throwaway
+    /// table rather than making every call site invent one.
     static func buildParagraph(
         _ paragraph: String,
         size: CGFloat,
@@ -71,6 +105,25 @@ enum Bionic {
         mode: ReadingMode = .fallback,
         terms: TermWeights = .none,
         inlineCodeRanges: [Range<Int>] = []
+    ) -> BuiltParagraph {
+        var unused = LinkTable()
+        return buildParagraph(
+            paragraph, size: size, scheme: scheme, emphasis: emphasis, mode: mode,
+            terms: terms, inlineCodeRanges: inlineCodeRanges, linkSpans: [],
+            links: &unused
+        )
+    }
+
+    static func buildParagraph(
+        _ paragraph: String,
+        size: CGFloat,
+        scheme: ColorScheme,
+        emphasis: Emphasis = .body,
+        mode: ReadingMode = .fallback,
+        terms: TermWeights = .none,
+        inlineCodeRanges: [Range<Int>] = [],
+        linkSpans: [LinkSpan],
+        links: inout LinkTable
     ) -> BuiltParagraph {
         // Quotes read quieter: the bold anchor uses the faded ink, the tail a
         // further-softened ink, and the whole run is italic serif. Asides are
@@ -103,17 +156,30 @@ enum Bionic {
             let wordRange = offset..<(offset + count)
             wordRanges.append(wordRange)
             let isInlineCode = inlineCodeRanges.contains { $0.overlaps(wordRange) }
+            // A word belongs to the link whose label covers it. Ranges are the
+            // same character space `inlineCodeRanges` uses, so a word can be
+            // both — a linked man-page name is the ordinary case.
+            let linkID = linkSpans.first { $0.range.overlaps(wordRange) }
+                .map { links.id(for: $0.destination) }
             if isInlineCode {
+                // Inline code keeps its mono face and chip: that is the
+                // stronger typographic claim, and the link still registers its
+                // id so the rule is drawn beneath and the word activates.
                 let codeEmphasis = WordEmphasis(
-                    boldCount: 0, headInk: 1, salience: 0, inlineCode: true
+                    boldCount: 0, headInk: 1, salience: 0, inlineCode: true,
+                    linkID: linkID
                 )
                 settledEmphases.append(codeEmphasis)
                 result += inlineCodeWord(String(word), size: size, scheme: scheme)
             } else {
-                settledEmphases.append(emphases[i])
+                settledEmphases.append(emphases[i].withLink(linkID))
+                // A link is prose, so it keeps its bionic anchor and only
+                // changes ink — the reading rhythm must not shift under it.
                 result += bionicWord(
-                    String(word), emphasis: emphases[i],
-                    size: size, ink: ink, faded: faded, italic: italic
+                    String(word), emphasis: emphases[i], size: size,
+                    ink: linkID == nil ? ink : ReadingPalette.linkInk(scheme),
+                    faded: linkID == nil ? faded : ReadingPalette.linkInkFaded(scheme),
+                    italic: italic
                 )
             }
             offset += count
@@ -212,14 +278,30 @@ enum Bionic {
         /// glyphs that were drawn here.
         let inlineCode: Bool
 
+        /// Index into the chapter's `LinkTable` when this word sits inside a
+        /// link label, nil otherwise (ticket 48). It rides on the emphasis
+        /// rather than in a parallel array for the same reason `inlineCode`
+        /// does: `wordSlices` already carries emphases word-by-word into the
+        /// layout pass, and a second parallel array is a second thing that can
+        /// fall out of step.
+        let linkID: Int32?
+
         init(
             boldCount: Int, headInk: Double, salience: Double,
-            inlineCode: Bool = false
+            inlineCode: Bool = false, linkID: Int32? = nil
         ) {
             self.boldCount = boldCount
             self.headInk = headInk
             self.salience = salience
             self.inlineCode = inlineCode
+            self.linkID = linkID
+        }
+
+        func withLink(_ id: Int32?) -> WordEmphasis {
+            WordEmphasis(
+                boldCount: boldCount, headInk: headInk, salience: salience,
+                inlineCode: inlineCode, linkID: id
+            )
         }
     }
 
@@ -623,6 +705,10 @@ struct BuiltChapter: Sendable {
     let kicker: String
     let title: String
     let sections: [BuiltSection]
+    /// Every destination this chapter's words point at (ticket 48). Chapter-
+    /// scoped because the built chapter is the caching unit: an id means
+    /// nothing outside the `BuiltChapter` that minted it.
+    var links: LinkTable = LinkTable()
 }
 
 // MARK: - Builder actor with LRU cache
@@ -707,20 +793,26 @@ actor ChapterBuilder {
         // a ~400ms pass over the book's text to build it, every later one hits
         // the cache. Safe here and nowhere else — this runs detached.
         let terms = BookTermWeights.shared.weights(for: source.bookID)
-        let sections = source.sections.map { section in
-            BuiltSection(
+        // One table for the whole chapter, so an id read off any word resolves
+        // against the same list no matter which section it came from.
+        var links = LinkTable()
+        var sections: [BuiltSection] = []
+        sections.reserveCapacity(source.sections.count)
+        for section in source.sections {
+            sections.append(BuiltSection(
                 title: section.title,
                 blocks: builtBlocks(
                     for: section, size: size, scheme: scheme, mode: mode,
-                    terms: terms
+                    terms: terms, links: &links
                 )
-            )
+            ))
         }
         return BuiltChapter(
             sourceID: source.id,
             kicker: source.kicker,
             title: source.title,
-            sections: sections
+            sections: sections,
+            links: links
         )
     }
 
@@ -735,7 +827,7 @@ actor ChapterBuilder {
     /// renders empty, never crashes.)
     private static func builtBlocks(
         for section: ChapterSource.Section, size: CGFloat, scheme: ColorScheme,
-        mode: ReadingMode, terms: TermWeights
+        mode: ReadingMode, terms: TermWeights, links: inout LinkTable
     ) -> [BuiltBlock] {
         guard !section.blocks.isEmpty else {
             let paragraphs = section.legacyText
@@ -771,7 +863,8 @@ actor ChapterBuilder {
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme,
                             emphasis: .quote, mode: mode,
-                            inlineCodeRanges: item.inlineCodeRanges ?? []
+                            inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
                 }
@@ -782,7 +875,8 @@ actor ChapterBuilder {
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme, mode: mode,
                             terms: terms,
-                            inlineCodeRanges: item.inlineCodeRanges ?? []
+                            inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
                 }
@@ -798,7 +892,8 @@ actor ChapterBuilder {
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size * ReadingTypeScale.aside,
                             scheme: scheme, emphasis: .aside, mode: mode, terms: terms,
-                            inlineCodeRanges: item.inlineCodeRanges ?? []
+                            inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
                 }
@@ -848,7 +943,8 @@ actor ChapterBuilder {
                         paragraph: Bionic.buildParagraph(
                             item.text, size: size, scheme: scheme, mode: mode,
                             terms: terms,
-                            inlineCodeRanges: item.inlineCodeRanges ?? []
+                            inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
                 }

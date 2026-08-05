@@ -111,6 +111,9 @@ struct FocusStreamView: View {
     let scheme: ColorScheme
     let reduceMotion: Bool
     let onTapWord: (Int) -> Void
+    /// Ticket 48: the reader followed a link. Defaulted so the stream can be
+    /// mounted by a preview or a test without one.
+    var onActivateLink: (Int) -> Void = { _ in }
 
     /// Synthetic heading words carry no glyphs of their own on the page (the
     /// title block draws them) — here the title text stands in, in the brand
@@ -301,9 +304,18 @@ struct FocusStreamView: View {
                     design: word?.role == .code || word?.role == .inlineCode
                         ? .monospaced : .serif
                 ))
+                // The focused word draws its own Text rather than reusing
+                // `token(for:)`, so the link treatment has to be repeated here
+                // — without it a link stops looking like one at the exact
+                // moment the reader arrives on it and could follow it.
                 .foregroundStyle(
-                    heading != nil
-                        ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme)
+                    heading != nil ? ReadingPalette.brand(scheme)
+                        : word?.isLink == true ? ReadingPalette.linkInk(scheme)
+                        : ReadingPalette.ink(scheme)
+                )
+                .underline(
+                    heading == nil && word?.isLink == true,
+                    color: ReadingPalette.linkRule(scheme)
                 )
                 .lineLimit(1)
                 .minimumScaleFactor(0.25)
@@ -343,9 +355,14 @@ struct FocusStreamView: View {
                     ? .monospaced : .serif
             ))
             .foregroundStyle(
-                heading != nil
-                    ? ReadingPalette.brand(scheme) : ReadingPalette.ink(scheme)
+                heading != nil ? ReadingPalette.brand(scheme)
+                    : word.isLink ? ReadingPalette.linkInk(scheme)
+                    : ReadingPalette.ink(scheme)
             )
+            // A per-glyph underline is fine HERE: the stream draws a handful
+            // of tokens, not a windowed column. The no-per-word-state rule is
+            // a ColumnView rule, and it is about hundreds of positioned Texts.
+            .underline(word.isLink && heading == nil, color: ReadingPalette.linkRule(scheme))
             .lineLimit(1)
             .opacity(distance.map {
                 FocusStreamTunables.tokenOpacity(distance: $0, paused: !isPlaying)
@@ -357,6 +374,12 @@ struct FocusStreamView: View {
             // The page's click-to-scrub contract, kept: any visible word is a
             // legal place to send the cursor.
             .onTapGesture { onTapWord(word.id) }
+            // Ticket 48: the same deliberate gesture the page uses, on the
+            // only surface the stream has. There is no selection drag here to
+            // collide with, so a plain long press is enough.
+            .modifier(FocusStreamLinkActivation(
+                enabled: word.isLink, activate: { onActivateLink(word.id) }
+            ))
     }
 
     /// The words in `range` that have something to draw — clamped to the
@@ -366,5 +389,28 @@ struct FocusStreamView: View {
         return layout.words[clamped].filter {
             !$0.plain.isEmpty || headingTitles[$0.id] != nil
         }
+    }
+}
+
+/// Attaches the link gesture only to link tokens (ticket 48).
+///
+/// A modifier rather than an inline `if`, because a conditional gesture would
+/// change a token's view identity as the cursor moves past it and re-trigger
+/// the stream's transitions. macOS follows on ⌘-click, matching the page;
+/// elsewhere a long press does, since there is no modifier key to hold.
+private struct FocusStreamLinkActivation: ViewModifier {
+    let enabled: Bool
+    let activate: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.onTapGesture {
+            if enabled, NSEvent.modifierFlags.contains(.command) { activate() }
+        }
+        #else
+        content.onLongPressGesture(minimumDuration: 0.4) {
+            if enabled { activate() }
+        }
+        #endif
     }
 }

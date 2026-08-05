@@ -442,6 +442,14 @@ struct LayoutWord: Sendable, Identifiable {
     /// whole verbatim monospace line — no bionic, no magnification — that the
     /// pacing cursor skips past (the reader can still click it to scrub/select).
     var role: WordRole = .body
+    /// Index into `ChapterLayout.links` when this word sits inside a link
+    /// label (ticket 48).
+    ///
+    /// Deliberately NOT a `WordRole` case: `role` is a single enum, and a link
+    /// label can also be inline code — forcing that either/or would silently
+    /// change `magnifies` and Focus Stream's monospace decision. Link-ness is
+    /// something a word *also* is.
+    var linkID: Int32? = nil
     /// Precomputed pacing resolved off-main by PacingEngine: dwell weight,
     /// structural boundary class, HOLD flag, and grouping. The playback timer
     /// reads this directly — no engine work on the reading path. `var` only so
@@ -457,6 +465,8 @@ struct LayoutWord: Sendable, Identifiable {
     /// Whether this word participates in Dock magnification: headings and code
     /// lines do not (ticket 20 — magnifying a whole code line is noise).
     var magnifies: Bool { !isHeading && role != .code && role != .attribution }
+
+    var isLink: Bool { linkID != nil }
 }
 
 /// Rendering/pacing role of a laid-out word within its content block.
@@ -585,12 +595,36 @@ struct ChapterLayout: Sendable {
     let tableRows: [LayoutTableRow]
     /// Full column height (includes top/bottom insets).
     let totalHeight: CGFloat
+    /// Destinations for this chapter's link words (ticket 48), carried over
+    /// from the `BuiltChapter` that minted the ids.
+    var links: LinkTable = LinkTable()
 
     var wordCount: Int { words.count }
 
     func frame(ofWord index: Int) -> CGRect? {
         guard words.indices.contains(index) else { return nil }
         return words[index].frame
+    }
+
+    /// Where the word at `index` points, if anywhere.
+    func destination(ofWord index: Int) -> LinkDestination? {
+        guard words.indices.contains(index), let id = words[index].linkID else { return nil }
+        return links[id]
+    }
+
+    /// The contiguous run of words sharing this word's link id — the underline
+    /// unit, and the thing an activation is "on".
+    ///
+    /// A multi-word label falls out of this, and so does a label split across
+    /// a line break: the run is found by id, not by line, and the drawing pass
+    /// groups it by line afterwards.
+    func linkRun(containing index: Int) -> Range<Int>? {
+        guard words.indices.contains(index), let id = words[index].linkID else { return nil }
+        var lower = index
+        while lower > 0, words[lower - 1].linkID == id { lower -= 1 }
+        var upper = index
+        while upper + 1 < words.count, words[upper + 1].linkID == id { upper += 1 }
+        return lower..<(upper + 1)
     }
 
     func tableRow(containing wordIndex: Int) -> LayoutTableRow? {
@@ -1234,7 +1268,10 @@ actor ChapterLayoutEngine {
                     plain: String(chars[range]),
                     boldCount: max(0, min(range.upperBound, slice.boldCount) - range.lowerBound),
                     salience: slice.salience,
-                    inlineCode: slice.inlineCode
+                    inlineCode: slice.inlineCode,
+                    // Every piece of a split link stays part of the same link,
+                    // which is what gives a wrapped URL a rule on each line.
+                    linkID: slice.linkID
                 )
             }
         }
@@ -1278,6 +1315,7 @@ actor ChapterLayoutEngine {
                     frame: CGRect(x: indentX + x, y: y, width: w, height: lineHeight),
                     line: lineIndex, sectionIndex: sectionIndex,
                     role: slice.inlineCode ? .inlineCode : .body,
+                    linkID: slice.linkID,
                     pacing: .neutral
                 ))
                 pacingInputs.append((
@@ -1517,6 +1555,7 @@ actor ChapterLayoutEngine {
                                 ),
                                 line: lineIndex, sectionIndex: sectionIndex,
                                 role: slice.inlineCode ? .inlineCode : .body,
+                                linkID: slice.linkID,
                                 pacing: .neutral
                             ))
                             pacingInputs.append((
@@ -1833,7 +1872,8 @@ actor ChapterLayoutEngine {
             decorations: decorations,
             lines: lines,
             tableRows: tableRows,
-            totalHeight: y + spec.bottomInset
+            totalHeight: y + spec.bottomInset,
+            links: chapter.links
         )
     }
 
@@ -1849,6 +1889,10 @@ actor ChapterLayoutEngine {
         let boldCount: Int
         let salience: Double
         let inlineCode: Bool
+        /// Index into the chapter's `LinkTable` (ticket 48), nil for the vast
+        /// majority of words. Survives `fittingSlices`, so a URL forced across
+        /// a line break keeps its destination on every piece.
+        let linkID: Int32?
     }
 
     /// Characters an overlong token may be cut after. These are the seams a
@@ -1929,7 +1973,8 @@ actor ChapterLayoutEngine {
                 text: sub, plain: String(chars[start..<end]),
                 boldCount: emphasis?.boldCount ?? 0,
                 salience: emphasis?.salience ?? 0,
-                inlineCode: emphasis?.inlineCode ?? false
+                inlineCode: emphasis?.inlineCode ?? false,
+                linkID: emphasis?.linkID
             ))
         }
         return result

@@ -136,7 +136,36 @@ enum MarkdownImporter {
         let files = try chapterFiles(in: root)
         guard !files.isEmpty else { throw MarkdownImportError.noContentFiles }
         let documents = try files.map(readDocument(at:))
-        let chapters = documents.compactMap(folderChapter(from:))
+
+        var chapters: [StructuredChapter] = []
+        var anchors: BookLinks.AnchorTable = [:]
+        var scoped: [Int: BookLinks.AnchorTable] = [:]
+        for document in documents {
+            guard let parsed = folderChapter(from: document) else { continue }
+            // Built as chapters land, never from `documents`: a file that
+            // yields no sections is skipped and every later index would shift.
+            let index = chapters.count
+            chapters.append(parsed.chapter)
+
+            // A bare `#heading` means "in this file", so it is scoped to this
+            // chapter — two files may legitimately both have an "## Overview".
+            var local: BookLinks.AnchorTable = [:]
+            for (slug, section) in parsed.anchors {
+                local["#" + slug] = BookAnchor(chapterIndex: index, sectionIndex: section)
+            }
+            scoped[index] = local
+
+            // Cross-file references name the file, in the several spellings a
+            // Markdown author actually writes.
+            for name in fileKeys(for: document.url, root: root) {
+                anchors[name] = BookAnchor(chapterIndex: index, sectionIndex: 0)
+                for (slug, section) in parsed.anchors {
+                    anchors[name + "#" + slug] = BookAnchor(
+                        chapterIndex: index, sectionIndex: section
+                    )
+                }
+            }
+        }
         guard !chapters.isEmpty else { throw MarkdownImportError.noContentFiles }
 
         let readme = documents.first { $0.url.deletingPathExtension().lastPathComponent.lowercased() == "readme" }
@@ -150,7 +179,18 @@ enum MarkdownImporter {
             "Declared hierarchy: \(chapters.count) chapters, \(chapters.map(\.sections.count).reduce(0, +)) sections"
         ])
         guard hasContent(book) else { throw MarkdownImportError.noContentFiles }
-        return book
+        return BookLinks.resolvingLinks(in: book, anchors: anchors, scoped: scoped)
+    }
+
+    /// The spellings of one chapter file a cross-file link may use: its name,
+    /// the `./` form, and its path relative to the folder root. Lowercased
+    /// twins are minted because a link's case and a file's case disagree far
+    /// more often than they should.
+    private static func fileKeys(for url: URL, root: URL) -> [String] {
+        let name = url.lastPathComponent
+        let relative = relativePath(url, root: root)
+        let keys = [name, "./" + name, relative, "./" + relative]
+        return Array(Set(keys + keys.map { $0.lowercased() }))
     }
 
     private static func chapterFiles(in root: URL) throws -> [URL] {
@@ -361,6 +401,15 @@ enum MarkdownImporter {
                             items[items.count - 1].inlineCodeRanges =
                                 (items[items.count - 1].inlineCodeRanges ?? []) + shifted
                         }
+                        if let spans = continuation.linkSpans {
+                            let shifted = spans.map { span in
+                                let lower = span.range.lowerBound + oldCount + 1
+                                let upper = span.range.upperBound + oldCount + 1
+                                return LinkSpan(range: lower..<upper, destination: span.destination)
+                            }
+                            items[items.count - 1].linkSpans =
+                                (items[items.count - 1].linkSpans ?? []) + shifted
+                        }
                         index += 1
                     } else { break }
                 }
@@ -429,69 +478,115 @@ enum MarkdownImporter {
         var section = StructuredSection(title: nil, blocks: [])
         var consumedFirstH1 = false
 
+        // Anchors are STAGED rather than written directly, because a chapter
+        // or section with no blocks is discarded below and its index would
+        // then belong to whatever lands there next. A slug commits only once
+        // the thing it names is actually part of the book.
+        var anchors: BookLinks.AnchorTable = [:]
+        var taken: Set<String> = []
+        var pendingSection: [String] = []
+        var pendingChapter: [(slug: String, section: Int)] = []
+
         func closeSection() {
-            if !section.blocks.isEmpty || section.title != nil { chapter.sections.append(section) }
+            if !section.blocks.isEmpty || section.title != nil {
+                pendingChapter += pendingSection.map { ($0, chapter.sections.count) }
+                chapter.sections.append(section)
+            }
+            pendingSection = []
             section = StructuredSection(title: nil, blocks: [])
         }
         func closeChapter() {
             closeSection()
-            if !chapter.sections.isEmpty { chapters.append(chapter) }
+            if !chapter.sections.isEmpty {
+                for pending in pendingChapter {
+                    anchors["#" + pending.slug] = BookAnchor(
+                        chapterIndex: chapters.count, sectionIndex: pending.section
+                    )
+                }
+                chapters.append(chapter)
+            }
+            pendingChapter = []
         }
 
         for token in document.tokens {
             switch token {
             case .heading(let level, let heading):
+                let slug = BookLinks.uniqueSlug(heading, taken: &taken)
                 if level < chapterLevel {
                     if !consumedFirstH1, chapter.sections.isEmpty, section.blocks.isEmpty {
                         chapter.title = heading
                         consumedFirstH1 = true
+                        pendingChapter.append((slug, 0))
                     } else {
                         closeChapter()
                         chapter = StructuredChapter(title: heading, sections: [])
+                        pendingChapter.append((slug, 0))
                     }
                 } else if level == chapterLevel {
                     closeChapter()
                     chapter = StructuredChapter(title: heading, sections: [])
+                    pendingChapter.append((slug, 0))
                 } else {
                     closeSection()
                     section.title = heading
+                    pendingSection.append(slug)
                 }
             case .block(let block): section.blocks.append(block)
             }
         }
         closeChapter()
-        return StructuredBook(
+        let book = StructuredBook(
             title: title,
             author: document.metadata.author,
             chapters: chapters,
             diagnostics: ["Markdown file: \(document.url.lastPathComponent)", "Declared hierarchy: \(chapters.count) chapters"]
         )
+        return BookLinks.resolvingLinks(in: book, anchors: anchors)
     }
 
-    private static func folderChapter(from document: Document) -> StructuredChapter? {
+    /// Returns the chapter and, beside it, every heading slug this file
+    /// declared mapped to the section it opens. The slugs are chapter-relative
+    /// because only `folderBook` knows which chapter index this file ends up
+    /// at — files that yield no sections are dropped.
+    private static func folderChapter(
+        from document: Document
+    ) -> (chapter: StructuredChapter, anchors: [String: Int])? {
         let fallback = document.url.deletingPathExtension().lastPathComponent
         let title = document.metadata.title ?? firstH1(in: document) ?? fallback
         var sections: [StructuredSection] = []
         var section = StructuredSection(title: nil, blocks: [])
         var consumedFirstH1 = false
+        var anchors: [String: Int] = [:]
+        var taken: Set<String> = []
+        var pendingSection: [String] = []
         func closeSection() {
-            if !section.blocks.isEmpty || section.title != nil { sections.append(section) }
+            if !section.blocks.isEmpty || section.title != nil {
+                for slug in pendingSection { anchors[slug] = sections.count }
+                sections.append(section)
+            }
+            pendingSection = []
             section = StructuredSection(title: nil, blocks: [])
         }
         for token in document.tokens {
             switch token {
             case .heading(let level, let heading):
+                let slug = BookLinks.uniqueSlug(heading, taken: &taken)
                 if level == 1, !consumedFirstH1, section.blocks.isEmpty, sections.isEmpty {
                     consumedFirstH1 = true
+                    // The file's own H1 names the chapter, so it addresses the
+                    // top of the file rather than any section within it.
+                    anchors[slug] = 0
                 } else {
                     closeSection()
                     section.title = heading
+                    pendingSection.append(slug)
                 }
             case .block(let block): section.blocks.append(block)
             }
         }
         closeSection()
-        return sections.isEmpty ? nil : StructuredChapter(title: title, sections: sections)
+        guard !sections.isEmpty else { return nil }
+        return (StructuredChapter(title: title, sections: sections), anchors)
     }
 
     private static func firstH1(in document: Document?) -> String? {
@@ -579,14 +674,18 @@ enum MarkdownImporter {
         return cells + Array(repeating: "", count: columnCount - cells.count)
     }
 
-    /// Author bold must not masquerade as the reader's bionic emphasis. Links
-    /// keep their human-visible text; their destination is intentionally
-    /// dropped until the link model from tickets 48/49 exists. Inline code is
-    /// the exception: its character ranges survive because they change how
-    /// technical prose must be read.
+    /// Author bold must not masquerade as the reader's bionic emphasis, so it
+    /// is erased. Two kinds of markup survive because both change what the
+    /// text *is* rather than how loud it looks: inline code, whose character
+    /// ranges change how technical prose must be read, and links, whose
+    /// destinations are a place the reader can go (ticket 48).
     private struct ParsedInline {
         var text: String
         var codeRanges: [Range<Int>]
+        /// Every destination starts life `.external` carrying the raw href.
+        /// `BookLinks.resolvingLinks` rewrites the book-internal ones once the
+        /// chapter split — and therefore the anchor table — exists.
+        var links: [LinkSpan]
     }
 
     /// Removes Markdown decoration while retaining the exact character ranges
@@ -602,6 +701,7 @@ enum MarkdownImporter {
     private static func parseInline(_ text: String) -> ParsedInline {
         var output = ""
         var ranges: [Range<Int>] = []
+        var links: [LinkSpan] = []
         // Non-code text accrues here so emphasis is stripped from whole runs
         // rather than from fragments a code span happened to cut in half.
         var literal = ""
@@ -626,6 +726,7 @@ enum MarkdownImporter {
             }
             // An image's alt text reads the same as a link's label.
             let bracket = char == "!" && index + 1 < chars.count ? index + 1 : index
+            let isImage = bracket != index
             if chars[bracket] == "[", let link = linkParts(chars, from: bracket) {
                 flushLiteral()
                 let label = parseInline(String(link.label))
@@ -634,6 +735,22 @@ enum MarkdownImporter {
                 ranges.append(contentsOf: label.codeRanges.map {
                     (base + $0.lowerBound)..<(base + $0.upperBound)
                 })
+                // A nested link inside a label is pathological but legal; its
+                // spans rebase exactly like the code ranges above.
+                links.append(contentsOf: label.links.map {
+                    LinkSpan(
+                        range: (base + $0.range.lowerBound)..<(base + $0.range.upperBound),
+                        destination: $0.destination
+                    )
+                })
+                // An image's destination points at bytes the importer never
+                // read, so it gets no span — only its alt text survives.
+                let destination = linkDestination(String(link.destination))
+                if !isImage, !destination.isEmpty, output.count > base {
+                    links.append(LinkSpan(
+                        range: base..<output.count, destination: .external(url: destination)
+                    ))
+                }
                 index = link.end
                 continue
             }
@@ -641,7 +758,23 @@ enum MarkdownImporter {
             index += 1
         }
         flushLiteral()
-        return ParsedInline(text: output, codeRanges: ranges)
+        return ParsedInline(text: output, codeRanges: ranges, links: links)
+    }
+
+    /// Strips the optional title from a Markdown destination —
+    /// `(https://example.com "Why this matters")` — and the angle brackets of
+    /// the `<…>` form. Whatever remains is the raw href, resolved later.
+    private static func linkDestination(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The title is separated by whitespace and quoted; a real URL cannot
+        // contain an unescaped space, so the first one ends the destination.
+        if let space = value.firstIndex(where: { $0 == " " || $0 == "\t" || $0 == "\n" }) {
+            value = String(value[..<space])
+        }
+        if value.hasPrefix("<"), value.hasSuffix(">"), value.count >= 2 {
+            value = String(value.dropFirst().dropLast())
+        }
+        return value
     }
 
     /// Matches `[label](destination)` starting at the `[` in `open`. Brackets
@@ -650,7 +783,7 @@ enum MarkdownImporter {
     /// what follows is not a link, leaving the `[` to stand as literal text.
     private static func linkParts(
         _ chars: [Character], from open: Int
-    ) -> (label: ArraySlice<Character>, end: Int)? {
+    ) -> (label: ArraySlice<Character>, destination: ArraySlice<Character>, end: Int)? {
         var depth = 0
         var close = -1
         for index in open..<chars.count {
@@ -669,7 +802,9 @@ enum MarkdownImporter {
             else if chars[index] == ")" {
                 parens -= 1
                 if parens == 0 {
-                    return (chars[(open + 1)..<close], index + 1)
+                    // The same balanced scan that finds the end also delimits
+                    // the destination, so a URL containing `(…)` survives.
+                    return (chars[(open + 1)..<close], chars[(close + 2)..<index], index + 1)
                 }
             }
         }
@@ -681,7 +816,8 @@ enum MarkdownImporter {
         return ContentBlockItem(
             marker: nil,
             text: parsed.text,
-            inlineCodeRanges: parsed.codeRanges.isEmpty ? nil : parsed.codeRanges
+            inlineCodeRanges: parsed.codeRanges.isEmpty ? nil : parsed.codeRanges,
+            linkSpans: parsed.links.isEmpty ? nil : parsed.links
         )
     }
 

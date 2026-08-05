@@ -81,6 +81,10 @@ struct ColumnView: View {
     /// Suppresses the wash's fade-in (the only motion this view owns).
     let reduceMotion: Bool
     let onTapWord: (Int) -> Void
+    /// Ticket 48: the reader activated the link the given word belongs to.
+    /// Plain taps keep scrubbing the cursor, so this only ever fires from the
+    /// deliberate gesture (⌘-click on macOS, a motionless press on iOS).
+    var onActivateLink: (Int) -> Void = { _ in }
     let onSelectionChanged: (Range<Int>?) -> Void
     let onSelectionEnded: () -> Void
     let onSelectionAction: (SelectionAction) -> Void
@@ -93,6 +97,20 @@ struct ColumnView: View {
     /// so double-clicking the highlighted word reaches Define/Explain/Note.
     @State private var lastTap: (word: Int, at: Date)?
     private static let doubleTapWindow: TimeInterval = 0.35
+    /// Ticket 48. Tracked as plain state and read inside the EXISTING tap
+    /// handler rather than added as a fourth gesture on the input plane: a new
+    /// gesture would enter SwiftUI's arbitration with the selection drag and
+    /// the spatial tap, which is the fragile part of this view.
+    @State private var commandHeld = false
+    /// The link id under the pointer, so the hover affordance changes only
+    /// when it actually changes.
+    @State private var hoveredLink: Int32?
+    /// iOS: a press that moved is a selection sweep, not a link activation.
+    @State private var pressMoved = false
+    /// Tracks the pushed hand cursor so push/pop stay balanced.
+    @State private var linkCursorShown = false
+    /// Where an iOS press began, for the link branch in `dragEnded`.
+    @State private var pressOrigin: CGPoint?
 
     /// Global word range to actually render (viewport + buffer), derived from
     /// the observable band. Reading it during body evaluation is what makes
@@ -155,6 +173,31 @@ struct ColumnView: View {
                 .gesture(selectionGesture)
                 .gesture(spatialTapGesture)
                 .accessibilityHidden(true)
+                #if os(macOS)
+                // Both live on the input plane for the same reason the
+                // gestures do: a per-word `.onHover` is exactly the per-glyph
+                // attachment ticket 22 removed.
+                .onModifierKeysChanged(mask: .command) { _, modifiers in
+                    commandHeld = !modifiers.isEmpty
+                    if !commandHeld { setLinkCursor(false) }
+                }
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    guard case .active(let point) = phase else {
+                        hoveredLink = nil
+                        return setLinkCursor(false)
+                    }
+                    // A tight radius: the hand must promise a link only when
+                    // the pointer is actually ON one.
+                    let id = nearestWord(to: point).flatMap {
+                        $0.frame.insetBy(dx: -6, dy: -4).contains(point) ? $0.linkID : nil
+                    }
+                    guard id != hoveredLink else { return }
+                    hoveredLink = id
+                    // Shown only while ⌘ is down, because that is the only
+                    // moment a click would actually follow the link.
+                    setLinkCursor(commandHeld && id != nil)
+                }
+                #endif
 
             if menuVisible, let position = menuPosition {
                 SelectionMenu(
@@ -210,6 +253,19 @@ struct ColumnView: View {
                     .fill(ReadingPalette.noteUnderline(scheme))
                     .frame(width: rect.width + 4, height: 2)
                     .position(x: rect.midX, y: rect.maxY + 3.5)
+            }
+
+            // Link rules (ticket 48): a thin cool underline per link, per
+            // line. A wash layer rather than an underline attribute on the
+            // word, for the same reason search and selection are — link-ness
+            // must not reach the glyph path. Beneath the search and selection
+            // washes because it is a permanent property of the text, and both
+            // of those are transient reader intent that has to read on top.
+            ForEach(Array(linkRuleRects.enumerated()), id: \.offset) { _, rect in
+                Capsule()
+                    .fill(ReadingPalette.linkRule(scheme))
+                    .frame(width: rect.width + 2, height: 1)
+                    .position(x: rect.midX, y: rect.maxY + 2.5)
             }
 
             // Search wash (ticket 33): every match in this chapter, in the
@@ -299,6 +355,16 @@ struct ColumnView: View {
     /// plane above the content.
     private var spatialTapGesture: some Gesture {
         SpatialTapGesture().onEnded { tap in
+            #if os(macOS)
+            // Ticket 48: ⌘-click follows a link. Checked before everything
+            // else so the tap never also scrubs the cursor, and gated on the
+            // word actually being a link so ⌘-clicking prose is a normal tap.
+            if commandHeld, let hit = nearestWord(to: tap.location), hit.isLink {
+                lastTap = nil
+                onActivateLink(hit.id)
+                return
+            }
+            #endif
             // Title blocks draw the heading text; the synthetic heading word
             // is hit-tested here so a tap ignites the structural stop.
             if let headingID = nearestHeading(at: tap.location) {
@@ -358,6 +424,15 @@ struct ColumnView: View {
             .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
                 guard case .second(true, let drag?) = value else { return }
+                // Ticket 48: a press that never moved is the link gesture; one
+                // that swept is a selection. Recorded here so `dragEnded` can
+                // tell them apart without a second long-press gesture, which
+                // would collide with this one.
+                if hypot(
+                    drag.location.x - drag.startLocation.x,
+                    drag.location.y - drag.startLocation.y
+                ) > 5 { pressMoved = true }
+                pressOrigin = pressOrigin ?? drag.startLocation
                 dragChanged(start: drag.startLocation, location: drag.location)
             }
             .onEnded { value in
@@ -383,6 +458,23 @@ struct ColumnView: View {
 
     private func dragEnded() {
         let wasSelecting = dragAnchor != nil
+        #if !os(macOS)
+        // A motionless press on a link follows it instead of selecting the
+        // word under it. Behaviour changes ONLY on link words, so ordinary
+        // press-to-select and one-finger panning are untouched.
+        if !pressMoved, let origin = pressOrigin,
+           let hit = nearestWord(to: origin), hit.isLink {
+            dragAnchor = nil
+            dragRejected = false
+            pressMoved = false
+            pressOrigin = nil
+            onSelectionChanged(nil)
+            onActivateLink(hit.id)
+            return
+        }
+        pressMoved = false
+        pressOrigin = nil
+        #endif
         dragAnchor = nil
         dragRejected = false
         if wasSelecting { onSelectionEnded() }
@@ -423,6 +515,47 @@ struct ColumnView: View {
     private var searchRects: [CGRect] {
         searchRanges.flatMap(lineRects(of:))
     }
+
+    /// One rect per (link, line) inside the render window (ticket 48).
+    ///
+    /// Grouped by link id AND line top, which is what gives a label wrapped
+    /// across a line break one rule on each line, and keeps two different
+    /// links sitting side by side from being joined into one rule. A single
+    /// pass over the window — no per-word view, no per-word state.
+    private var linkRuleRects: [CGRect] {
+        var rects: [CGRect] = []
+        var current: (id: Int32, rect: CGRect)?
+        for word in windowWords {
+            guard let id = word.linkID, !word.isHeading else {
+                if let open = current { rects.append(open.rect) }
+                current = nil
+                continue
+            }
+            if let open = current, open.id == id,
+               abs(open.rect.minY - word.frame.minY) < 1 {
+                current = (id, open.rect.union(word.frame))
+            } else {
+                if let open = current { rects.append(open.rect) }
+                current = (id, word.frame)
+            }
+        }
+        if let open = current { rects.append(open.rect) }
+        return rects
+    }
+
+    #if os(macOS)
+    /// The hand cursor, pushed and popped in balanced pairs. Same
+    /// `NSCursor.pointingHand` affordance the library shelf already uses.
+    private func setLinkCursor(_ wanted: Bool) {
+        if wanted, !linkCursorShown {
+            linkCursorShown = true
+            NSCursor.pointingHand.push()
+        } else if !wanted, linkCursorShown {
+            linkCursorShown = false
+            NSCursor.pop()
+        }
+    }
+    #endif
 
     /// Per-line rects for the paused sentence (ticket 42).
     private var pausedSentenceRects: [CGRect] {

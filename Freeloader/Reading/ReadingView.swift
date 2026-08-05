@@ -143,6 +143,29 @@ enum ReadingPalette {
             : Color(hue: 0.10, saturation: 0.28, brightness: 0.22)
     }
 
+    /// Link ink (ticket 48). Deliberately a cool hue rather than a sixth amber:
+    /// the page already spends amber on the cursor, the selection, note
+    /// underlines, box cards and the paused sentence. A link says what search
+    /// says — "the app can take you somewhere" — not what the book's own ink
+    /// says, and the two languages should stay apart.
+    static func linkInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(hue: 0.57, saturation: 0.34, brightness: 0.86)
+            : Color(hue: 0.58, saturation: 0.72, brightness: 0.46)
+    }
+
+    /// The tail of a bionic link word — the same relationship `inkFaded` has
+    /// to `ink`, so a link is anchored exactly like the prose around it.
+    static func linkInkFaded(_ scheme: ColorScheme) -> Color {
+        linkInk(scheme).opacity(scheme == .dark ? 0.66 : 0.76)
+    }
+
+    /// The rule under a link, at the weight of a note underline so the two
+    /// persistent marks on the page read as one language.
+    static func linkRule(_ scheme: ColorScheme) -> Color {
+        linkInk(scheme).opacity(scheme == .dark ? 0.45 : 0.40)
+    }
+
     /// Dim behind the Define/Explain modal — warm-tinted, page still legible.
     static func scrim(_ scheme: ColorScheme) -> Color {
         scheme == .dark
@@ -407,6 +430,11 @@ struct ReadingView: View {
     /// separate for the same reason: two in-flight jumps must never clobber
     /// each other).
     @State private var pendingSearchJump: SearchLanding?
+    /// Ticket 48: a followed internal link waiting for its chapter's layout —
+    /// a separate flag for the same reason every other landing is.
+    @State private var pendingLinkJump: PendingLinkLanding?
+    /// Opens external destinations. The only way out of the book.
+    @Environment(\.openURL) private var openURL
 
     // Preview reading. A book opened from Finder is read in full but is not on
     // the shelf until the reader says so — see `PreviewShelfButton`.
@@ -568,8 +596,10 @@ struct ReadingView: View {
                 // those already manage their own "leaving" checkpoint (or, for
                 // a checkpoint jump, would corrupt the back/forward stack it
                 // just built).
+                // A followed link joins that list: `activateLink` already
+                // dropped the checkpoint before it moved.
                 if pendingJump == nil, pendingResumeJump == nil, pendingCheckpointJump == nil,
-                   pendingSearchJump == nil {
+                   pendingSearchJump == nil, pendingLinkJump == nil {
                     dropCheckpoint(Checkpoint(chapterIndex: oldValue, wordIndex: cursor))
                 }
                 isPlaying = false
@@ -788,6 +818,13 @@ struct ReadingView: View {
             // Ditto for a cross-chapter search landing (ticket 33).
             pendingSearchJump = nil
             applySearch(searchJump, in: column)
+            Task { @MainActor in
+                scrollToCursor(column, animated: false)
+            }
+        } else if let linkJump = pendingLinkJump, linkJump.chapterIndex == chapterIndex {
+            // Ditto for a followed cross-chapter link (ticket 48).
+            pendingLinkJump = nil
+            applyLink(linkJump, in: column)
             Task { @MainActor in
                 scrollToCursor(column, animated: false)
             }
@@ -1258,7 +1295,8 @@ struct ReadingView: View {
         guard !Task.isCancelled else { return }
         guard !isPlaying, !isCentering, modalCardsClosed else { return }
         guard pendingJump == nil, pendingResumeJump == nil,
-              pendingSearchJump == nil, pendingCheckpointJump == nil else { return }
+              pendingSearchJump == nil, pendingCheckpointJump == nil,
+              pendingLinkJump == nil else { return }
         guard let column = displayedLayout, column.wordCount > 0 else { return }
         let visible = viewport.rect
         guard visible.height > 0 else { return }
@@ -1297,7 +1335,8 @@ struct ReadingView: View {
                     wordsPerMinute: wpm,
                     scheme: scheme,
                     reduceMotion: reduceMotion,
-                    onTapWord: { jump(toWord: $0) }
+                    onTapWord: { jump(toWord: $0) },
+                    onActivateLink: { activateLink(wordID: $0) }
                 )
             } else if let column = displayedLayout {
                 ScrollView(.vertical) {
@@ -1318,6 +1357,7 @@ struct ReadingView: View {
                             pausedSentence: pausedSentence,
                             reduceMotion: reduceMotion,
                             onTapWord: { jump(toWord: $0) },
+                            onActivateLink: { activateLink(wordID: $0) },
                             onSelectionChanged: { range in
                                 if range != nil, isPlaying { isPlaying = false }
                                 selectionMenuShown = false
@@ -2437,6 +2477,91 @@ extension ReadingView {
         }
         scrollToCursor(column, animated: !reduceMotion)
         persistPosition()
+    }
+}
+
+// MARK: - Links (ticket 48)
+
+extension ReadingView {
+    /// A link landing waiting for its chapter's layout.
+    ///
+    /// Its own flag rather than a reuse of `pendingJump`, for the same reason
+    /// `PendingResumeLanding` and `SearchLanding` are their own: two in-flight
+    /// targets must never clobber each other.
+    struct PendingLinkLanding: Equatable {
+        let chapterIndex: Int
+        let sectionIndex: Int
+        let wordIndex: Int
+    }
+
+    /// The reader followed the link the given word belongs to.
+    func activateLink(wordID: Int) {
+        guard let column = displayedLayout,
+              let destination = column.destination(ofWord: wordID) else { return }
+        // Either we are leaving the app or we are moving somewhere else in the
+        // book; in both cases reading this passage has stopped.
+        isPlaying = false
+
+        switch destination {
+        case .external(let raw):
+            // Re-checked here and not only at import: a book persisted before
+            // the whitelist existed could still hold anything.
+            guard BookLinks.isSafe(raw), let url = URL(string: raw) else { return }
+            // `openURL` covers file:// as well as the web, so there is no
+            // NSWorkspace branch and no platform split.
+            openURL(url)
+        case .internalTarget(let anchor, _):
+            // A followed link is exactly the "glanced away" case Back exists
+            // for (ticket 19), so the origin is remembered before we move.
+            dropCheckpoint(Checkpoint(chapterIndex: chapterIndex, wordIndex: cursor))
+            if anchor.chapterIndex == chapterIndex {
+                applyLink(anchor, in: column)
+            } else {
+                pendingLinkJump = PendingLinkLanding(
+                    chapterIndex: anchor.chapterIndex,
+                    sectionIndex: anchor.sectionIndex,
+                    wordIndex: anchor.wordIndex
+                )
+                chapterIndex = anchor.chapterIndex
+            }
+        }
+    }
+
+    /// Land the cursor at an anchor. Mirrors `apply(_ jump: NoteJump, in:)`,
+    /// except that an anchor addressing the HEAD of a section lands on that
+    /// section's heading word so the title block ignites — arriving at a
+    /// heading should look like arriving at a heading, not like arriving at
+    /// the first word of a paragraph.
+    func applyLink(_ landing: PendingLinkLanding, in column: ChapterLayout) {
+        guard column.wordCount > 0 else { return }
+        let global: Int
+        if landing.wordIndex == 0,
+           let heading = column.words.firstIndex(where: {
+               $0.sectionIndex == landing.sectionIndex && $0.isHeading
+           }) {
+            global = heading
+        } else {
+            let sectionStart = column.words.firstIndex {
+                $0.sectionIndex == landing.sectionIndex && !$0.isHeading
+            } ?? 0
+            global = min(max(sectionStart + landing.wordIndex, 0), column.wordCount - 1)
+        }
+        withAnimation(reduceMotion ? nil : ReadingMotion.cursor) {
+            cursor = min(max(global, 0), column.wordCount - 1)
+        }
+        scrollToCursor(column, animated: !reduceMotion)
+        persistPosition()
+    }
+
+    func applyLink(_ anchor: BookAnchor, in column: ChapterLayout) {
+        applyLink(
+            PendingLinkLanding(
+                chapterIndex: anchor.chapterIndex,
+                sectionIndex: anchor.sectionIndex,
+                wordIndex: anchor.wordIndex
+            ),
+            in: column
+        )
     }
 }
 
