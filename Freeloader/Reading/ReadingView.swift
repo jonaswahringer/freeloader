@@ -435,6 +435,13 @@ struct ReadingView: View {
     @State private var pendingLinkJump: PendingLinkLanding?
     /// Opens external destinations. The only way out of the book.
     @Environment(\.openURL) private var openURL
+    /// Ticket 49: an external link the reader has been asked about but has not
+    /// yet answered for.
+    @State private var pendingExternalLink: PendingExternalLink?
+    /// The reader's "don't ask again for this book" answer, mirrored out of
+    /// `ReadingPosition` for the same reason `cursorMagnificationEnabled` is:
+    /// the reading path must not touch SwiftData to decide what to draw.
+    @State private var externalLinksTrusted: Bool
 
     // Preview reading. A book opened from Finder is read in full but is not on
     // the shelf until the reader says so — see `PreviewShelfButton`.
@@ -471,6 +478,9 @@ struct ReadingView: View {
         )
         _typographyPreset = State(
             initialValue: ReadingTypeTunables.typographyPreset(for: book)
+        )
+        _externalLinksTrusted = State(
+            initialValue: book?.readingPosition?.trustsExternalLinks ?? false
         )
         // Read once, at construction, and deliberately never re-derived from
         // the model afterwards: `addToLibrary` clears `isPreview` immediately
@@ -655,6 +665,7 @@ struct ReadingView: View {
             .overlay { noteComposerOverlay }
             .overlay { resumeOverlay }
             .overlay { retentionOverlay }
+            .overlay { externalLinkOverlay }
             .sensoryFeedback(.success, trigger: noteSaves)
             .preferredColorScheme(.dark)
             .previewShelving(
@@ -1242,6 +1253,23 @@ struct ReadingView: View {
         StructureRefiner.shared.readerOpened(book: book, chapter: chapterIndex)
     }
 
+    /// This book's `ReadingPosition`, created on first write.
+    ///
+    /// It is created lazily, so any preference stored on it has to go through
+    /// here rather than through `book?.readingPosition?.foo = …` — that form
+    /// silently drops the write when no position exists yet, which is exactly
+    /// the state a freshly imported book is in. "Don't ask again for this
+    /// book" (ticket 49) is the case that made this matter: it can be the
+    /// first thing a reader does in a new book, and it must not be forgotten.
+    @discardableResult
+    private func readingPositionForWriting(_ book: Book) -> ReadingPosition? {
+        if let existing = book.readingPosition { return existing }
+        let position = ReadingPosition()
+        modelContext.insert(position)
+        book.readingPosition = position
+        return position
+    }
+
     private func persistPosition() {
         guard let book else { return }
         if suppressPersistUntilRead {
@@ -1251,14 +1279,7 @@ struct ReadingView: View {
             guard !withinDeclineGate() else { return }
             suppressPersistUntilRead = false
         }
-        let pos: ReadingPosition
-        if let existing = book.readingPosition {
-            pos = existing
-        } else {
-            pos = ReadingPosition()
-            modelContext.insert(pos)
-            book.readingPosition = pos
-        }
+        guard let pos = readingPositionForWriting(book) else { return }
         pos.chapterIndex = chapterIndex
         pos.wordIndex = cursor
         if let column = displayedLayout, column.words.indices.contains(cursor) {
@@ -1640,7 +1661,7 @@ struct ReadingView: View {
     /// answer before the page is theirs again.
     private var modalCardsClosed: Bool {
         discussion == nil && noteTarget == nil && resumePrompt == nil
-            && retention == nil
+            && retention == nil && pendingExternalLink == nil
     }
 
     /// True while nothing at all is layered over the page — the modal cards
@@ -2494,6 +2515,54 @@ extension ReadingView {
         let wordIndex: Int
     }
 
+    /// An external destination waiting on the reader's confirmation (49).
+    struct PendingExternalLink: Equatable, Identifiable {
+        let url: URL
+        /// The words that were clicked, so the sheet can show the label and
+        /// the destination side by side.
+        let label: String
+        var id: String { url.absoluteString + "\u{0}" + label }
+    }
+
+    /// The full text of the link run the given word belongs to — what the
+    /// reader actually clicked, reassembled from the laid-out words rather
+    /// than from the source, because a wrapped label was split at layout time.
+    func linkLabel(around wordID: Int, in column: ChapterLayout) -> String {
+        guard let run = column.linkRun(containing: wordID) else { return "" }
+        return column.words[run].map(\.plain).joined(separator: " ")
+    }
+
+    /// Records the reader's per-book answer, creating the position record if
+    /// this is the first thing they have done in the book.
+    func trustExternalLinks(in book: Book) {
+        guard let position = readingPositionForWriting(book) else { return }
+        position.trustsExternalLinks = true
+        position.updatedAt = .now
+    }
+
+    var externalLinkOverlay: some View {
+        Group {
+            if let pending = pendingExternalLink {
+                ExternalLinkModal(
+                    url: pending.url,
+                    label: pending.label,
+                    onOpen: {
+                        pendingExternalLink = nil
+                        openURL(pending.url)
+                    },
+                    onAlwaysAllow: {
+                        pendingExternalLink = nil
+                        externalLinksTrusted = true
+                        if let book { trustExternalLinks(in: book) }
+                        openURL(pending.url)
+                    },
+                    onCancel: { pendingExternalLink = nil }
+                )
+                .transition(.opacity)
+            }
+        }
+    }
+
     /// The reader followed the link the given word belongs to.
     func activateLink(wordID: Int) {
         guard let column = displayedLayout,
@@ -2507,9 +2576,17 @@ extension ReadingView {
             // Re-checked here and not only at import: a book persisted before
             // the whitelist existed could still hold anything.
             guard BookLinks.isSafe(raw), let url = URL(string: raw) else { return }
-            // `openURL` covers file:// as well as the web, so there is no
-            // NSWorkspace branch and no platform split.
-            openURL(url)
+            // Ticket 49: leaving the book is the one move Back cannot undo, so
+            // an untrusted destination is shown to the reader first.
+            if LinkTrust.needsConfirmation(url, bookIsTrusted: externalLinksTrusted) {
+                pendingExternalLink = PendingExternalLink(
+                    url: url, label: linkLabel(around: wordID, in: column)
+                )
+            } else {
+                // `openURL` covers file:// as well as the web, so there is no
+                // NSWorkspace branch and no platform split.
+                openURL(url)
+            }
         case .internalTarget(let anchor, _):
             // A followed link is exactly the "glanced away" case Back exists
             // for (ticket 19), so the origin is remembered before we move.

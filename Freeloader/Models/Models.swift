@@ -249,10 +249,18 @@ final class ReadingPosition {
     /// Page-density preset (`TypographyPreset.rawValue`). Optional so existing
     /// libraries open in the original focused treatment.
     var typographyPreset: String?
+    /// The reader chose "Don't ask again for this book" on a link warning
+    /// (ticket 49), so every external destination in it now opens directly.
+    ///
+    /// Per-book rather than global because trust is a property of the
+    /// DOCUMENT: vouching for the citations in a manual you chose to import
+    /// says nothing about a web page some other book links to. Optional so
+    /// existing stores migrate; nil means "never asked" → still warns.
+    var trustsExternalLinks: Bool?
     var updatedAt: Date
     var book: Book?
 
-    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, presentationMode: String? = nil, typographyPreset: String? = nil, updatedAt: Date = .now) {
+    init(chapterIndex: Int = 0, sectionIndex: Int = 0, wordIndex: Int = 0, wordsPerMinute: Int = Int(PacingTunables.defaultWPM), fontSize: Double? = nil, readingMode: String? = nil, cursorMagnificationEnabled: Bool? = nil, presentationMode: String? = nil, typographyPreset: String? = nil, trustsExternalLinks: Bool? = nil, updatedAt: Date = .now) {
         self.chapterIndex = chapterIndex
         self.sectionIndex = sectionIndex
         self.wordIndex = wordIndex
@@ -262,6 +270,7 @@ final class ReadingPosition {
         self.cursorMagnificationEnabled = cursorMagnificationEnabled
         self.presentationMode = presentationMode
         self.typographyPreset = typographyPreset
+        self.trustsExternalLinks = trustsExternalLinks
         self.updatedAt = updatedAt
     }
 }
