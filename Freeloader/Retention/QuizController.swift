@@ -79,6 +79,9 @@ struct QuizMark: Equatable {
     /// 0…1 for this question (see `QuizController.credit`).
     let credit: Double
     var isPerfect: Bool { credit >= 0.999 }
+    /// Display points: fully right earns 2, partially right 1, wrong 0.
+    var points: Int { isPerfect ? 2 : credit > 0 ? 1 : 0 }
+    static let maxPoints = 2
 }
 
 // MARK: - Controller
@@ -286,6 +289,13 @@ final class QuizController {
         if score >= 0.999 { return .nailed }
         if score >= 0.5 { return .close }
         return .revisit
+    }
+
+    /// The scored card's headline, from the points fraction (0…1).
+    static func headline(forFraction fraction: Double) -> String {
+        if fraction >= 0.999 { return "You nailed it!" }
+        if fraction >= 0.75 { return "Almost there!" }
+        return "Let’s try another one."
     }
 
     private func persist(marks: [QuizMark], score: Double) {

@@ -93,14 +93,15 @@ struct QuizCard: View {
     // MARK: Scored
 
     private func scored(_ verdict: RetentionVerdict, _ marks: [QuizMark]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // The verdict IS the header, in ticket 09's words — no percentage,
-            // no "2 of 3". A score out of three would be the only number the
-            // reading surface has ever shown anyone.
+        let points = marks.reduce(0) { $0 + $1.points }
+        let maxPoints = marks.count * QuizMark.maxPoints
+        let fraction = maxPoints > 0 ? Double(points) / Double(maxPoints) : 0
+        let wantsRetry = fraction < 0.75 && quiz.canRegenerate
+        return VStack(alignment: .leading, spacing: 0) {
             header(
-                verdict.label.uppercased(),
-                trailing: setCounter,
-                color: verdict == .revisit
+                QuizController.headline(forFraction: fraction).uppercased(),
+                trailing: "\(points) / \(maxPoints)",
+                color: fraction < 0.75
                     ? ReadingPalette.inkFaded(scheme)
                     : ReadingPalette.brand(scheme)
             )
@@ -109,13 +110,20 @@ struct QuizCard: View {
             footer {
                 quietButton("Stay here", action: onClose)
                     .keyboardShortcut(.cancelAction)
-                if quiz.canRegenerate {
+                if quiz.canRegenerate && !wantsRetry {
                     quietButton("Different questions", action: quiz.generate)
                         .help("Another set — \(quiz.setsRemaining) left for this section")
                 }
                 Spacer()
-                primaryButton("Keep Reading", action: onKeepReading)
-                    .keyboardShortcut(.defaultAction)
+                if wantsRetry {
+                    quietButton("Keep Reading", action: onKeepReading)
+                    primaryButton("Try Another Set", action: quiz.generate)
+                        .keyboardShortcut(.defaultAction)
+                        .help("Another set — \(quiz.setsRemaining) left for this section")
+                } else {
+                    primaryButton("Keep Reading", action: onKeepReading)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
     }
@@ -224,10 +232,22 @@ struct QuizCard: View {
         index: Int, question: QuizQuestion, mark: QuizMark?
     ) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(question.prompt)
-                .font(.system(size: 14, weight: .medium, design: .serif))
-                .foregroundStyle(ReadingPalette.ink(scheme))
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(question.prompt)
+                    .font(.system(size: 14, weight: .medium, design: .serif))
+                    .foregroundStyle(ReadingPalette.ink(scheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let mark {
+                    Text("\(mark.points)/\(QuizMark.maxPoints)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(
+                            mark.points == 0
+                                ? missTint.opacity(0.9)
+                                : mark.isPerfect ? correctTint : ReadingPalette.brand(scheme)
+                        )
+                }
+            }
 
             ForEach(Array(question.options.enumerated()), id: \.offset) { i, option in
                 optionRow(
@@ -251,10 +271,12 @@ struct QuizCard: View {
         }
     }
 
-    /// One option. Before scoring it is simply picked or not. After, the key
-    /// is shown in amber and a wrong pick is marked in FADED ink rather than
-    /// red — the same refusal to colour-code shame that ticket 09's "revisit"
-    /// verdict makes.
+    /// One option. Before scoring it is simply picked or not. After, the two
+    /// facts a reader has to separate — "what I clicked" and "what was right"
+    /// — each get their own channel: correctness colours the row (green fill
+    /// for the key, muted red for a wrong pick), and the reader's own clicks
+    /// carry an explicit "Your pick" tag so neither has to be inferred from
+    /// the glyph alone.
     private func optionRow(
         text: String, picked: Bool, isCorrect: Bool?, revealed: Bool,
         action: @escaping () -> Void
@@ -275,17 +297,71 @@ struct QuizCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
+                if revealed, let label = revealTag(picked: picked, isCorrect: isCorrect == true) {
+                    Text(label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(
+                            isCorrect == true
+                                ? correctTint
+                                : missTint.opacity(0.9)
+                        )
+                        .padding(.leading, 6)
+                }
             }
             .padding(.vertical, 5)
             .padding(.horizontal, 10)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(ReadingPalette.brand(scheme).opacity(picked ? 0.10 : 0))
+                    .fill(rowFill(picked: picked, isCorrect: isCorrect))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(rowBorder(picked: picked, isCorrect: isCorrect))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(revealed)
+    }
+
+    /// The trailing tag after scoring. Silent for un-picked wrong options —
+    /// they need no story.
+    private func revealTag(picked: Bool, isCorrect: Bool) -> String? {
+        switch (picked, isCorrect) {
+        case (true, true): "YOUR PICK ✓"
+        case (true, false): "YOUR PICK"
+        case (false, true): "CORRECT ANSWER"
+        case (false, false): nil
+        }
+    }
+
+    private func rowFill(picked: Bool, isCorrect: Bool?) -> Color {
+        guard let isCorrect else {
+            return ReadingPalette.brand(scheme).opacity(picked ? 0.10 : 0)
+        }
+        if isCorrect { return correctTint.opacity(scheme == .dark ? 0.14 : 0.10) }
+        return picked ? missTint.opacity(scheme == .dark ? 0.12 : 0.08) : .clear
+    }
+
+    private func rowBorder(picked: Bool, isCorrect: Bool?) -> Color {
+        guard let isCorrect else { return .clear }
+        if isCorrect { return correctTint.opacity(0.4) }
+        return picked ? missTint.opacity(0.35) : .clear
+    }
+
+    /// Semantic inks for the scored state, tuned to sit on the parchment
+    /// rather than shout over it.
+    private var correctTint: Color {
+        scheme == .dark
+            ? Color(hue: 0.34, saturation: 0.50, brightness: 0.62)
+            : Color(hue: 0.36, saturation: 0.60, brightness: 0.42)
+    }
+
+    private var missTint: Color {
+        scheme == .dark
+            ? Color(hue: 0.02, saturation: 0.55, brightness: 0.70)
+            : Color(hue: 0.02, saturation: 0.62, brightness: 0.55)
     }
 
     /// SQUARES, not circles. Every question here is a genuine set toggle with
@@ -297,8 +373,8 @@ struct QuizCard: View {
         guard let isCorrect else {
             return picked ? "checkmark.square.fill" : "square"
         }
-        if isCorrect { return "checkmark.square.fill" }
-        return picked ? "xmark.square" : "square"
+        if isCorrect { return picked ? "checkmark.square.fill" : "checkmark.square" }
+        return picked ? "xmark.square.fill" : "square"
     }
 
     private func tint(picked: Bool, isCorrect: Bool?) -> Color {
@@ -307,8 +383,8 @@ struct QuizCard: View {
                 ? ReadingPalette.brand(scheme)
                 : ReadingPalette.inkFaded(scheme).opacity(0.5)
         }
-        if isCorrect { return ReadingPalette.brand(scheme) }
-        return ReadingPalette.inkFaded(scheme).opacity(picked ? 0.9 : 0.4)
+        if isCorrect { return correctTint }
+        return picked ? missTint : ReadingPalette.inkFaded(scheme).opacity(0.4)
     }
 
     // MARK: Chrome
