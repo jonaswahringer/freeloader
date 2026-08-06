@@ -134,6 +134,11 @@ struct ContentBlockItem: Codable, Hashable, Sendable {
     /// no migration. May overlap `inlineCodeRanges` — a linked man-page name
     /// is both — and both treatments then apply.
     var linkSpans: [LinkSpan]? = nil
+    /// Character ranges in `text` the source declared as strong (bold)
+    /// emphasis. The renderer bolds these words whole, taking precedence over
+    /// the bionic prefix. Optional for the same no-migration reason as
+    /// `inlineCodeRanges`; PDF/HTML content leaves it nil.
+    var strongRanges: [Range<Int>]? = nil
 }
 
 struct ContentBlock: Codable, Hashable, Sendable {

@@ -70,6 +70,55 @@ final class MarkdownRenderingTests: XCTestCase {
         XCTAssertTrue(built.emphases.contains { $0.inlineCode })
     }
 
+    /// A lead word the author wrote bold — "**SubscriptionInvalidator** runs
+    /// daily" — must keep its emphasis: clean text, a recorded strong range,
+    /// and a whole-word bold in the built paragraph even in Plain mode.
+    func testAuthorBoldSurvivesImportAndBoldsTheWholeWord() throws {
+        let book = try structure("""
+        # Systems
+
+        ## Jobs
+
+        **SubscriptionInvalidator** runs daily at 01:00 UTC and __reverts__ them.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(
+            item.text,
+            "SubscriptionInvalidator runs daily at 01:00 UTC and reverts them."
+        )
+        let strong = try XCTUnwrap(item.strongRanges)
+        XCTAssertEqual(strong.count, 2)
+        XCTAssertEqual(substring(item.text, in: strong[0]), "SubscriptionInvalidator")
+        XCTAssertEqual(substring(item.text, in: strong[1]), "reverts")
+
+        let built = Bionic.buildParagraph(
+            item.text, size: 20, scheme: .dark, mode: .plain, strongRanges: strong
+        )
+        XCTAssertEqual(
+            built.emphases[0].boldCount, "SubscriptionInvalidator".count,
+            "a source-bold word is bolded whole"
+        )
+        XCTAssertEqual(built.emphases[1].boldCount, 0, "plain words stay plain")
+    }
+
+    /// Italic markers are still erased without leaving a strong range behind.
+    func testItalicIsStrippedWithoutBecomingStrong() throws {
+        let book = try structure("""
+        # Systems
+
+        ## Jobs
+
+        This stays *quiet* and _plain_ throughout.
+        """)
+
+        let item = try XCTUnwrap(book.chapters[0].sections
+            .flatMap(\.blocks).first?.items.first)
+        XCTAssertEqual(item.text, "This stays quiet and plain throughout.")
+        XCTAssertNil(item.strongRanges)
+    }
+
     /// A link whose label is inline code — the ordinary way to cite a man
     /// page — used to reach the page with its Markdown syntax intact.
     func testLinkWithBacktickedLabelKeepsOnlyItsLabel() throws {

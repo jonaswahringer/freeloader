@@ -104,13 +104,14 @@ enum Bionic {
         emphasis: Emphasis = .body,
         mode: ReadingMode = .fallback,
         terms: TermWeights = .none,
-        inlineCodeRanges: [Range<Int>] = []
+        inlineCodeRanges: [Range<Int>] = [],
+        strongRanges: [Range<Int>] = []
     ) -> BuiltParagraph {
         var unused = LinkTable()
         return buildParagraph(
             paragraph, size: size, scheme: scheme, emphasis: emphasis, mode: mode,
-            terms: terms, inlineCodeRanges: inlineCodeRanges, linkSpans: [],
-            links: &unused
+            terms: terms, inlineCodeRanges: inlineCodeRanges,
+            strongRanges: strongRanges, linkSpans: [], links: &unused
         )
     }
 
@@ -122,6 +123,7 @@ enum Bionic {
         mode: ReadingMode = .fallback,
         terms: TermWeights = .none,
         inlineCodeRanges: [Range<Int>] = [],
+        strongRanges: [Range<Int>] = [],
         linkSpans: [LinkSpan],
         links: inout LinkTable
     ) -> BuiltParagraph {
@@ -172,11 +174,25 @@ enum Bionic {
                 settledEmphases.append(codeEmphasis)
                 result += inlineCodeWord(String(word), size: size, scheme: scheme)
             } else {
-                settledEmphases.append(emphases[i].withLink(linkID))
+                // A word the author wrote bold stays bold, whole — the same
+                // treatment a chosen salient word gets, so the measurer needs
+                // nothing new. The bionic prefix stands down: an author's
+                // emphasis already does everything the anchor would, louder.
+                // Applies in Plain mode too, because it is the source's
+                // formatting, not ours.
+                let sourceStrong = strongRanges.contains { $0.overlaps(wordRange) }
+                let settled = sourceStrong
+                    ? settle(
+                        word: String(word),
+                        boldLetters: significantLetters(in: String(word)),
+                        headInk: 1, salience: emphases[i].salience
+                    )
+                    : emphases[i]
+                settledEmphases.append(settled.withLink(linkID))
                 // A link is prose, so it keeps its bionic anchor and only
                 // changes ink — the reading rhythm must not shift under it.
                 result += bionicWord(
-                    String(word), emphasis: emphases[i], size: size,
+                    String(word), emphasis: settled, size: size,
                     ink: linkID == nil ? ink : ReadingPalette.linkInk(scheme),
                     faded: linkID == nil ? faded : ReadingPalette.linkInkFaded(scheme),
                     italic: italic
@@ -864,6 +880,7 @@ actor ChapterBuilder {
                             item.text, size: size, scheme: scheme,
                             emphasis: .quote, mode: mode,
                             inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            strongRanges: item.strongRanges ?? [],
                             linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
@@ -876,6 +893,7 @@ actor ChapterBuilder {
                             item.text, size: size, scheme: scheme, mode: mode,
                             terms: terms,
                             inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            strongRanges: item.strongRanges ?? [],
                             linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
@@ -893,6 +911,7 @@ actor ChapterBuilder {
                             item.text, size: size * ReadingTypeScale.aside,
                             scheme: scheme, emphasis: .aside, mode: mode, terms: terms,
                             inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            strongRanges: item.strongRanges ?? [],
                             linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )
@@ -944,6 +963,7 @@ actor ChapterBuilder {
                             item.text, size: size, scheme: scheme, mode: mode,
                             terms: terms,
                             inlineCodeRanges: item.inlineCodeRanges ?? [],
+                            strongRanges: item.strongRanges ?? [],
                             linkSpans: item.linkSpans ?? [], links: &links
                         )
                     )

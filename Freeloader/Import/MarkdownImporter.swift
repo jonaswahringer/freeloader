@@ -674,11 +674,13 @@ enum MarkdownImporter {
         return cells + Array(repeating: "", count: columnCount - cells.count)
     }
 
-    /// Author bold must not masquerade as the reader's bionic emphasis, so it
-    /// is erased. Two kinds of markup survive because both change what the
-    /// text *is* rather than how loud it looks: inline code, whose character
-    /// ranges change how technical prose must be read, and links, whose
-    /// destinations are a place the reader can go (ticket 48).
+    /// Three kinds of markup survive import: inline code, whose character
+    /// ranges change how technical prose must be read; links, whose
+    /// destinations are a place the reader can go (ticket 48); and strong
+    /// emphasis (`**…**`/`__…__`), because an author who bolds a word means
+    /// something by it — the renderer keeps it bold and lets the bionic
+    /// anchoring stand down over those characters. Italic and strikethrough
+    /// decoration is still erased.
     private struct ParsedInline {
         var text: String
         var codeRanges: [Range<Int>]
@@ -686,6 +688,8 @@ enum MarkdownImporter {
         /// `BookLinks.resolvingLinks` rewrites the book-internal ones once the
         /// chapter split — and therefore the anchor table — exists.
         var links: [LinkSpan]
+        /// Character ranges the author wrote as strong (bold) emphasis.
+        var strong: [Range<Int>]
     }
 
     /// Removes Markdown decoration while retaining the exact character ranges
@@ -702,12 +706,18 @@ enum MarkdownImporter {
         var output = ""
         var ranges: [Range<Int>] = []
         var links: [LinkSpan] = []
+        var strong: [Range<Int>] = []
         // Non-code text accrues here so emphasis is stripped from whole runs
         // rather than from fragments a code span happened to cut in half.
         var literal = ""
         func flushLiteral() {
             guard !literal.isEmpty else { return }
-            output += stripInlineDecoration(literal)
+            let stripped = stripInlineDecoration(literal)
+            let base = output.count
+            output += stripped.text
+            strong.append(contentsOf: stripped.strong.map {
+                (base + $0.lowerBound)..<(base + $0.upperBound)
+            })
             literal = ""
         }
 
@@ -735,6 +745,9 @@ enum MarkdownImporter {
                 ranges.append(contentsOf: label.codeRanges.map {
                     (base + $0.lowerBound)..<(base + $0.upperBound)
                 })
+                strong.append(contentsOf: label.strong.map {
+                    (base + $0.lowerBound)..<(base + $0.upperBound)
+                })
                 // A nested link inside a label is pathological but legal; its
                 // spans rebase exactly like the code ranges above.
                 links.append(contentsOf: label.links.map {
@@ -758,7 +771,9 @@ enum MarkdownImporter {
             index += 1
         }
         flushLiteral()
-        return ParsedInline(text: output, codeRanges: ranges, links: links)
+        return ParsedInline(
+            text: output, codeRanges: ranges, links: links, strong: strong
+        )
     }
 
     /// Strips the optional title from a Markdown destination —
@@ -817,7 +832,8 @@ enum MarkdownImporter {
             marker: nil,
             text: parsed.text,
             inlineCodeRanges: parsed.codeRanges.isEmpty ? nil : parsed.codeRanges,
-            linkSpans: parsed.links.isEmpty ? nil : parsed.links
+            linkSpans: parsed.links.isEmpty ? nil : parsed.links,
+            strongRanges: parsed.strong.isEmpty ? nil : parsed.strong
         )
     }
 
@@ -825,18 +841,61 @@ enum MarkdownImporter {
         parseInline(text).text
     }
 
-    private static func stripInlineDecoration(_ text: String) -> String {
-        var result = text
-        result = result.replacingOccurrences(of: "**", with: "")
-        result = result.replacingOccurrences(of: "__", with: "")
-        result = result.replacingOccurrences(
+    /// Strips decoration from one non-code run, keeping the character ranges
+    /// the author marked strong. Single-marker emphasis and strikethrough are
+    /// dropped first — neither pattern can touch a doubled marker (`[^*\n]+`
+    /// cannot cross a `*`, and `_` is `\w`, so `__` fails both lookarounds) —
+    /// which leaves the strong walk free to measure ranges against final text.
+    private static func stripInlineDecoration(
+        _ text: String
+    ) -> (text: String, strong: [Range<Int>]) {
+        var cleaned = text
+        cleaned = cleaned.replacingOccurrences(
             of: #"(?<!\*)\*([^*\n]+)\*(?!\*)"#, with: "$1", options: .regularExpression
         )
-        result = result.replacingOccurrences(
+        cleaned = cleaned.replacingOccurrences(
             of: #"(?<!\w)_([^_\n]+)_(?!\w)"#, with: "$1", options: .regularExpression
         )
-        result = result.replacingOccurrences(of: "~~", with: "")
-        result = result.replacingOccurrences(of: "`", with: "")
-        return result
+        cleaned = cleaned.replacingOccurrences(of: "~~", with: "")
+        cleaned = cleaned.replacingOccurrences(of: "`", with: "")
+
+        var output = ""
+        var strong: [Range<Int>] = []
+        let chars = Array(cleaned)
+        var index = 0
+        func doubled(at i: Int) -> Character? {
+            guard i + 1 < chars.count, chars[i] == chars[i + 1],
+                  chars[i] == "*" || chars[i] == "_" else { return nil }
+            return chars[i]
+        }
+        while index < chars.count {
+            guard let mark = doubled(at: index) else {
+                output.append(chars[index])
+                index += 1
+                continue
+            }
+            var close = index + 2
+            while close + 1 < chars.count,
+                  !(chars[close] == mark && chars[close + 1] == mark) {
+                close += 1
+            }
+            guard close + 1 < chars.count,
+                  chars[close] == mark, chars[close + 1] == mark else {
+                // Unpaired within this run (a code span or link may have cut
+                // the pair in half) — the markers vanish, as they always did.
+                index += 2
+                continue
+            }
+            // A nested doubled marker inside the span would stay literal;
+            // erase it and keep the whole span strong.
+            let span = String(chars[(index + 2)..<close])
+                .replacingOccurrences(of: "**", with: "")
+                .replacingOccurrences(of: "__", with: "")
+            let start = output.count
+            output += span
+            if !span.isEmpty { strong.append(start..<output.count) }
+            index = close + 2
+        }
+        return (output, strong)
     }
 }
