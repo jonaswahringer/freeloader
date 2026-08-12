@@ -257,11 +257,18 @@ enum ReadingTypeTunables {
 
     /// The surface arrangement this book opens in (page vs Focus Stream).
     /// Same degradation contract as `mode(for:)`: an unrecognised stored
-    /// value falls back to the default rather than failing.
+    /// value falls back to the default rather than failing. When the reader
+    /// has never chosen, the opening layout is inferred from the book's
+    /// content — code-heavy and numeric material opens on the page; continuous
+    /// prose with only occasional digits opens in Focus Stream.
     @MainActor
     static func presentationMode(for book: Book?) -> PresentationMode {
-        book?.readingPosition?.presentationMode
-            .flatMap(PresentationMode.init(rawValue:)) ?? .fallback
+        guard let book else { return .fallback }
+        if let stored = book.readingPosition?.presentationMode,
+           let mode = PresentationMode(rawValue: stored) {
+            return mode
+        }
+        return PresentationModeInference.infer(for: book)
     }
 
     @MainActor

@@ -37,7 +37,8 @@ enum PresentationMode: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// What a book opens in before the reader has chosen. The page, because
-    /// Focus Stream is the opinionated newcomer and must be opted into.
+    /// What a book opens in when the stored value is missing or unrecognised.
+    /// A nil preference is normally resolved by `PresentationModeInference`
+    /// from the book's content; this is the safe last resort.
     static let fallback: PresentationMode = .page
 }

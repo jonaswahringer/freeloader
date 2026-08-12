@@ -243,8 +243,9 @@ final class ReadingPosition {
     var cursorMagnificationEnabled: Bool?
     /// How this book's reading surface is arranged —
     /// `PresentationMode.rawValue`. Per-book and stored raw for the same
-    /// reasons as `readingMode`; nil means "never chosen" →
-    /// `PresentationMode.fallback` (the page).
+    /// reasons as `readingMode`; nil means "never chosen" → inferred from the
+    /// book's content (`PresentationModeInference`), with
+    /// `PresentationMode.fallback` as the last resort.
     var presentationMode: String?
     /// Page-density preset (`TypographyPreset.rawValue`). Optional so existing
     /// libraries open in the original focused treatment.
