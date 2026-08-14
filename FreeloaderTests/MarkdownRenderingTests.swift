@@ -493,6 +493,62 @@ final class MarkdownRenderingTests: XCTestCase {
         })
     }
 
+    /// Focus Stream renders code listings and display formulas whole; the
+    /// layout records their word ranges so the stream can find them.
+    func testCodeAndFormulaBlocksAreRecordedForFullStreamRender() async throws {
+        let blocks = [
+            ContentBlock(kind: .paragraph, items: [
+                ContentBlockItem(text: "The model obeys the diffusion equation below.")
+            ], label: nil),
+            ContentBlock(kind: .code, items: [
+                ContentBlockItem(text: "let d = sqrt(2 * kappa / omega)"),
+                ContentBlockItem(text: "print(d)"),
+            ], label: nil),
+            ContentBlock(kind: .quote, items: [
+                ContentBlockItem(text: "∂T/∂t = κ ∂^{2}T/∂z^{2}   (3.1)")
+            ], label: nil),
+            ContentBlock(kind: .quote, items: [
+                ContentBlockItem(text: "An ordinary prose quotation streams like any other sentence.")
+            ], label: nil),
+        ]
+        let source = ChapterSource(
+            id: UUID().uuidString, kicker: "Thermal", title: "Model",
+            sections: [ChapterSource.Section(
+                title: nil, blocks: blocks,
+                wordCount: ContentBlock.approxWordCount(blocks)
+            )]
+        )
+        let built = await ChapterBuilder.shared.built(
+            for: source, size: 20, scheme: .dark, mode: .plain
+        )
+        let layout = await ChapterLayoutEngine.shared.layout(
+            built,
+            spec: ColumnLayoutSpec(fontSize: 20, columnWidth: 720, dark: true)
+        )
+
+        let code = try XCTUnwrap(layout.fullBlocks.first { $0.kind == .code })
+        XCTAssertEqual(
+            layout.words[code.wordRange].map(\.plain),
+            ["let d = sqrt(2 * kappa / omega)", "print(d)"]
+        )
+        XCTAssertTrue(layout.words[code.wordRange].allSatisfy { $0.role == .code })
+
+        let formulas = layout.fullBlocks.filter { $0.kind == .formula }
+        XCTAssertEqual(formulas.count, 1)
+        let formula = try XCTUnwrap(formulas.first)
+        XCTAssertEqual(
+            layout.words[formula.wordRange].map(\.plain).joined(separator: " "),
+            "∂T/∂t = κ ∂^{2}T/∂z^{2} (3.1)"
+        )
+
+        // Prose stays streamable: no full block claims the opening paragraph
+        // or the prose quotation.
+        let prose = try XCTUnwrap(layout.words.first { $0.plain == "diffusion" })
+        XCTAssertNil(layout.fullBlock(containing: prose.id))
+        let quoted = try XCTUnwrap(layout.words.first { $0.plain == "quotation" })
+        XCTAssertNil(layout.fullBlock(containing: quoted.id))
+    }
+
     /// A URL long enough to outrun its cell used to be placed at full width
     /// and drawn straight over the column beside it.
     func testLongTokenInTableCellStaysInsideItsColumn() async throws {

@@ -582,6 +582,20 @@ struct LayoutTableRow: Sendable {
     let cells: [String]
 }
 
+/// A block Focus Stream renders WHOLE instead of streaming word-by-word.
+/// A code listing read one line per beat loses its shape; a display formula
+/// read one symbol per beat loses its meaning. When the cursor is inside one
+/// of these ranges the stream swaps the word carousel for a full render —
+/// the same contract `LayoutTableRow` already established for tables.
+struct LayoutFullBlock: Sendable {
+    enum Kind: Sendable, Equatable {
+        case code
+        case formula
+    }
+    let kind: Kind
+    let wordRange: Range<Int>
+}
+
 struct ChapterLayout: Sendable {
     let chapterID: String
     /// The layout spec these frames were built for — the view must render
@@ -593,6 +607,8 @@ struct ChapterLayout: Sendable {
     let decorations: [LayoutDecoration]
     let lines: [LayoutLine]
     let tableRows: [LayoutTableRow]
+    /// Blocks Focus Stream renders whole (code listings, display formulas).
+    var fullBlocks: [LayoutFullBlock] = []
     /// Full column height (includes top/bottom insets).
     let totalHeight: CGFloat
     /// Destinations for this chapter's link words (ticket 48), carried over
@@ -629,6 +645,12 @@ struct ChapterLayout: Sendable {
 
     func tableRow(containing wordIndex: Int) -> LayoutTableRow? {
         tableRows.first { $0.wordRange.contains(wordIndex) }
+    }
+
+    /// The code listing or display formula the cursor is inside, if any —
+    /// Focus Stream renders it whole instead of streaming its words.
+    func fullBlock(containing wordIndex: Int) -> LayoutFullBlock? {
+        fullBlocks.first { $0.wordRange.contains(wordIndex) }
     }
 
     /// Words whose lines intersect the vertical band — the render window.
@@ -1183,6 +1205,7 @@ actor ChapterLayoutEngine {
         var decorations: [LayoutDecoration] = []
         var lines: [LayoutLine] = []
         var tableRows: [LayoutTableRow] = []
+        var fullBlocks: [LayoutFullBlock] = []
         var blockID = 0
         var decorationID = 0
         var lineIndex = 0
@@ -1404,6 +1427,7 @@ actor ChapterLayoutEngine {
             let pad = spec.boxPadding
             let innerX = spec.blockIndent
             let panelTop = y
+            let blockStartWord = words.count
             y += pad * 0.6
             for (i, item) in block.items.enumerated() {
                 let slices = wordSlices(of: item.paragraph)
@@ -1437,6 +1461,25 @@ actor ChapterLayoutEngine {
                 )
             ))
             decorationID += 1
+            if blockStartWord < words.count {
+                fullBlocks.append(LayoutFullBlock(
+                    kind: .code, wordRange: blockStartWord..<words.count
+                ))
+            }
+        }
+
+        // A display equation arrives as a quote (set italic by the press) or
+        // as a short paragraph of its own; either way the stream must not
+        // read it one symbol per beat. Reuses the content classifier's rule
+        // so "what counts as a formula" has exactly one definition.
+        func recordIfFormula(_ item: BuiltItem, from startWord: Int) {
+            guard startWord < words.count else { return }
+            let plain = String(item.paragraph.text.characters)
+            guard plain.count <= 240,
+                  PresentationModeInference.looksLikeFormula(plain) else { return }
+            fullBlocks.append(LayoutFullBlock(
+                kind: .formula, wordRange: startWord..<words.count
+            ))
         }
 
         /// Lay a semantic table as an equal-column grid. Each visual band is
@@ -1719,10 +1762,12 @@ actor ChapterLayoutEngine {
 
                 case .paragraph:
                     for item in block.items {
+                        let itemStart = words.count
                         flowUnit(
                             item.paragraph, indentX: 0, width: spec.columnWidth,
                             sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
                         )
+                        recordIfFormula(item, from: itemStart)
                         y += spec.paragraphSpacing
                     }
 
@@ -1758,10 +1803,12 @@ actor ChapterLayoutEngine {
                     let textWidth = spec.columnWidth - indent
                     let quoteTop = y
                     for (i, item) in block.items.enumerated() {
+                        let itemStart = words.count
                         flowUnit(
                             item.paragraph, indentX: indent, width: textWidth,
                             sectionIndex: sectionIndex, unitEnd: true, entryDwell: 0
                         )
+                        recordIfFormula(item, from: itemStart)
                         if i < block.items.count - 1 { y += spec.paragraphSpacing }
                     }
                     if let attribution = block.label {
@@ -1872,6 +1919,7 @@ actor ChapterLayoutEngine {
             decorations: decorations,
             lines: lines,
             tableRows: tableRows,
+            fullBlocks: fullBlocks,
             totalHeight: y + spec.bottomInset,
             links: chapter.links
         )

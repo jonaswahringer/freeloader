@@ -141,6 +141,9 @@ struct FocusStreamView: View {
                     labeledTableRow(row)
                         .frame(width: min(geo.size.width * 0.78, 620))
                         .position(x: geo.size.width / 2, y: focusY)
+                } else if let block = layout.fullBlock(containing: cursor) {
+                    fullBlockCard(block, surface: geo.size)
+                        .position(x: geo.size.width / 2, y: focusY)
                 } else {
                     ForEach(1...FocusStreamTunables.contextDepth, id: \.self) { depth in
                         contextLine(depth: -depth)
@@ -212,6 +215,88 @@ struct FocusStreamView: View {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
         )
+    }
+
+    /// The best of both worlds: prose streams, but a code listing or display
+    /// formula is drawn WHOLE while the cursor is inside it — one line per
+    /// beat loses a listing's shape, one symbol per beat loses an equation's
+    /// meaning. Same swap-the-focal-point contract as `labeledTableRow`.
+    @ViewBuilder
+    private func fullBlockCard(_ block: LayoutFullBlock, surface: CGSize) -> some View {
+        // Centered on the focal line, the card may grow toward the top edge;
+        // this cap keeps it fully on screen with a small margin.
+        let maxHeight = surface.height * FocusStreamTunables.focusFraction * 2 - 24
+        switch block.kind {
+        case .code:
+            codeBlockCard(block.wordRange, maxHeight: maxHeight)
+                .frame(width: min(surface.width * 0.82, 680))
+        case .formula:
+            formulaCard(block.wordRange)
+                .frame(maxWidth: min(surface.width * 0.82, 680))
+        }
+    }
+
+    /// The full listing in a mono panel — the page's code treatment, brought
+    /// to the stream. Each drawn line is still a tappable scrub target.
+    private func codeBlockCard(_ range: Range<Int>, maxHeight: CGFloat) -> some View {
+        let lines = Array(layout.words[range.clamped(to: layout.words.indices)])
+        let lineSize = max(fontSize * 0.72, 12)
+        // Estimated rows that fit the cap; beyond it the panel scrolls.
+        let fits = lines.count <= Int(maxHeight / (lineSize * 1.5 + 3))
+
+        let column = VStack(alignment: .leading, spacing: 3) {
+            ForEach(lines, id: \.id) { line in
+                Text(line.plain.isEmpty ? " " : line.plain)
+                    .font(.system(size: lineSize, design: .monospaced))
+                    .foregroundStyle(ReadingPalette.ink(scheme))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onTapWord(line.id) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return Group {
+            if fits {
+                column
+            } else {
+                ScrollView(.vertical) { column }
+                    .frame(height: maxHeight)
+            }
+        }
+        .background(
+            ReadingPalette.codePanel(scheme),
+            in: RoundedRectangle(cornerRadius: 12)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
+        )
+    }
+
+    /// A display equation as one centered expression.
+    private func formulaCard(_ range: Range<Int>) -> some View {
+        let expression = layout.words[range.clamped(to: layout.words.indices)]
+            .map(\.plain).joined(separator: " ")
+        return Text(expression)
+            .font(.system(size: max(fontSize * 1.15, 18), design: .serif))
+            .italic()
+            .foregroundStyle(ReadingPalette.ink(scheme))
+            .multilineTextAlignment(.center)
+            .contentShape(Rectangle())
+            .onTapGesture { onTapWord(range.lowerBound) }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 20)
+            .background(
+                ReadingPalette.boxFill(scheme),
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(ReadingPalette.boxBorder(scheme), lineWidth: 1)
+            )
     }
 
     /// One context line: a run of `wordsPerContextLine` words at `depth` rows
