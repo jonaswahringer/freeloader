@@ -10,6 +10,7 @@ enum PresentationModeInference {
     struct Profile: Sendable, Equatable {
         var codeBlocks = 0
         var codeLines = 0
+        var codeWords = 0
         var formulas = 0
         var tables = 0
         var inlineCodeSpans = 0
@@ -39,29 +40,33 @@ enum PresentationModeInference {
     // MARK: - Rules
 
     private static func prefersPage(_ profile: Profile) -> Bool {
-        if profile.codeBlocks >= 2 { return true }
-        if profile.codeBlocks >= 1, profile.codeLines >= 6 { return true }
-        if profile.formulas >= 2 { return true }
-        if profile.tables >= 2 { return true }
-        if profile.inlineCodeSpans >= 16 { return true }
+        let totalWords = profile.proseWords + profile.codeWords
+        guard totalWords > 0 else { return false }
 
-        guard profile.proseWords > 0 else { return profile.codeBlocks > 0 }
+        // Technical evidence has to be substantial relative to the book.
+        // Absolute counts made two one-line snippets, or a few dozen years in
+        // a long history, outweigh thousands of words of ordinary prose.
+        let codeShare = Double(profile.codeWords) / Double(totalWords)
+        if profile.codeWords >= 8, codeShare >= 0.03 { return true }
+
+        let proseThousands = max(Double(profile.proseWords) / 1_000, 0.25)
+        let formulaRate = Double(profile.formulas) / proseThousands
+        if profile.formulas >= 4, formulaRate >= 1 { return true }
+
+        let tableRate = Double(profile.tables) / proseThousands
+        if profile.tables >= 3, tableRate >= 0.5 { return true }
+
+        let inlineCodeRate = Double(profile.inlineCodeSpans) / proseThousands
+        if profile.inlineCodeSpans >= 8, inlineCodeRate >= 5 { return true }
 
         let numericDensity = Double(profile.numericTokens) / Double(profile.proseWords)
-        if profile.numericTokens >= 48 { return true }
-        if numericDensity >= 0.06 { return true }
-        if profile.formulas >= 1, numericDensity >= 0.02 { return true }
-        return false
+        return numericDensity >= 0.03
     }
 
     private static func prefersFocusStream(_ profile: Profile) -> Bool {
-        guard profile.codeBlocks == 0, profile.formulas == 0 else { return false }
-        guard profile.tables <= 1, profile.inlineCodeSpans <= 4 else { return false }
         guard profile.proseWords >= 120 else { return false }
-        guard profile.numericTokens <= 16 else { return false }
-
         let numericDensity = Double(profile.numericTokens) / Double(profile.proseWords)
-        return numericDensity <= 0.012
+        return numericDensity < 0.03
     }
 
     // MARK: - Profiling
@@ -79,6 +84,9 @@ enum PresentationModeInference {
             case .code:
                 profile.codeBlocks += 1
                 profile.codeLines += block.items.count
+                profile.codeWords += block.items.reduce(0) {
+                    $0 + $1.text.split { $0.isWhitespace }.count
+                }
             case .table:
                 profile.tables += 1
                 countProse(block, into: &profile)
@@ -109,14 +117,10 @@ enum PresentationModeInference {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 4 else { return false }
 
-        if trimmed.range(
+        let hasEquationNumber = trimmed.range(
             of: #"\(\d+(\.\d+)*\)\s*$"#,
             options: .regularExpression
-        ) != nil {
-            return true
-        }
-
-        guard trimmed.contains("=") else { return false }
+        ) != nil
 
         let letters = trimmed.filter(\.isLetter).count
         let nonSpace = trimmed.filter { !$0.isWhitespace }.count
@@ -128,7 +132,14 @@ enum PresentationModeInference {
             || trimmed.contains("{")
             || trimmed.contains("}")
 
+        // A trailing parenthesised number is often a citation year, not an
+        // equation number. It only counts when the line also looks like math.
+        if hasEquationNumber, trimmed.contains("=") || hasMathSymbol || hasScript {
+            return true
+        }
+        guard trimmed.contains("=") else { return false }
         if hasMathSymbol || hasScript { return true }
-        return symbols >= 4 && Double(symbols) >= 0.35 * Double(max(nonSpace, 1))
+        return symbols >= 4
+            && Double(symbols) >= 0.35 * Double(max(nonSpace, 1))
     }
 }

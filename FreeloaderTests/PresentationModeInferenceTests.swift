@@ -18,6 +18,14 @@ final class PresentationModeInferenceTests: XCTestCase {
         )
     }
 
+    func testLooksLikeFormulaRejectsProseCitation() {
+        XCTAssertFalse(
+            PresentationModeInference.looksLikeFormula(
+                "The approach follows the account given by Smith (2020)"
+            )
+        )
+    }
+
     @MainActor
     func testContinuousProseOpensInFocusStream() {
         let book = Book(title: "Tidewater")
@@ -33,6 +41,52 @@ final class PresentationModeInferenceTests: XCTestCase {
 
         XCTAssertEqual(PresentationModeInference.infer(for: book), .focusStream)
         XCTAssertEqual(ReadingTypeTunables.presentationMode(for: book), .focusStream)
+    }
+
+    @MainActor
+    func testMostlyProseWithIncidentalCodeOpensInFocusStream() {
+        let book = Book(title: "A Mostly Prose Book")
+        let chapter = Chapter(index: 0, title: "One")
+        chapter.sections = [
+            BookSection(index: 0, blocks: [
+                ContentBlock(kind: .paragraph, items: [
+                    ContentBlockItem(
+                        text: Array(repeating: proseSample, count: 20)
+                            .joined(separator: "\n\n")
+                    )
+                ]),
+                ContentBlock(kind: .code, items: [
+                    ContentBlockItem(text: "print(\"hello\")")
+                ]),
+                ContentBlock(kind: .code, items: [
+                    ContentBlockItem(text: "print(\"goodbye\")")
+                ]),
+            ])
+        ]
+        book.chapters = [chapter]
+
+        XCTAssertEqual(PresentationModeInference.infer(for: book), .focusStream)
+    }
+
+    @MainActor
+    func testLongProseWithOccasionalYearsOpensInFocusStream() {
+        let book = Book(title: "A History")
+        let chapter = Chapter(index: 0, title: "One")
+        let datedParagraph = "In 1999 the harbor changed, but daily life carried on. "
+            + Array(repeating: proseSample, count: 4).joined(separator: " ")
+        chapter.sections = [
+            BookSection(index: 0, blocks: [
+                ContentBlock(kind: .paragraph, items: [
+                    ContentBlockItem(
+                        text: Array(repeating: datedParagraph, count: 50)
+                            .joined(separator: "\n\n")
+                    )
+                ])
+            ])
+        ]
+        book.chapters = [chapter]
+
+        XCTAssertEqual(PresentationModeInference.infer(for: book), .focusStream)
     }
 
     @MainActor
