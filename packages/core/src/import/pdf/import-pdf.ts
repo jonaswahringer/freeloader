@@ -19,13 +19,13 @@ import { findZones } from "./zones.ts";
 export interface PdfOptions {
   /** File name, kept in the book as its source and used as the title of last resort. */
   name?: string;
-  /** Called after each page, for a progress bar. */
-  onPage?: (done: number, total: number) => void;
+  /** Called after each step, for a progress bar. A page is read first, and later its pictures. */
+  onProgress?: (done: number, total: number) => void;
 }
 
 export async function importPdf(bytes: Uint8Array, engine: PdfEngine, options: PdfOptions = {}): Promise<Book> {
   // An engine may take over the memory it is given, so the hash comes first.
-  const hash = contentHash(bytes);
+  const hash = (await engine.contentHash?.(bytes)) ?? contentHash(bytes);
   return importPdfDocument(await engine.open(bytes), hash, options);
 }
 
@@ -46,24 +46,24 @@ async function read(document: PdfDocument, hash: string, options: PdfOptions): P
   const pages: PdfPage[] = [];
   for (let i = 0; i < document.pageCount; i++) {
     pages.push(await document.page(i));
-    options.onPage?.(i + 1, document.pageCount);
+    options.onProgress?.(i + 1, document.pageCount * 2);
   }
   const letters = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.runs.reduce((k, r) => k + r.text.trim().length, 0), 0), 0);
   if (letters < pages.length * 10) throw new ImportError("no-text", "This PDF has no text, only pictures of pages. It needs text recognition (OCR) first.");
 
   const source = { format: "pdf" as const, name: options.name, contentHash: hash };
-  return finishBook(await structure(pages, document, source));
+  return finishBook(await structure(pages, document, source, (page) => options.onProgress?.(pages.length + page, pages.length * 2)));
 }
 
 /** From printed pages to a book: rows, elements, joined elements, chapters. */
-async function structure(pages: readonly PdfPage[], document: PdfDocument, source: BookDraft["source"]): Promise<BookDraft> {
+async function structure(pages: readonly PdfPage[], document: PdfDocument, source: BookDraft["source"], onPage: (page: number) => void): Promise<BookDraft> {
   const layout = layOut(pages);
   const hyphenation = new Hyphenation(pages.flatMap((p) => p.lines.map((l) => l.runs.map((r) => r.text).join(""))));
   const text = (lines: readonly TextLine[], options?: RichOptions) => toRichText(joinLines(lines, hyphenation), options);
   const diagnostics: Diagnostic[] = [];
   const titlePage = takeTitlePage(layout);
   const columns = layout.columns.map((column) => ({ column, zones: findZones(column, layout.metrics) }));
-  const pictures = await cutPictures(columns, layout.metrics, document);
+  const pictures = await cutPictures(columns, layout.metrics, document, onPage);
 
   const elements: Element[] = [];
   const notes: Element[] = [];

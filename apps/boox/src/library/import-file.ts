@@ -22,7 +22,7 @@ export async function importFile({ uri, name }: FileReference, onProgress: (mess
   let shown = 0;
   return importPdfDocument(document, hash, {
     name,
-    onPage: (done, total) => {
+    onProgress: (done, total) => {
       // In steps of ten percent, because each one redraws the screen.
       const percent = Math.floor((done / total) * 10) * 10;
       if (percent > shown) onProgress(`Converting ${name}: ${(shown = percent)} %`);

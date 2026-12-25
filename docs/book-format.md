@@ -73,7 +73,7 @@ The same source gives the same ids on every import and every device.
 - A block id is a hash of the block's text. It depends on neither position nor kind,
   so adding, moving or removing other blocks doesn't change it.
 - A block without text takes its id from its picture. A picture's id
-  is a hash of its size and data.
+  is a hash of its size and content, and of parts of the content when that is large.
 - When a text occurs more than once, the first keeps the plain id and later ones
   are numbered in reading order.
 - When a block's own text changes, its id changes. Anchors to it are then not

@@ -77,9 +77,7 @@ export function finishBook(draft: BookDraft): Book {
       const blocks = section.blocks.map((b): Block => {
         const block = finishBlock(b);
         if (b.picture) {
-          // By content, so a picture that is shown twice in one size is stored once.
-          const { width, height, data } = b.picture;
-          block.picture = `p_${sha256Hex(`${width}x${height} ${data}`).slice(0, 16)}`;
+          block.picture = pictureId(b.picture, pictures);
           pictures.set(block.picture, b.picture);
         }
         // A picture without a caption has only itself to be known by.
@@ -108,6 +106,28 @@ export function finishBook(draft: BookDraft): Book {
     ...(pictures.size > 0 ? { pictures: Object.fromEntries(pictures) } : {}),
     diagnostics,
   };
+}
+
+/** A picture up to this size is hashed whole, and of a larger one evenly spread parts of it. */
+const HASHED = 8192;
+const PARTS = 64;
+
+/**
+ * By content, so a picture that is shown twice in one size is stored once. Hashing the
+ * tens of megabytes of a textbook would take longer than the rest of its import.
+ */
+function pictureId(picture: Picture, known: ReadonlyMap<string, Picture>): string {
+  const { data, width, height } = picture;
+  const length = HASHED / PARTS;
+  const step = (data.length - length) / (PARTS - 1);
+  const sample = data.length <= HASHED ? data : Array.from({ length: PARTS }, (_, i) => data.slice(Math.round(i * step), Math.round(i * step) + length)).join("");
+  const id = `p_${sha256Hex(`${width}x${height} ${data.length} ${sample}`).slice(0, 16)}`;
+  // Two pictures can differ only between those parts.
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? id : `${id}_${n}`;
+    const other = known.get(name);
+    if (!other || (other.data === data && other.width === width && other.height === height)) return name;
+  }
 }
 
 function finishBlock(b: DraftBlock): Block {

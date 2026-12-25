@@ -21,15 +21,39 @@ const EVERYWHERE: Box = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infini
 /** For a machine to read, or without a meaning in a picture. */
 const NOT_KEPT = /^(?:data-text|xml:space|inkscape:.*|xmlns:inkscape)$/;
 
+/**
+ * What was worked out about the letters. Every page brings the outlines of its letters
+ * again, so the drawings of a book share one of these.
+ */
+export class Outlines {
+  readonly #extents = new Map<string, Box | undefined>();
+  readonly #rounded = new Map<string, string>();
+
+  extentOf(path: string): Box | undefined {
+    if (!this.#extents.has(path)) this.#extents.set(path, pathExtent(path));
+    return this.#extents.get(path);
+  }
+
+  round(path: string): string {
+    let short = this.#rounded.get(path);
+    if (short === undefined) this.#rounded.set(path, (short = rounded(path)));
+    return short;
+  }
+}
+
 /** A page's drawing, taken apart so that some of its marks can be drawn on their own. */
 export class Drawing {
   readonly marks: readonly Mark[];
   readonly #root: SvgNode;
   readonly #named = new Map<string, SvgNode>();
   readonly #nodes = new Map<Mark, SvgNode>();
+  readonly #groups = new Map<SvgNode, SvgNode>();
   readonly #extents = new Map<string, Box | undefined>();
 
-  constructor(svg: string) {
+  readonly #outlines: Outlines;
+
+  constructor(svg: string, outlines = new Outlines()) {
+    this.#outlines = outlines;
     this.#root = parseSvg(svg);
     this.#collectNames(this.#root);
     const marks: Mark[] = [];
@@ -42,7 +66,8 @@ export class Drawing {
     const kept = new Set<SvgNode>();
     let area: Box | undefined;
     for (const mark of marks) {
-      kept.add(this.#nodes.get(mark)!);
+      // With the groups it is in.
+      for (let node = this.#nodes.get(mark); node && !kept.has(node); node = this.#groups.get(node)) kept.add(node);
       area = area ? union(area, mark.box) : mark.box;
     }
     const { x0, y0, x1, y1 } = grow(area ?? { x0: 0, y0: 0, x1: 0, y1: 0 }, 1);
@@ -77,14 +102,17 @@ export class Drawing {
     const matrix = concat(matrixOf(node), outer);
     if (node.tag === "g") {
       const inside = this.#clipOf(node, matrix, clip);
-      for (const child of node.children) this.#collect(child, matrix, inside, out);
+      for (const child of node.children) {
+        this.#groups.set(child, node);
+        this.#collect(child, matrix, inside, out);
+      }
       return;
     }
-    const extent = this.#extentOf(node);
+    const target = this.#target(node);
+    const extent = this.#extentOf(node, target);
     const box = extent && intersection(transform(extent, matrix), clip);
     if (!box) return;
-    const target = this.#target(node);
-    const isGlyph = node.tag === "use" && !!target && /^font_/.test(target.attributes.get("id") ?? "");
+    const isGlyph = node.tag === "use" && !!target && isLetter(target);
     const mark: Mark = isGlyph
       ? { box, kind: "glyph", text: textOf(node), x: matrix[4], baseline: matrix[5], size: Math.hypot(matrix[2], matrix[3]) }
       : { box, kind: (target ?? node).tag === "image" ? "image" : "shape" };
@@ -101,11 +129,12 @@ export class Drawing {
   }
 
   /** What an element covers before its own transform. */
-  #extentOf(node: SvgNode): Box | undefined {
+  #extentOf(node: SvgNode, target = this.#target(node)): Box | undefined {
     const number = (name: string) => Number(node.attributes.get(name) ?? 0);
     switch (node.tag) {
       case "path": {
-        const box = pathExtent(node.attributes.get("d") ?? "");
+        const path = node.attributes.get("d") ?? "";
+        const box = isLetter(node) ? this.#outlines.extentOf(path) : pathExtent(path);
         return box && node.attributes.has("stroke") ? grow(box, number("stroke-width") / 2) : box;
       }
       case "image": case "rect": {
@@ -113,7 +142,6 @@ export class Drawing {
         return { x0: x, y0: y, x1: x + number("width"), y1: y + number("height") };
       }
       case "use": {
-        const target = this.#target(node);
         const id = target?.attributes.get("id");
         if (!target || id === undefined) return undefined;
         // The same few letters come again and again.
@@ -137,15 +165,15 @@ export class Drawing {
 
   /** What `#name` or `url(#name)` stands for. */
   #reference(value: string | undefined): SvgNode | undefined {
-    if (value === undefined || value.startsWith("data:")) return undefined;
-    const name = /^(?:url\()?#([^)]+)\)?$/.exec(value)?.[1];
-    return name === undefined ? undefined : this.#named.get(name);
+    if (value?.startsWith("#")) return this.#named.get(value.slice(1));
+    return value?.startsWith("url(#") ? this.#named.get(value.slice(5, -1)) : undefined;
   }
 
   #keep(node: SvgNode, kept: ReadonlySet<SvgNode>): SvgNode[] {
-    if (kept.has(node)) return [clean(this.#isDot(node) ? { ...node, attributes: new Map([...node.attributes].filter(([name]) => name !== "mask")) } : node)];
+    if (!kept.has(node)) return [];
+    if (node.tag !== "g") return [this.#clean(this.#isDot(node) ? { ...node, attributes: new Map([...node.attributes].filter(([name]) => name !== "mask")) } : node)];
     const children = node.children.flatMap((child) => this.#keep(child, kept));
-    return children.length > 0 ? [clean({ ...node, children })] : [];
+    return [{ ...this.#clean({ ...node, children: [] }), children }];
   }
 
   /**
@@ -169,7 +197,16 @@ export class Drawing {
       children: node.children.map((c) => (found.has(c) ? { tag: "use", attributes: new Map([["xlink:href", `#${c.attributes.get("id")}`]]), children: [] } : separate(c))),
     });
     // What is used comes first, for readers that go through the file once.
-    return [...found].reverse().map((node) => clean(separate(node)));
+    return [...found].reverse().map((node) => this.#clean(separate(node)));
+  }
+
+  #clean(node: SvgNode): SvgNode {
+    const short = (path: string) => (isLetter(node) ? this.#outlines.round(path) : rounded(path));
+    return {
+      tag: node.tag,
+      attributes: new Map([...node.attributes].filter(([name]) => !NOT_KEPT.test(name)).map(([name, value]) => [name, name === "d" ? short(value) : value])),
+      children: node.children.map((child) => this.#clean(child)),
+    };
   }
 
   /** Old PDFs draw a fraction line as an image of one dot, stretched. It is a shape like any other. */
@@ -180,12 +217,9 @@ export class Drawing {
   }
 }
 
-function clean(node: SvgNode): SvgNode {
-  return {
-    tag: node.tag,
-    attributes: new Map([...node.attributes].filter(([name]) => !NOT_KEPT.test(name)).map(([name, value]) => [name, name === "d" ? rounded(value) : value])),
-    children: node.children.map(clean),
-  };
+/** The outline of a letter, defined once and used wherever it is printed. */
+function isLetter(node: SvgNode): boolean {
+  return node.attributes.get("id")?.startsWith("font_") ?? false;
 }
 
 /** An engine writes six digits. Letters are drawn on a grid of one, so four are plenty for them. */
@@ -207,15 +241,18 @@ function isInk(node: SvgNode): boolean {
 
 function textOf(node: SvgNode): string {
   const text = node.attributes.get("data-text") ?? "";
-  return text.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace("&quot;", '"').replace("&amp;", "&");
+  return !text.includes("&") ? text : text.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace("&quot;", '"').replace("&amp;", "&");
 }
 
 // MARK: Geometry
 
 function matrixOf(node: SvgNode): Matrix {
-  const [, name, list] = /^(matrix|translate|scale)\(([^)]*)\)/.exec(node.attributes.get("transform") ?? "") ?? [];
-  if (list === undefined) return IDENTITY;
-  const n = list.split(/[\s,]+/).map(Number);
+  const transform = node.attributes.get("transform");
+  const open = transform?.indexOf("(") ?? -1;
+  if (transform === undefined || open < 0) return IDENTITY;
+  const name = transform.slice(0, open);
+  const list = transform.slice(open + 1, transform.indexOf(")"));
+  const n = (list.includes(" ") ? list.split(" ") : list.split(",")).map(Number.parseFloat);
   if (name === "translate") return [1, 0, 0, 1, n[0]!, n[1] ?? 0];
   if (name === "scale") return [n[0]!, 0, 0, n[1] ?? n[0]!, 0, 0];
   return [n[0]!, n[1]!, n[2]!, n[3]!, n[4]!, n[5]!];
@@ -233,6 +270,10 @@ function concat(a: Matrix, b: Matrix): Matrix {
 }
 
 function transform(box: Box, m: Matrix): Box {
+  if (m[1] === 0 && m[2] === 0) {
+    const [xa, xb, ya, yb] = [box.x0 * m[0] + m[4], box.x1 * m[0] + m[4], box.y0 * m[3] + m[5], box.y1 * m[3] + m[5]];
+    return { x0: Math.min(xa, xb), y0: Math.min(ya, yb), x1: Math.max(xa, xb), y1: Math.max(ya, yb) };
+  }
   const xs = [box.x0 * m[0] + box.y0 * m[2], box.x1 * m[0] + box.y0 * m[2], box.x0 * m[0] + box.y1 * m[2], box.x1 * m[0] + box.y1 * m[2]];
   const ys = [box.x0 * m[1] + box.y0 * m[3], box.x1 * m[1] + box.y0 * m[3], box.x0 * m[1] + box.y1 * m[3], box.x1 * m[1] + box.y1 * m[3]];
   return { x0: Math.min(...xs) + m[4], y0: Math.min(...ys) + m[5], x1: Math.max(...xs) + m[4], y1: Math.max(...ys) + m[5] };
@@ -256,11 +297,17 @@ function pathExtent(d: string): Box | undefined {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   const seeX = (x: number) => { if (x < x0) x0 = x; if (x > x1) x1 = x; };
   const seeY = (y: number) => { if (y < y0) y0 = y; if (y > y1) y1 = y; };
-  for (const [, command, list] of d.matchAll(/([MLCHV])([^A-Z]*)/g)) {
+  // A chart can have thousands of these, and splitting is much quicker than matching each number.
+  for (const part of d.split(/(?=[MLCHVZ])/)) {
+    const command = part.charAt(0);
+    // A minus also ends the number before it, except in "1e-5".
+    const numbers = part.slice(1);
+    const values = (numbers.includes("e") ? numbers.replace(/([^e])-/g, "$1 -") : numbers.split("-").join(" -")).split(" ");
     let isX = true;
-    for (const [n] of list!.matchAll(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g)) {
-      if (command === "H" || (command !== "V" && isX)) seeX(Number(n));
-      else seeY(Number(n));
+    for (const value of values) {
+      if (value === "") continue;
+      if (command === "H" || (command !== "V" && isX)) seeX(Number(value));
+      else seeY(Number(value));
       isX = !isX;
     }
   }

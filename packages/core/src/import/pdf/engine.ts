@@ -7,6 +7,8 @@
  * Coordinates are in points with the origin at the top left of the page.
  */
 export interface PdfEngine {
+  /** What `contentHash` gives for the file, when the engine is quicker at it than JavaScript. */
+  contentHash?(bytes: Uint8Array): Promise<string>;
   /** Throws an `ImportError` with code `password` or `unreadable` when it can't open the file. */
   open(bytes: Uint8Array): Promise<PdfDocument>;
 }
