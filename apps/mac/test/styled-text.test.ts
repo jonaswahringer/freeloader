@@ -38,3 +38,9 @@ test("a picture grows with the text, and a formula keeps its number beside it", 
   assert.deepEqual([sizes[1]!.picture!.width, sizes[1]!.picture!.height], [340, 68]);
   assert.equal(sizes[0]!.number, "(1.1)");
 });
+
+test("a link that would open a file or an app is only text", () => {
+  const links = (address: string) => styledParagraphs(pieces(`# T\n\nsee [this](${address})`), 17)[1]!.runs.flatMap(({ link }) => link ?? []);
+  for (const address of ["file:///Applications/Calculator.app", "javascript:alert(1)", "smb://host/share", "x-apple.systempreferences:a", "FILE:///a"]) assert.deepEqual(links(address), [], address);
+  for (const address of ["https://example.com/", "HTTP://example.com/", "mailto:a@example.com"]) assert.deepEqual(links(address), [address]);
+});

@@ -121,9 +121,12 @@ function runsOf(piece: Piece, base: StyledRun): StyledRun[] {
   return runs.length > 0 ? runs : [base];
 }
 
+/** A book can come from anyone, and other addresses open files and apps on this Mac. */
+const OPENS_SAFELY = /^(?:https?|mailto):/i;
+
 function linkAt(piece: Piece, offset: number): { link?: string } {
   const span = piece.spans.find((s) => s.type === "link" && s.start <= offset && s.end > offset);
-  return span?.type === "link" && span.href !== undefined ? { link: span.href } : {};
+  return span?.type === "link" && span.href !== undefined && OPENS_SAFELY.test(span.href) ? { link: span.href } : {};
 }
 
 function styledRun({ text, styles }: Segment, base: StyledRun): StyledRun {
