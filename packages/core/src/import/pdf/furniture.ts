@@ -68,7 +68,8 @@ function numberedLines(pages: readonly PdfPage[]): PdfLine[] {
 /** The numbers at the start and at the end of a line, one of which may be the page number. */
 function pageNumbers(text: string): { value: number; roman: boolean }[] {
   if (/^[ivxlc]+$/i.test(text)) return [{ value: fromRoman(text.toLowerCase()), roman: true }];
-  return [/^(\d{1,4})(?=\s|$)/.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]].flatMap((n) => (n === undefined ? [] : [{ value: Number(n), roman: false }]));
+  // A long running head can touch the number: "396CHAPTER 17".
+  return [/^(\d{1,4})(?=\s|$|\p{Lu}{2})/u.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]].flatMap((n) => (n === undefined ? [] : [{ value: Number(n), roman: false }]));
 }
 
 function fromRoman(text: string): number {

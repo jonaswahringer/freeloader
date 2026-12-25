@@ -28,6 +28,7 @@ export const mupdfEngine: PdfEngine = {
       title: metadata(document, "info:Title"),
       author: metadata(document, "info:Author"),
       page: async (index) => readPage(document, index),
+      drawing: async (index) => drawPage(document, index),
       close: () => document.destroy(),
     } satisfies PdfDocument;
   },
@@ -59,6 +60,23 @@ function readPage(document: mupdf.Document, index: number): PdfPage {
     return builder.page();
   } finally {
     text.destroy();
+    page.destroy();
+  }
+}
+
+function drawPage(document: mupdf.Document, index: number): string {
+  const page = document.loadPage(index);
+  const svg = new mupdf.Buffer();
+  const writer = new mupdf.DocumentWriter(svg, "svg", "text=path");
+  try {
+    const [left, top, right, bottom] = page.getBounds();
+    page.run(writer.beginPage([0, 0, right - left, bottom - top]), mupdf.Matrix.translate(-left, -top));
+    writer.endPage();
+    writer.close();
+    return svg.asString();
+  } finally {
+    writer.destroy();
+    svg.destroy();
     page.destroy();
   }
 }

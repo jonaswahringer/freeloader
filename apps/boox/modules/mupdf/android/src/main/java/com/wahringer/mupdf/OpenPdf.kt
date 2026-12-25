@@ -2,7 +2,11 @@ package com.wahringer.mupdf
 
 import android.content.Context
 import android.net.Uri
+import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.Document
+import com.artifex.mupdf.fitz.DocumentWriter
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.Rect
 import expo.modules.kotlin.sharedobjects.SharedObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -35,6 +39,25 @@ class OpenPdf private constructor(
         text.destroy()
       }
     } finally {
+      page.destroy()
+    }
+  }
+
+  /** The page as an SVG with its letters as outlines, from its own corner. */
+  fun drawPage(index: Int): String {
+    val page = checkNotNull(document) { "The PDF is closed" }.loadPage(index)
+    val svg = Buffer()
+    val writer = DocumentWriter(svg, "svg", "text=path")
+    try {
+      val bounds = page.bounds
+      val device = writer.beginPage(Rect(0f, 0f, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0))
+      page.run(device, Matrix.Translate(-bounds.x0, -bounds.y0))
+      writer.endPage()
+      writer.close()
+      return svg.asString()
+    } finally {
+      writer.destroy()
+      svg.destroy()
       page.destroy()
     }
   }

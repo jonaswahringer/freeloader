@@ -1,4 +1,7 @@
+import type { Book } from "@freeloader/core";
 import { segments, type Piece, type Segment } from "@freeloader/reader";
+
+export type Pictures = NonNullable<Book["pictures"]>;
 
 export type FontDesign = "serif" | "system" | "mono";
 
@@ -14,6 +17,16 @@ export interface StyledRun {
   link?: string;
 }
 
+/** In points at this text size. The view shrinks one that is wider than its column. */
+export interface StyledPicture {
+  id: string;
+  width: number;
+  height: number;
+  description: string;
+  /** Drawn in the colour of the text. Any other picture gets a white background. */
+  ink?: true;
+}
+
 export interface StyledParagraph {
   marker?: string;
   runs: readonly StyledRun[];
@@ -22,6 +35,10 @@ export interface StyledParagraph {
   indent: number;
   /** Table rows: where each column after the first starts, in points. */
   columns?: readonly number[];
+  /** Stands in for the text. */
+  picture?: StyledPicture;
+  /** The number of a formula, set at the right edge of the column. */
+  number?: string;
 }
 
 export const TEXT_SIZES = { smallest: 11, standard: 17, largest: 32 } as const;
@@ -54,6 +71,7 @@ function setting(piece: Piece): Setting {
     case "verse":
     case "equation": return { scale: 1, leading: 1.5, spaceBefore: 0.75, indent: 1.4 };
     case "code": return { scale: 0.8, leading: 1.45, spaceBefore: 0.9, indent: 0.8, font: "mono" };
+    case "picture": return { scale: 1, leading: 1.5, spaceBefore: 1 };
     case "caption": return { scale: 0.85, leading: 1.4, spaceBefore: 0.5, italic: true, secondary: true };
     case "table": return { scale: 0.85, leading: 1.4, spaceBefore: 0.8, font: "system", bold: piece.header ?? false };
     case "footnote": return { scale: 0.8, leading: 1.4, spaceBefore: 0.6, indent: 1.6, secondary: true };
@@ -61,7 +79,7 @@ function setting(piece: Piece): Setting {
 }
 
 /** One paragraph per piece, in the same order, so that an index means the same in both. */
-export function styledParagraphs(pieces: readonly Piece[], textSize: number): StyledParagraph[] {
+export function styledParagraphs(pieces: readonly Piece[], textSize: number, pictures: Pictures = {}): StyledParagraph[] {
   return pieces.map((piece) => {
     const { scale, leading, spaceBefore, indent = 0, font = "serif", bold = false, italic = false, secondary = false } = setting(piece);
     const size = round(textSize * scale);
@@ -76,8 +94,15 @@ export function styledParagraphs(pieces: readonly Piece[], textSize: number): St
       lineHeight: Math.round(size * leading),
       indent: round(textSize * indent),
       ...(piece.cells && { columns: piece.cells.slice(1).map((_, i) => Math.round(((i + 1) * COLUMN_WIDTH) / piece.cells!.length)) }),
+      ...(piece.picture && { picture: styledPicture(piece.picture, pictures, textSize) }),
+      ...(piece.number !== undefined && { number: piece.number }),
     };
   });
+}
+
+function styledPicture({ id, description }: NonNullable<Piece["picture"]>, pictures: Pictures, textSize: number): StyledPicture {
+  const { width, height, ink } = pictures[id]!;
+  return { id, description, width: round(width * textSize), height: round(height * textSize), ...(ink && { ink }) };
 }
 
 /** Between two pieces of one block. Code lines touch. */

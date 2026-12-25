@@ -51,7 +51,9 @@ function anchorAt(pieces: readonly Piece[], cursor: Cursor): Anchor | undefined 
 /** The start of a block leads to the titles directly above it, which may open the page. */
 function cursorAt(pieces: readonly Piece[], anchor: Anchor): Cursor {
   let piece = pieces.findLastIndex((p) => p.source?.blockId === anchor.blockId && p.source.offset <= anchor.offset);
-  const offset = anchor.offset - pieces[piece]!.source!.offset;
+  const { source, text } = pieces[piece]!;
+  // A formula has text in the book, but is drawn as a picture without any.
+  const offset = Math.min(anchor.offset - source!.offset, text.length);
   if (anchor.offset > 0) return { piece, offset };
   while (piece > 0 && !pieces[piece - 1]!.source) piece--;
   return { piece, offset: 0 };

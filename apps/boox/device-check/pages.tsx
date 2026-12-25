@@ -1,8 +1,9 @@
-import type { Chapter } from "@freeloader/core";
+import type { Book, Chapter } from "@freeloader/core";
 import { chapterPieces, paginate, type MeasuredPiece, type Page } from "@freeloader/reader";
 import { registerRootComponent } from "expo";
 import { useEffect, useRef, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
+import type { StoredPictures } from "../src/library/picture-store.ts";
 import { ChapterMeasurer } from "../src/reading/ChapterMeasurer.tsx";
 import { PageView } from "../src/reading/PageView.tsx";
 import { cases } from "./cases.ts";
@@ -17,13 +18,19 @@ interface Job {
   path: string;
   textSize: number;
   chapter: Chapter;
+  pictures: StoredPictures;
 }
+
+/** Only the sizes count here, so the pictures themselves stay empty. */
+const sizesOf = ({ pictures = {} }: Book): StoredPictures =>
+  Object.fromEntries(Object.entries(pictures).map(([id, { width, height }]) => [id, { uri: "", width, height }]));
 
 async function allJobs(): Promise<Job[]> {
   const jobs: Job[] = [];
   for (const file of cases) {
-    const { chapters } = await file.open();
-    for (const textSize of [15, 21, 36]) for (const chapter of chapters) jobs.push({ path: file.path, textSize, chapter });
+    const book = await file.open();
+    const pictures = sizesOf(book);
+    for (const textSize of [15, 21, 36]) for (const chapter of book.chapters) jobs.push({ path: file.path, textSize, chapter, pictures });
   }
   return jobs;
 }
@@ -36,6 +43,7 @@ function Loader() {
 
 function PageCheck({ jobs }: { jobs: Job[] }) {
   const width = Math.floor(useWindowDimensions().width) - 56;
+  const area = { width, height: HEIGHT };
   const [index, setIndex] = useState(0);
   const [measured, setMeasured] = useState<MeasuredPiece[] | null>(null);
   const totals = useRef({ pages: 0, wrong: 0 });
@@ -43,9 +51,9 @@ function PageCheck({ jobs }: { jobs: Job[] }) {
   const job = jobs[index];
   if (!job) return <Text style={{ padding: 40, fontSize: 16 }}>{JSON.stringify(totals.current)}</Text>;
 
-  const { path, textSize, chapter } = job;
+  const { path, textSize, chapter, pictures } = job;
   const pieces = chapterPieces(chapter);
-  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} textSize={textSize} width={width} onMeasured={setMeasured} />;
+  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} textSize={textSize} area={area} pictures={pictures} onMeasured={setMeasured} />;
 
   const pages = paginate(pieces, measured, HEIGHT);
   if (left.current === 0) left.current = pages.length;
@@ -65,7 +73,7 @@ function PageCheck({ jobs }: { jobs: Job[] }) {
     <View key={index} style={{ width }}>
       {pages.map((_, i) => (
         <View key={i} style={{ position: "absolute", width }} collapsable={false} onLayout={(e) => check(i, e.nativeEvent.layout.height)}>
-          <PageView layout={{ chapter: index, textSize, pieces, pages }} at={{ piece: pages[i]!.slices[0]!.piece, offset: pages[i]!.slices[0]!.start }} />
+          <PageView layout={{ chapter: index, textSize, area, pictures, pieces, pages }} at={{ piece: pages[i]!.slices[0]!.piece, offset: pages[i]!.slices[0]!.start }} />
         </View>
       ))}
     </View>

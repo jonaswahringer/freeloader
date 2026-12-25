@@ -28,7 +28,7 @@ Last **bold** paragraph.
 const make = (text = SOURCE) => valid(importMarkdownFile(file("book.md", text)));
 
 test("the committed JSON Schema matches the code", () => {
-  const committed = JSON.parse(readFileSync(new URL("../schema/book-v1.schema.json", import.meta.url), "utf8"));
+  const committed = JSON.parse(readFileSync(new URL("../schema/book.schema.json", import.meta.url), "utf8"));
   assert.deepEqual(committed, JSON.parse(JSON.stringify(bookJsonSchema())), "run: bun run schema");
 });
 
@@ -91,7 +91,27 @@ test("validation names the place and the rule", () => {
   assert.match(broken((b) => (block(b, "paragraph").language = "swift")), /only code/);
 });
 
+test("a picture belongs to a caption or an equation, and every picture is shown", () => {
+  const book = make();
+  const block = book.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks)).find((b) => b.kind === "paragraph")!;
+  const picture = { type: "image/svg+xml" as const, data: "<svg/>", width: 10, height: 4 };
+  const problems = (kind: "caption" | "paragraph", shown: string | undefined, pictures?: Book["pictures"]) => {
+    const copy = structuredClone({ ...book, ...(pictures ? { pictures } : {}) });
+    const same = copy.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks)).find((b) => b.id === block.id)!;
+    Object.assign(same, { kind, ...(shown ? { picture: shown } : {}) });
+    return validateBook(copy).map((p) => p.message);
+  };
+  assert.deepEqual(problems("caption", "p_1", { p_1: picture }), []);
+  assert.deepEqual(problems("paragraph", "p_1", { p_1: picture }), ["only an equation or a caption has a picture"]);
+  assert.deepEqual(problems("caption", "p_1"), ["picture p_1 does not exist"]);
+  assert.deepEqual(problems("caption", undefined, { p_1: picture }), ["no block shows this picture"]);
+});
+
+test("a book from before there were pictures still opens", () => {
+  assert.deepEqual(parseBook({ ...make(), formatVersion: 1 }), make());
+});
+
 test("a book from a newer format is refused by name", () => {
-  assert.throws(() => parseBook({ ...make(), formatVersion: 2 }), (e: Error) => e instanceof InvalidBookError && /version 2 is not supported/.test(e.message));
+  assert.throws(() => parseBook({ ...make(), formatVersion: 3 }), (e: Error) => e instanceof InvalidBookError && /version 3 is not supported/.test(e.message));
   assert.throws(() => parseBook(null), InvalidBookError);
 });

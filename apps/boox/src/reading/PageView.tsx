@@ -1,5 +1,6 @@
 import { pageAt, type Place } from "@freeloader/reader";
 import { StyleSheet, View } from "react-native";
+import { PictureView } from "./PictureView.tsx";
 import { PieceView } from "./PieceView.tsx";
 import { pieceStyle } from "./typography.ts";
 import type { ChapterLayout } from "./useChapterLayout.tsx";
@@ -12,10 +13,13 @@ export function PageView({ layout, at }: { layout: ChapterLayout; at: Place["at"
       {page.slices.map((slice) => {
         const piece = layout.pieces[slice.piece]!;
         // The space or line feed a line ends with would start another line here.
+        const style = pieceStyle(piece, layout.textSize);
         const end = slice.end > slice.start && /\s/.test(piece.text[slice.end - 1]!) ? slice.end - 1 : slice.end;
         return (
           <View key={slice.piece} style={{ marginTop: slice.spaceBefore }}>
-            <PieceView piece={piece} style={pieceStyle(piece, layout.textSize)} start={slice.start} end={end} />
+            {piece.picture
+              ? <PictureView piece={piece} style={style} pictures={layout.pictures} textSize={layout.textSize} area={layout.area} />
+              : <PieceView piece={piece} style={style} start={slice.start} end={end} />}
           </View>
         );
       })}

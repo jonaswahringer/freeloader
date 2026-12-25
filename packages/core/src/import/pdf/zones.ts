@@ -1,12 +1,15 @@
+import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Column, Metrics, Row } from "./layout.ts";
+import type { Cell, Column, Metrics, Row } from "./layout.ts";
 
 export type Zone =
   | { type: "text" }
   | { type: "note" }
   | { type: "figure" }
-  | { type: "caption"; of: "figure" | "table" | "listing" }
+  | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
+  /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
+  | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
   | { type: "code"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
@@ -38,6 +41,16 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
     });
   });
   return zones;
+}
+
+export const LIST_MARKER = /^\s*(?:([•◦▪‣●○■])|(\d{1,3}|[a-z])([.)]))(?=\s|$)/;
+const EQUATION_LABEL = /^\((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?\)$/;
+
+/** The number at the right edge that names a formula. Beside a tall one it can be alone in its row. */
+export function equationLabel(row: Row, column: Column): Cell | undefined {
+  const last = row.cells[row.cells.length - 1]!;
+  if (!EQUATION_LABEL.test(last.text.trim())) return undefined;
+  return row.cells.length > 1 || last.box.x0 > (column.left + column.right) / 2 ? last : undefined;
 }
 
 type Claim = (index: number, zone: Zone) => void;

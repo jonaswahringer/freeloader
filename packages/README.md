@@ -6,7 +6,7 @@ is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
-| [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
+| [`core`](core) | [Book format v2](../docs/book-format.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
 | [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Bun. The apps reach the same library through native modules: [Boox](../apps/boox/modules/mupdf), [Mac](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Bun, on the machine with the Claude login |
@@ -60,8 +60,18 @@ The app reads files and fetches pages; the core only sees bytes. Failures are
 
 **A new platform** needs an adapter for the port in
 [`core/src/import/pdf/engine.ts`](core/src/import/pdf/engine.ts): text runs with
-font, size and position, plus the boxes of pictures and lines. All decisions about
-structure stay in the core.
+font, size and position, the boxes of pictures and lines, and a page drawn as an SVG. All
+decisions about structure stay in the core.
+
+### Figures and formulas from PDFs
+
+They are kept as vector pictures, by rules and without AI. The core finds where a figure or
+a formula is, asks MuPDF for the drawing commands of that page as an SVG, and keeps only
+those inside the area. Lines and letters stay outlines, and photos stay the original ones.
+Formulas inside a sentence stay text.
+
+Images in Markdown and HTML come from the text itself (`data:` addresses) or from files beside
+it, which the app gives through `readFile`. Nothing is fetched from the web.
 
 ### Known limits of PDF import
 
@@ -70,11 +80,12 @@ not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
 *Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
 Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
-- Figures aren't kept, only their captions. The book format has no pictures yet.
-- Formulas typeset by LaTeX, with fractions and roots, fall apart into short lines.
+- A drawing without a caption isn't kept. Neither is one on another page than its caption.
+- Formulas can't be copied or searched as formulas: beside the picture there is only the
+  text of its letters. Those inside a sentence lose fractions and roots.
 - Headings in the body's size and weight aren't seen as headings.
 - Tables that span both columns of a two-column page are split.
-- A figure whose caption stands above it keeps the text drawn inside it.
+- A figure whose caption stands above it isn't kept, and the text drawn inside it stays.
 - Books without gaps, indents or short last lines can lose a paragraph break at a page end.
 
 ## Relay

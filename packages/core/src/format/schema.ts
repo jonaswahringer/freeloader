@@ -1,11 +1,11 @@
 import { z } from "zod";
 
 /**
- * Book format v1: the contract between the importers, the apps and the relay.
+ * The book format: the contract between the importers, the apps and the relay.
  * This file is the single source for the TypeScript types, the runtime checks
- * and `schema/book-v1.schema.json`. The prose version is docs/book-format-v1.md.
+ * and `schema/book.schema.json`. The prose version is docs/book-format.md.
  */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 /** Offsets are UTF-16 code units: what `String.length` counts in JavaScript and Kotlin. */
 const offset = z.number().int().min(0);
@@ -52,6 +52,25 @@ export const blockSchema = z.strictObject({
   headerRows: z.number().int().min(0).optional(),
   /** 1-based page the block starts on, for paged sources. */
   page: z.number().int().min(1).optional(),
+  /**
+   * Captions and equations only: a key in the book's `pictures`. It stands above
+   * its caption. An equation is drawn as its picture; the text is only what can
+   * be read out of the source.
+   */
+  picture: z.string().min(1).optional(),
+});
+
+export const PICTURE_TYPES = ["image/svg+xml", "image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+
+export const pictureSchema = z.strictObject({
+  type: z.enum(PICTURE_TYPES),
+  /** The source of an SVG, or the bytes of any other picture in base64. */
+  data: z.string().min(1),
+  /** In multiples of the text size, so a picture grows with the text around it. */
+  width: z.number().positive(),
+  height: z.number().positive(),
+  /** Nothing but black on no background, so a reader can draw it in the colour of its text. */
+  ink: z.literal(true).optional(),
 });
 
 export const sectionSchema = z.strictObject({
@@ -94,6 +113,8 @@ export const bookSchema = z.strictObject({
   source: sourceSchema,
   importer: z.strictObject({ name: z.string().min(1), version: z.string().min(1) }),
   chapters: z.array(chapterSchema).min(1),
+  /** By id. Missing in a book without pictures. */
+  pictures: z.record(z.string().min(1), pictureSchema).optional(),
   diagnostics: z.array(diagnosticSchema),
 });
 
@@ -103,6 +124,7 @@ export type BlockKind = (typeof BLOCK_KINDS)[number];
 export type Block = z.infer<typeof blockSchema>;
 export type Section = z.infer<typeof sectionSchema>;
 export type Chapter = z.infer<typeof chapterSchema>;
+export type Picture = z.infer<typeof pictureSchema>;
 export type Diagnostic = z.infer<typeof diagnosticSchema>;
 export type BookSource = z.infer<typeof sourceSchema>;
 export type Book = z.infer<typeof bookSchema>;

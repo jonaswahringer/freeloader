@@ -32,7 +32,9 @@ export function ReaderScreen({ windowId, path, book }: Props) {
   const [reactText, setReactText] = useState(false);
 
   const pieces = useMemo(() => chapterPieces(book.chapters[place.chapter]!), [book, place.chapter]);
-  const paragraphs = useMemo(() => styledParagraphs(pieces, textSize), [pieces, textSize]);
+  const paragraphs = useMemo(() => styledParagraphs(pieces, textSize, book.pictures), [pieces, textSize, book]);
+  // Only this chapter's: a book can hold many megabytes of them.
+  const pictures = useMemo(() => Object.fromEntries(pieces.flatMap(({ picture }) => (picture ? [[picture.id, book.pictures![picture.id]!]] : []))), [pieces, book]);
 
   useEffect(() => {
     void macShell.setDocument(windowId, path, book.title);
@@ -71,7 +73,7 @@ export function ReaderScreen({ windowId, path, book }: Props) {
       {sidebar && <View style={styles.divider} />}
       {reactText
         ? <ReactText key={place.chapter} paragraphs={paragraphs} />
-        : <ChapterText paragraphs={paragraphs} at={place.at} onPosition={remember} onSelection={() => {}} />}
+        : <ChapterText paragraphs={paragraphs} pictures={pictures} at={place.at} onPosition={remember} onSelection={() => {}} />}
     </View>
   );
 }

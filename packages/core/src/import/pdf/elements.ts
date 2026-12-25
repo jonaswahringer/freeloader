@@ -1,4 +1,4 @@
-import type { BlockKind } from "../../format/schema.ts";
+import type { BlockKind, Picture } from "../../format/schema.ts";
 import type { Piece } from "./text.ts";
 import type { Row } from "./layout.ts";
 
@@ -26,6 +26,8 @@ export interface Element {
   label?: TextLine[] | undefined;
   language?: string | undefined;
   headerRows?: number;
+  /** Captions and equations: the figure or formula as it is printed. */
+  picture?: Picture | undefined;
   /** First and last printed row, to decide whether text runs on. */
   first: Row;
   last: Row;

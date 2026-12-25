@@ -2,6 +2,7 @@ import { finishBook, type DraftChapter } from "../../format/draft.ts";
 import { contentHash } from "../../format/hash.ts";
 import type { Book, Diagnostic } from "../../format/schema.ts";
 import { ImportError } from "../errors.ts";
+import { imageFinder, type ReadFile } from "../image/find-image.ts";
 import { firstTitle, headingCount, outlineBook, outlineChapter } from "../text/outline.ts";
 import { anchorKey, decodeText, fileName, stem, type SourceFile } from "../text/source.ts";
 import { IMPORTER_VERSION } from "../version.ts";
@@ -18,12 +19,15 @@ export interface HtmlOptions {
   author?: string;
   /** File name or address, kept in the book as its source. */
   name?: string;
+  /** Gives the images beside the pages. */
+  readFile?: ReadFile | undefined;
 }
 
 /** Turns one or more static pages, in reading order, into a book: a page is a chapter. */
 export function importHtml(pages: readonly HtmlPage[], options: HtmlOptions = {}): Book {
   const chapters: DraftChapter[] = [];
   const diagnostics: Diagnostic[] = [];
+  const findImage = imageFinder(options.readFile);
   let title = options.title;
   let author = options.author;
   for (const page of pages) {
@@ -34,7 +38,7 @@ export function importHtml(pages: readonly HtmlPage[], options: HtmlOptions = {}
     author ??= squash(byline ? rawText(byline) : meta ? attribute(meta, "content") : undefined);
     if (byline) byline.parentNode?.childNodes.splice(byline.parentNode.childNodes.indexOf(byline), 1);
 
-    const tokens = readTokens(main, page.path);
+    const tokens = readTokens(main, page.path, findImage);
     const head = find(document, (e) => e.tagName === "title");
     const ownTitle = firstTitle(tokens) ?? squash(head ? rawText(head) : undefined) ?? stem(page.path);
     title ??= ownTitle;

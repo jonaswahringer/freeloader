@@ -24,7 +24,7 @@ const documents = join(temporary, "Documents");
 mkdirSync(join(documents, "in"), { recursive: true });
 
 const pdfs = readdirSync(join(root, "TestPDFs")).filter((f) => f.endsWith(".pdf")).map((f) => join(root, "TestPDFs", f));
-const texts = ["README.md", "docs/book-format-v1.md", "docs/system/redesign.md", "docs/system/findings.md"].map((f) => join(root, f));
+const texts = ["README.md", "docs/book-format.md", "docs/system/redesign.md", "docs/system/findings.md"].map((f) => join(root, f));
 const files = [...pdfs, ...texts, join(here, "page.html")];
 // As long as the longest chapter tried on the Boox, 750 kB, without one heading inside.
 const longChapter = join(temporary, "long-chapter.md");

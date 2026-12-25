@@ -1,9 +1,8 @@
-import type { Book } from "@freeloader/core";
 import { firstPlace, pageAt, positionOf, restorePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { usePageKeys } from "../../modules/page-keys/index.ts";
-import type { Library } from "../library/library.ts";
+import type { Library, LibraryBook } from "../library/library.ts";
 import { BLACK } from "../ui/theme.ts";
 import { ContentsScreen } from "./ContentsScreen.tsx";
 import { PageView } from "./PageView.tsx";
@@ -11,13 +10,12 @@ import { ReaderMenu } from "./ReaderMenu.tsx";
 import { DEFAULT_TEXT_SIZE, nextTextSize } from "./typography.ts";
 import { useChapterLayout, type ChapterLayout, type PageArea } from "./useChapterLayout.tsx";
 
-interface Props {
-  book: Book;
+interface Props extends LibraryBook {
   library: Library;
   onClose: () => void;
 }
 
-export function ReaderScreen({ book, library, onClose }: Props) {
+export function ReaderScreen({ book, pictures, library, onClose }: Props) {
   const [place, setPlace] = useState<Place>(() => {
     const saved = library.position(book.id);
     return saved ? restorePlace(book, saved) : firstPlace(book);
@@ -25,7 +23,7 @@ export function ReaderScreen({ book, library, onClose }: Props) {
   const [textSize, setTextSize] = useState(() => library.textSize ?? DEFAULT_TEXT_SIZE);
   const [area, setArea] = useState<PageArea | null>(null);
   const [panel, setPanel] = useState<"none" | "menu" | "contents">("none");
-  const { layout, measurer } = useChapterLayout(book, place.chapter, textSize, area);
+  const { layout, measurer } = useChapterLayout({ book, pictures }, place.chapter, textSize, area);
 
   // Until a new layout is ready the old page stays, rather than flashing an empty one.
   const shown = useRef<{ layout: ChapterLayout; place: Place } | null>(null);

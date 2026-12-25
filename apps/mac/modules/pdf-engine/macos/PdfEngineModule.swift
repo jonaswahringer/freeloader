@@ -1,3 +1,4 @@
+import CryptoKit
 import ExpoModulesCore
 
 /// Gives JavaScript the pages of a PDF. Files are read one at a time, on a queue of their own.
@@ -21,6 +22,11 @@ public final class PdfEngineModule: Module {
       ]
     }.runOnQueue(queue)
 
+    // Hermes takes seconds for the hash of a large file.
+    AsyncFunction("sha256") { (bytes: Data) -> String in
+      SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }.runOnQueue(queue)
+
     AsyncFunction("readPage") { (id: Int, index: Int) throws -> [String: Any] in
       guard let file = self.files[id] else { throw PageUnreadable(index) }
       var events = PageEvents()
@@ -30,6 +36,12 @@ public final class PdfEngineModule: Module {
         "values": Data(bytes: events.values, count: events.count * MemoryLayout<Float>.size),
         "fonts": String(cString: events.fonts),
       ]
+    }.runOnQueue(queue)
+
+    AsyncFunction("drawPage") { (id: Int, index: Int) throws -> String in
+      guard let file = self.files[id], let svg = fl_pdf_draw_page(file, Int32(index)) else { throw PageUnreadable(index) }
+      defer { free(svg) }
+      return String(cString: svg)
     }.runOnQueue(queue)
 
     AsyncFunction("close") { (id: Int) in

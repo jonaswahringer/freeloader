@@ -7,6 +7,8 @@
  * Coordinates are in points with the origin at the top left of the page.
  */
 export interface PdfEngine {
+  /** What `contentHash` gives for the file, when the engine is quicker at it than JavaScript. */
+  contentHash?(bytes: Uint8Array): Promise<string>;
   /** Throws an `ImportError` with code `password` or `unreadable` when it can't open the file. */
   open(bytes: Uint8Array): Promise<PdfDocument>;
 }
@@ -17,6 +19,12 @@ export interface PdfDocument {
   readonly author?: string | undefined;
   /** 0-based. Pages are read once and in order, so the adapter may free each one. */
   page(index: number): Promise<PdfPage>;
+  /**
+   * The same page as it is drawn, as SVG with its text as outlines. Figures and
+   * formulas are cut out of it. Asked for after all pages were read, and only
+   * for pages that have some.
+   */
+  drawing(index: number): Promise<string>;
   close(): void;
 }
 

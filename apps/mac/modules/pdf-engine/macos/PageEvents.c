@@ -170,3 +170,39 @@ void page_events_free(PageEvents *events) {
   free(events->fonts);
   memset(events, 0, sizeof *events);
 }
+
+char *fl_pdf_draw_page(PdfFile *file, int index) {
+  fz_context *ctx = file->context;
+  fz_page *page = NULL;
+  fz_buffer *svg = NULL;
+  fz_output *output = NULL;
+  fz_device *device = NULL;
+  char *result = NULL;
+  fz_var(page);
+  fz_var(svg);
+  fz_var(output);
+  fz_var(device);
+  fz_var(result);
+  fz_try(ctx) {
+    page = fz_load_page(ctx, file->document, index);
+    fz_rect bounds = fz_bound_page(ctx, page);
+    svg = fz_new_buffer(ctx, 1 << 16);
+    output = fz_new_output_with_buffer(ctx, svg);
+    // What the writer "svg" with "text=path" does in packages/pdf-mupdf/src/index.ts.
+    fz_svg_device_options options;
+    fz_parse_svg_device_options(ctx, &options, "text=path");
+    device = fz_new_svg_device_with_options(ctx, output, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, &options);
+    fz_run_page(ctx, page, device, fz_translate(-bounds.x0, -bounds.y0), NULL);
+    fz_close_device(ctx, device);
+    fz_close_output(ctx, output);
+    result = strdup(fz_string_from_buffer(ctx, svg));
+  }
+  fz_always(ctx) {
+    fz_drop_device(ctx, device);
+    fz_drop_output(ctx, output);
+    fz_drop_buffer(ctx, svg);
+    fz_drop_page(ctx, page);
+  }
+  fz_catch(ctx) return NULL;
+  return result;
+}

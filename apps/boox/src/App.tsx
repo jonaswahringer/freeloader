@@ -1,22 +1,21 @@
-import type { Book } from "@freeloader/core";
 import { useCallback, useState } from "react";
 import { StatusBar, StyleSheet } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { Library } from "./library/library.ts";
+import { Library, type LibraryBook } from "./library/library.ts";
 import { LibraryScreen } from "./library/LibraryScreen.tsx";
 import { useImport } from "./library/useImport.ts";
 import { ReaderScreen } from "./reading/ReaderScreen.tsx";
 import { WHITE } from "./ui/theme.ts";
 
-type Screen = { name: "library"; problem?: string } | { name: "reader"; book: Book };
+type Screen = { name: "library"; problem?: string } | { name: "reader"; opened: LibraryBook };
 
 const library = new Library();
 
 function open(bookId: string): Screen {
   try {
-    const book = library.load(bookId);
+    const opened = library.load(bookId);
     library.openBook = bookId;
-    return { name: "reader", book };
+    return { name: "reader", opened };
   } catch {
     library.openBook = null;
     return { name: "library", problem: "This book could not be opened. Open its file again to restore it; your place is kept." };
@@ -46,7 +45,7 @@ export function App() {
       <StatusBar hidden />
       <SafeAreaView style={styles.app}>
         {screen.name === "reader"
-          ? <ReaderScreen book={screen.book} library={library} onClose={close} />
+          ? <ReaderScreen {...screen.opened} library={library} onClose={close} />
           : <LibraryScreen
               library={library}
               message={files.message ?? screen.problem}

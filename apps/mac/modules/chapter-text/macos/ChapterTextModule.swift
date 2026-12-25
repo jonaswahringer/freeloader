@@ -6,8 +6,11 @@ public final class ChapterTextModule: Module {
 
     View(ChapterTextView.self) {
       Events("onPosition", "onSelection")
-      Prop("content") { (view: ChapterTextView, json: String) in view.show(json) }
+      Prop("content") { (view: ChapterTextView, json: String) in view.content = json }
+      Prop("pictures") { (view: ChapterTextView, json: String) in view.pictures = json }
       Prop("place") { (view: ChapterTextView, place: TextPlace?) in view.go(to: place) }
+      // The text needs its pictures, and either can arrive first.
+      OnViewDidUpdateProps { (view: ChapterTextView) in view.showContent() }
     }
   }
 }

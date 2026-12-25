@@ -1,6 +1,7 @@
+import { sha256Hex } from "./hash.ts";
 import { IdMaker } from "./ids.ts";
 import type { RichText } from "./rich-text.ts";
-import { FORMAT_VERSION, type Block, type BlockKind, type Book, type BookSource, type Chapter, type Diagnostic, type Item, type Section, type Span } from "./schema.ts";
+import { FORMAT_VERSION, type Block, type BlockKind, type Book, type BookSource, type Chapter, type Diagnostic, type Item, type Picture, type Section, type Span } from "./schema.ts";
 
 /** What an importer produces: a book without ids, whose inner links are still names. */
 export interface DraftItem {
@@ -17,6 +18,7 @@ export interface DraftBlock {
   language?: string | undefined;
   headerRows?: number | undefined;
   page?: number | undefined;
+  picture?: Picture | undefined;
   /** Names links can use to reach this block, chapter or section. */
   anchors?: string[] | undefined;
 }
@@ -62,6 +64,7 @@ export function finishBook(draft: BookDraft): Book {
     for (const n of names ?? []) if (!anchors.has(n)) anchors.set(n, id);
   };
 
+  const pictures = new Map<string, Picture>();
   const chapters: Chapter[] = [];
   for (const chapter of draft.chapters) {
     const kept = chapter.sections.filter((s) => s.title || s.blocks.length > 0);
@@ -73,7 +76,12 @@ export function finishBook(draft: BookDraft): Book {
       name(section.anchors, sectionId);
       const blocks = section.blocks.map((b): Block => {
         const block = finishBlock(b);
-        block.id = ids.make("b", blockText(block));
+        if (b.picture) {
+          block.picture = pictureId(b.picture, pictures);
+          pictures.set(block.picture, b.picture);
+        }
+        // A picture without a caption has only itself to be known by.
+        block.id = ids.make("b", blockText(block) || (block.picture ?? ""));
         name(b.anchors, block.id);
         return block;
       });
@@ -95,8 +103,31 @@ export function finishBook(draft: BookDraft): Book {
     source: { format: draft.source.format, contentHash: hash, ...(draft.source.name ? { name: draft.source.name } : {}) },
     importer: draft.importer,
     chapters,
+    ...(pictures.size > 0 ? { pictures: Object.fromEntries(pictures) } : {}),
     diagnostics,
   };
+}
+
+/** A picture up to this size is hashed whole, and of a larger one evenly spread parts of it. */
+const HASHED = 8192;
+const PARTS = 64;
+
+/**
+ * By content, so a picture that is shown twice in one size is stored once. Hashing the
+ * tens of megabytes of a textbook would take longer than the rest of its import.
+ */
+function pictureId(picture: Picture, known: ReadonlyMap<string, Picture>): string {
+  const { data, width, height } = picture;
+  const length = HASHED / PARTS;
+  const step = (data.length - length) / (PARTS - 1);
+  const sample = data.length <= HASHED ? data : Array.from({ length: PARTS }, (_, i) => data.slice(Math.round(i * step), Math.round(i * step) + length)).join("");
+  const id = `p_${sha256Hex(`${width}x${height} ${data.length} ${sample}`).slice(0, 16)}`;
+  // Two pictures can differ only between those parts.
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? id : `${id}_${n}`;
+    const other = known.get(name);
+    if (!other || (other.data === data && other.width === width && other.height === height)) return name;
+  }
 }
 
 function finishBlock(b: DraftBlock): Block {
