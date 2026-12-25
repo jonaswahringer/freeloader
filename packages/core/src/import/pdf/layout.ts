@@ -1,5 +1,6 @@
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
+import { joinOverprints } from "./glyphs.ts";
 import { mostCommon } from "./statistics.ts";
 import { pieceText, piecesOf, type Piece } from "./text.ts";
 
@@ -61,7 +62,7 @@ export interface Layout {
 /** Turns pages into columns of rows, in reading order and without running heads. */
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
-  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)));
+  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
   const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
   const twoColumns = usesTwoColumns(pages, content, bodySize);
 

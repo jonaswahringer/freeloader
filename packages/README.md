@@ -46,8 +46,11 @@ structure stay in the core.
 ### Known limits of PDF import
 
 The four test PDFs match in full. They share one generator, though, so that is
-not a promise for every PDF. Three public PDFs were also tried by eye; these gaps remain:
+not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
+*Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
+Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
+- Figures aren't kept, only their captions. The book format has no pictures yet.
 - Formulas typeset by LaTeX, with fractions and roots, fall apart into short lines.
 - Headings in the body's size and weight aren't seen as headings.
 - Tables that span both columns of a two-column page are split.

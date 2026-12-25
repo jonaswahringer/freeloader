@@ -8,7 +8,7 @@ import { buildChapters, tierOf, type Flow } from "./chapters.ts";
 import type { Element, TextLine } from "./elements.ts";
 import type { PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
-import { citedIn, linkNotes } from "./notes.ts";
+import { linkNotes, takeCited } from "./notes.ts";
 import { readColumn } from "./read-column.ts";
 import { stitch } from "./stitch.ts";
 import { Hyphenation, joinLines, pieceText, toRichText, type RichOptions } from "./text.ts";
@@ -49,7 +49,7 @@ function structure(pages: readonly PdfPage[], about: { title: string | undefined
   const titlePage = takeTitlePage(layout);
 
   const elements: Element[] = [];
-  const notes = new Map<string, Element>();
+  const notes: Element[] = [];
   const uncited: Element[] = [];
   let figureLabels = 0, ornaments = 0;
   for (const page of new Set(layout.columns.map((c) => c.page))) {
@@ -57,13 +57,13 @@ function structure(pages: readonly PdfPage[], about: { title: string | undefined
     const own = contents.flatMap((c) => c.elements);
     const found: Element[] = [];
     for (const note of contents.flatMap((c) => c.notes)) {
-      const open = [...notes.values(), ...found].at(-1);
+      const open = found.at(-1) ?? notes.at(-1);
       // Small print at the foot without a number goes on from the last note.
       if (note.entries[0]!.marker === undefined && open) open.entries[0]!.lines.push(...note.entries[0]!.lines);
       else found.push(note);
     }
     const loose = linkNotes(own, found);
-    for (const note of found) if (!loose.includes(note)) notes.set(note.entries[0]!.marker!, note);
+    notes.push(...found.filter((note) => !loose.includes(note)));
     uncited.push(...loose);
     elements.push(...own, ...loose);
     figureLabels += contents.reduce((n, c) => n + c.figureLabels, 0);
@@ -79,7 +79,7 @@ function structure(pages: readonly PdfPage[], about: { title: string | undefined
       continue;
     }
     flow.push({ block: toBlock(element, text) });
-    const cited = citedIn(element).map((n) => notes.get(n)).filter((n) => n !== undefined);
+    const cited = takeCited(element, notes);
     if (cited.length > 0) {
       const items = cited.map((n): DraftItem => ({ marker: n.entries[0]!.marker, content: text(n.entries[0]!.lines) }));
       flow.push({ block: { kind: "footnote", page: cited[0]!.page, items } });
@@ -125,7 +125,7 @@ function toBlock(element: Element, text: ToText): DraftBlock {
     default: {
       const own: BlockKind = kind;
       const dropWhole = own === "quote" || own === "equation" || own === "box";
-      return { ...base, kind: own, items: element.entries.map((e) => ({ marker: e.marker, content: text(e.lines, { dropWhole }) })) };
+      return { ...base, kind: own, items: element.entries.map((e) => ({ marker: e.marker, depth: e.depth, content: text(e.lines, { dropWhole }) })) };
     }
   }
 }

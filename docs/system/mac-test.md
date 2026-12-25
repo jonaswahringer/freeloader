@@ -20,6 +20,19 @@ Tested on 25 December 2026 on a Mac mini with Apple silicon and macOS 26.6. The 
    this test, and they are the biggest open risk.
 5. **Jonas tries it by hand:** see [below](#for-jonas-to-try).
 
+## What a real textbook showed
+
+Jonas opened a 500-page textbook made with LaTeX in the test app. The window and the
+import worked, but the text was badly parsed. The faults were in the shared importer, not in
+the Mac app, and the four test PDFs don't contain such pages.
+
+- **Fixed:** running heads and page numbers inside the text, chapters split into
+  "Chapter 1" and "Introduction", torn lists, broken accents, words from inside drawings,
+  a mixed-up table of contents, and footnotes from another chapter.
+- **Open: figures are missing and larger formulas fall apart.** The book format can't hold
+  pictures yet. Until it can, a book like this one isn't fully readable in Freeloader.
+- **Slow:** the book, 20 MB, takes about 14 s to open, on every start.
+
 ## What was to be proven
 
 | Point | Result | Evidence |
@@ -86,6 +99,7 @@ and without Claude. It does far more, so compare only the first rows.
 | Tidewater, 2.5 MB PDF | 1.2 s |
 | The other test PDFs | 0.3 to 0.8 s |
 | README of this repo | 0.01 s |
+| A 500-page textbook, 20 MB PDF | **14 s** |
 | One chapter of 750 kB | **4.8 s,** in Node 0.3 s |
 
 **Two known causes of slow imports.** Hermes runs JavaScript without a compiler, so
