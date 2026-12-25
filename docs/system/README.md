@@ -12,7 +12,7 @@ These docs describe how Freeloader behaves: what states it can be in, what moves
 | [claude-calls.md](claude-calls.md) | Claude callers, grounding, Define/Explain, notes, check-ins, latency | Draft 1 |
 | reading-session.md | Reader states: playback, landings, overlays, presentation mode | Parked (D-3) |
 | [redesign.md](redesign.md) | TypeScript core, MuPDF, Mac shell, AI relay, book format v1, migration | Draft 1; steps 0-3 are built, see [packages](../../packages/README.md) |
-| [boox-go-7.md](boox-go-7.md) | The Boox Go 7, Onyx's rules for e-ink, and what only the device can show | Not yet checked on a device |
+| [boox-go-7.md](boox-go-7.md) | The Boox Go 7, Onyx's rules for e-ink, and what only the device can show | First session on the device done |
 | [open-decisions.md](open-decisions.md) | The Mac shell and what its first test must prove; the license options | Shell decided; license waiting for Jonas |
 
 ## Method

@@ -1,12 +1,11 @@
-import { openBookFile, type MeasuredPiece, type Page } from "@freeloader/reader";
-import { chapterPieces, paginate } from "@freeloader/reader";
-import { utf8ToBytes } from "@noble/hashes/utils.js";
+import type { Chapter } from "@freeloader/core";
+import { chapterPieces, paginate, type MeasuredPiece, type Page } from "@freeloader/reader";
 import { registerRootComponent } from "expo";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
 import { ChapterMeasurer } from "../src/reading/ChapterMeasurer.tsx";
 import { PageView } from "../src/reading/PageView.tsx";
-import cases from "./cases.json";
+import { cases } from "./cases.ts";
 
 /**
  * A screen in place of the app: does every page come out as high as planned? If
@@ -14,16 +13,34 @@ import cases from "./cases.json";
  * be higher, and its last line would be cut off.
  */
 const HEIGHT = 720;
-const chapters = [15, 21, 36].flatMap((textSize) =>
-  cases.flatMap(({ path, text }) => openBookFile({ path, bytes: utf8ToBytes(text) }).chapters.map((chapter) => ({ path, textSize, chapter }))));
+interface Job {
+  path: string;
+  textSize: number;
+  chapter: Chapter;
+}
 
-function PageCheck() {
+async function allJobs(): Promise<Job[]> {
+  const jobs: Job[] = [];
+  for (const file of cases) {
+    const { chapters } = await file.open();
+    for (const textSize of [15, 21, 36]) for (const chapter of chapters) jobs.push({ path: file.path, textSize, chapter });
+  }
+  return jobs;
+}
+
+function Loader() {
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  useEffect(() => void allJobs().then(setJobs), []);
+  return jobs && <PageCheck jobs={jobs} />;
+}
+
+function PageCheck({ jobs }: { jobs: Job[] }) {
   const width = Math.floor(useWindowDimensions().width) - 56;
   const [index, setIndex] = useState(0);
   const [measured, setMeasured] = useState<MeasuredPiece[] | null>(null);
   const totals = useRef({ pages: 0, wrong: 0 });
   const left = useRef(0);
-  const job = chapters[index];
+  const job = jobs[index];
   if (!job) return <Text style={{ padding: 40, fontSize: 16 }}>{JSON.stringify(totals.current)}</Text>;
 
   const { path, textSize, chapter } = job;
@@ -40,7 +57,7 @@ function PageCheck() {
       console.log(`page-check WRONG ${path} at ${textSize}, "${chapter.title}", page ${page + 1}: ${height}, planned ${planned}`);
     }
     if (--left.current > 0) return;
-    if (index === chapters.length - 1) console.log(`page-check done: ${totals.current.pages} pages, ${totals.current.wrong} wrong`);
+    if (index === jobs.length - 1) console.log(`page-check done: ${totals.current.pages} pages, ${totals.current.wrong} wrong`);
     setMeasured(null);
     setIndex(index + 1);
   };
@@ -64,4 +81,4 @@ function plannedHeight(page: Page, measured: readonly MeasuredPiece[]): number {
   }, 0);
 }
 
-registerRootComponent(PageCheck);
+registerRootComponent(Loader);

@@ -1,6 +1,6 @@
 # Onyx Boox Go 7: the device and its rules
 
-Looked up on 25 December 2026. Nobody has run the app on a real Go 7 yet.
+Looked up on 25 December 2026. First tried on a real Go 7 the same day.
 
 ## The device
 
@@ -9,7 +9,7 @@ Looked up on 25 December 2026. Nobody has run the app on a real Go 7 yet.
 | Android | 13 | Built for Android 7 and later, tested on 13 |
 | Memory | 4 GB, 64 GB storage, microSD | A book is kept in memory as a whole |
 | Processor | 8 cores, 2 GHz; Onyx doesn't name the chip | The APK has 64-bit ARM code only |
-| Screen | 7", 1264 × 1680, 300 ppi, black and white (Carta 1300) | About 22 lines of text at the default size |
+| Screen | 7", 1264 × 1680, 300 ppi, black and white (Carta 1300) | About 19 lines of text at the default size |
 | Page buttons | Two on the side; they follow the rotation of the screen | See "Page buttons" |
 | Google Play | Yes | Not needed, the APK is installed directly |
 | Battery | 2300 mAh | |
@@ -73,12 +73,12 @@ how much fits on a page.
 
 ## Only the real device can show
 
-- [ ] **Ghosting:** does old text shine through after 10 to 20 turns? Which refresh mode is best?
-- [ ] **Page buttons:** do they turn pages with the setting on page turning, and on volume? Does the upper one go back?
+- [x] **Ghosting:** none noticed in the first session. Still open: after hours of reading, and which refresh mode is best
+- [x] **Page buttons:** they turn pages in the right direction
 - [ ] **Rotation:** do the buttons still match the direction when the device is turned over?
-- [ ] **Speed:** how long does a turn take, how long does a long chapter take to open?
-- [ ] **Text:** is the default size right? Are thin lines, italics and small notes sharp?
+- [x] **Speed:** page turns are good. Still open: long chapters, and converting a long PDF
+- [x] **Text:** the first default (21) was slightly small, now 24. Still open: thin lines, italics and small notes
 - [ ] **Bars:** does Onyx's own status or navigation bar cover part of the page?
-- [ ] **Files:** does Onyx's file picker offer `.json` and `.md` files?
+- [x] **Files:** a Markdown file could be picked and opened. Still open: PDF, and "Open with"
 - [ ] **Sleep:** is the page still there after waking up, and after days in standby?
 - [ ] **Battery:** how much does an hour of reading use?

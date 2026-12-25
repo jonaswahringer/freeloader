@@ -43,7 +43,7 @@ export class Library {
     // Written beside the old file first, so that a kill halfway leaves no broken book.
     const draft = new File(this.#books, `${book.id}.tmp`);
     draft.create({ overwrite: true });
-    draft.write(JSON.stringify(book));
+    await draft.write(JSON.stringify(book));
     await draft.move(this.#file(book.id), { overwrite: true });
     this.#db.runSync(
       `INSERT INTO books (id, title, author, opened_at) VALUES (?, ?, ?, ?)

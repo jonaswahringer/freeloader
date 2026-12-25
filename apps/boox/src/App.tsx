@@ -4,6 +4,7 @@ import { StatusBar, StyleSheet } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { Library } from "./library/library.ts";
 import { LibraryScreen } from "./library/LibraryScreen.tsx";
+import { useImport } from "./library/useImport.ts";
 import { ReaderScreen } from "./reading/ReaderScreen.tsx";
 import { WHITE } from "./ui/theme.ts";
 
@@ -35,13 +36,27 @@ export function App() {
     setScreen({ name: "library" });
   }, []);
 
+  const files = useImport(library, {
+    onStart: close,
+    onDone: (bookId) => setScreen(open(bookId)),
+  });
+
   return (
     <SafeAreaProvider style={styles.app}>
       <StatusBar hidden />
       <SafeAreaView style={styles.app}>
         {screen.name === "reader"
           ? <ReaderScreen book={screen.book} library={library} onClose={close} />
-          : <LibraryScreen library={library} problem={screen.problem} onOpen={(id) => setScreen(open(id))} />}
+          : <LibraryScreen
+              library={library}
+              message={files.message ?? screen.problem}
+              busy={files.busy}
+              onAdd={files.pick}
+              onOpen={(id) => {
+                files.dismiss();
+                setScreen(open(id));
+              }}
+            />}
       </SafeAreaView>
     </SafeAreaProvider>
   );

@@ -1,24 +1,35 @@
-import { registerRootComponent } from "expo";
-import { Text } from "react-native";
-import { openBookFile } from "@freeloader/reader";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-import cases from "./cases.json";
+import { registerRootComponent } from "expo";
+import { useEffect, useState } from "react";
+import { Text } from "react-native";
+import { cases } from "./cases.ts";
 
-/** A screen in place of the app: does the core give the same books in Hermes as in Node? */
-const lines = [`Hermes: ${"HermesInternal" in globalThis}`];
-for (const { path, text, expected } of cases) {
+/** A screen in place of the app: does the core give the same books on the device as in Node, PDFs included? */
+async function check({ path, open, expected }: (typeof cases)[number]): Promise<string> {
   const start = Date.now();
-  let outcome: string;
   try {
-    const book = openBookFile({ path, bytes: utf8ToBytes(text) });
+    const book = await open();
     const took = Date.now() - start;
-    outcome = `${bytesToHex(sha256(utf8ToBytes(JSON.stringify(book)))) === expected ? "same" : "DIFFERENT"} ${took} ms`;
+    return `${path}: ${bytesToHex(sha256(utf8ToBytes(JSON.stringify(book)))) === expected ? "same" : "DIFFERENT"}, ${took} ms`;
   } catch (error) {
-    outcome = `FAILED ${String(error)}`;
+    return `${path}: FAILED ${String(error)}`;
   }
-  lines.push(`${path}: ${outcome}`);
 }
-for (const line of lines) console.log(`hermes-check ${line}`);
 
-registerRootComponent(() => <Text style={{ padding: 40, fontSize: 16, color: "black", backgroundColor: "white" }}>{lines.join("\n")}</Text>);
+function HermesCheck() {
+  const [lines, setLines] = useState<string[]>([]);
+  useEffect(() => {
+    void (async () => {
+      for (const one of cases) {
+        const line = await check(one);
+        console.log(`hermes-check ${line}`);
+        setLines((old) => [...old, line]);
+      }
+      console.log(`hermes-check done, Hermes: ${"HermesInternal" in globalThis}`);
+    })();
+  }, []);
+  return <Text style={{ padding: 40, fontSize: 16 }}>{lines.join("\n")}</Text>;
+}
+
+registerRootComponent(HermesCheck);
