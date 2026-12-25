@@ -8,6 +8,8 @@ export type TextLine = Piece[];
 export interface Entry {
   marker?: string | undefined;
   lines: TextLine[];
+  /** Lists: how deep the entry is nested. Missing at the outer level. */
+  depth?: number;
   /** Table rows: the text of each cell. */
   cells?: TextLine[][];
 }

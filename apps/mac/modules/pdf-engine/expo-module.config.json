@@ -1,0 +1,1 @@
+{ "platforms": ["apple"], "apple": { "modules": ["PdfEngineModule"], "podspecPath": "macos/PdfEngine.podspec" } }

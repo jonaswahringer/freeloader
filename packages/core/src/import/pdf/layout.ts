@@ -1,4 +1,7 @@
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
+import { findFurniture } from "./furniture.ts";
+import { joinOverprints } from "./glyphs.ts";
+import { mostCommon } from "./statistics.ts";
 import { pieceText, piecesOf, type Piece } from "./text.ts";
 
 /** A piece of a row: a table cell, a list marker, or the whole line. */
@@ -59,7 +62,7 @@ export interface Layout {
 /** Turns pages into columns of rows, in reading order and without running heads. */
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
-  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)));
+  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
   const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
   const twoColumns = usesTwoColumns(pages, content, bodySize);
 
@@ -78,37 +81,6 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   });
   setEdges(columns, bodySize);
   return { metrics: { bodySize, ...measure(columns, bodySize), columns: twoColumns ? 2 : 1 }, columns };
-}
-
-/**
- * Running heads and page numbers, found by where they are: the same baseline in
- * the top or bottom margin of many pages, with text that repeats there once
- * numbers are ignored. Text that repeats anywhere else is content (P-01).
- */
-function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
-  const found = new Set<PdfLine>();
-  if (pages.length < 3) return found;
-  const slots = new Map<string, { page: number; line: PdfLine; key: string }[]>();
-  pages.forEach((page, p) => {
-    for (const line of page.lines) {
-      const y = line.runs[0]!.baseline;
-      const key = line.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim().replace(/\d+/g, "#").replace(/^[ivxlc]+$/i, "#");
-      // A bare page number is sometimes set close to the text.
-      const margin = page.height * (key === "#" ? 0.16 : 0.1);
-      if (y > margin && y < page.height - margin) continue;
-      const slot = `${y < page.height / 2 ? "top" : "bottom"}${Math.round(y / 2)}`;
-      slots.set(slot, [...(slots.get(slot) ?? []), { page: p, line, key }]);
-    }
-  });
-  for (const slot of slots.values()) {
-    const onPages = new Set(slot.map((s) => s.page)).size;
-    if (onPages < Math.max(3, pages.length * 0.25)) continue;
-    const counts = new Map<string, number>();
-    for (const s of slot) counts.set(s.key, (counts.get(s.key) ?? 0) + 1);
-    const repeated = slot.filter((s) => counts.get(s.key)! > 1).length;
-    if (repeated >= slot.length * 0.6) for (const s of slot) found.add(s.line);
-  }
-  return found;
 }
 
 function usesTwoColumns(pages: readonly PdfPage[], content: readonly (readonly PdfLine[])[], bodySize: number): boolean {
@@ -274,16 +246,4 @@ function measure(columns: readonly Column[], bodySize: number): { leading: numbe
   });
   const step = mostCommon(steps, (s) => s) ?? bodySize * 1.3;
   return { leading: step / bodySize, justified: full > total * 0.6 };
-}
-
-export function mostCommon<T, V>(items: readonly T[], value: (item: T) => V, weight: (item: T) => number = () => 1): V | undefined {
-  const counts = new Map<V, number>();
-  let best: V | undefined;
-  for (const item of items) {
-    const v = value(item);
-    const n = (counts.get(v) ?? 0) + weight(item);
-    counts.set(v, n);
-    if (best === undefined || n > counts.get(best)!) best = v;
-  }
-  return best;
 }

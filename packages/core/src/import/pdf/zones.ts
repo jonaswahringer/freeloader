@@ -1,4 +1,4 @@
-import { captionType } from "../caption.ts";
+import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 
@@ -25,6 +25,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   const claim = (i: number, zone: Zone) => { if (zones[i] === TEXT) zones[i] = zone; };
 
   markNotes(column, metrics, claim);
+  markFigures(column, metrics, claim);
   markPanels(rows, graphics, width, metrics, claim);
   markCode(rows, zones, metrics, claim);
   markCaptions(rows, zones, metrics, claim);
@@ -103,6 +104,35 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
     // Panels use their index as id, so negative ids are free.
     if (loose[i - 1] || loose[i + 1] || (isApart(rows[i - 1], row) && isApart(row, rows[i + 1]))) claim(i, { type: "code", id: -1 - start });
   });
+}
+
+/**
+ * A caption under a drawing, in the size of the text, and the words inside the
+ * drawing. Text above the drawing stays, however short its last line is. The
+ * drawing's white background isn't a panel.
+ */
+function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
+  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6;
+  rows.forEach((caption, i) => {
+    const above = rows[i - 1];
+    const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
+    if (!apart || caption.size < bodySize * 0.95 || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
+    const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
+    const top = topOfDrawing(graphics, floor, caption.top, bodySize);
+    if (top === undefined) return;
+    for (let n = i - 1; n >= 0 && rows[n]!.baseline > floor && rows[n]!.baseline - rows[n]!.size * 0.3 > top - bodySize * 0.5; n--) claim(n, { type: "figure" });
+    const zone: Zone = { type: "caption", of: "figure" };
+    claim(i, zone);
+    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2; n++) claim(n, zone);
+  });
+}
+
+/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
+function topOfDrawing(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): number | undefined {
+  const above = graphics.map((g) => g.box).filter((b) => b.y0 > floor && b.y1 < caption + bodySize).sort((a, b) => b.y1 - a.y1);
+  let top: number | undefined;
+  for (const box of above) if (box.y1 > (top ?? caption) - bodySize * (top === undefined ? 4 : 1)) top = Math.min(top ?? box.y0, box.y0);
+  return top;
 }
 
 function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {

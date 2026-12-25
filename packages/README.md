@@ -1,13 +1,13 @@
 # TypeScript packages
 
-The parts of the next Freeloader that both apps share. The first app is in
-[`apps/boox`](../apps/boox/README.md). Why they look like this
+The parts of the next Freeloader that both apps share. The apps are in
+[`apps/boox`](../apps/boox/README.md) and, as a test, [`apps/mac`](../apps/mac/README.md). Why they look like this
 is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
 | [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Node, no browser |
-| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node, Electron. The Boox has [its own](../apps/boox/modules/mupdf) |
+| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node. The Boox has [its own](../apps/boox/modules/mupdf), and so does [the Mac app](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Node, on the machine with the Claude login |
 | [`fidelity`](fidelity) | Scores PDF import against reviewed output | Node, for development |
@@ -46,8 +46,11 @@ structure stay in the core.
 ### Known limits of PDF import
 
 The four test PDFs match in full. They share one generator, though, so that is
-not a promise for every PDF. Three public PDFs were also tried by eye; these gaps remain:
+not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
+*Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
+Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
+- Figures aren't kept, only their captions. The book format has no pictures yet.
 - Formulas typeset by LaTeX, with fractions and roots, fall apart into short lines.
 - Headings in the body's size and weight aren't seen as headings.
 - Tables that span both columns of a two-column page are split.

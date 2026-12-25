@@ -1,0 +1,1 @@
+{ "platforms": ["apple"], "apple": { "modules": ["MacShellModule"], "podspecPath": "macos/MacShell.podspec" } }
