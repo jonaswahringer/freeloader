@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,24 +9,23 @@ const { getDefaultConfig, mergeConfig } = require("@react-native/metro-config");
 const app = dirname(fileURLToPath(import.meta.url));
 const repository = resolve(app, "../..");
 
-/**
- * The Boox app uses newer versions of these packages, and npm puts those in the
- * repository's root. Shared code has to get this app's copy, from this app's folder.
- */
-const OWN = /^(react|react-native-macos|scheduler|expo)(\/|$)/;
-/** Expo's packages share these. Their right versions sit inside this app's `expo`. */
-const EXPO_OWN = /^(expo-modules-core|expo-asset|expo-constants)(\/|$)/;
+/** The Boox app uses newer React Native and Expo versions. These names have to lead to this app's copies. */
+const FROM = [
+  // Expo and shared code say "react-native", and Babel puts "@babel/runtime" into every file.
+  { names: /^(react-native-macos|@babel\/runtime)(\/|$)/, file: resolve(app, "index.ts") },
+  // Expo's packages use these without declaring them. The right versions belong to this app's `expo`.
+  { names: /^(expo-modules-core|expo-asset|expo-constants)(\/|$)/, file: realpathSync(resolve(app, "node_modules/expo/package.json")) },
+];
 
 export default mergeConfig(getDefaultConfig(app), {
   watchFolders: [repository],
   resolver: {
     platforms: ["macos", "ios"],
     unstable_enablePackageExports: true,
-    nodeModulesPaths: [resolve(app, "node_modules"), resolve(repository, "node_modules")],
     resolveRequest(context, name, platform) {
       const target = name.replace(/^react-native(?=\/|$)/, "react-native-macos");
-      const from = OWN.test(target) ? "index.ts" : EXPO_OWN.test(target) ? "node_modules/expo/package.json" : null;
-      return context.resolveRequest(from ? { ...context, originModulePath: resolve(app, from) } : context, target, platform);
+      const from = FROM.find(({ names }) => names.test(target));
+      return context.resolveRequest(from ? { ...context, originModulePath: from.file } : context, target, platform);
     },
   },
 });

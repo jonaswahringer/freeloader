@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { mupdfEngine } from "@freeloader/pdf-mupdf";
 import { openFile } from "@freeloader/reader";
 
-/** Records what the core makes of real files in Node, for `hermes.tsx` to repeat on the device. */
+/** Records what the core makes of real files on the computer, for `hermes.tsx` to repeat on the device. */
 const root = new URL("../../../", import.meta.url);
 const HTML = `<!doctype html><title>Größe &amp; Maß</title><main><h1>Größe &amp; Maß</h1><p>Ein <b>fetter</b> <i>Satz</i>&nbsp;mit \u{1F4D6} und <a href="#n">Link</a>.</p>
 <h2 id="n">Liste</h2><ul><li>eins<ul><li>zwei</li></ul></li></ul><table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table><pre><code>if (x) {\n  y();\n}</code></pre></main>`;
