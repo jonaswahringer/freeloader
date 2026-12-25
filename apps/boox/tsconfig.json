@@ -7,7 +7,8 @@
     "moduleResolution": "bundler",
     "customConditions": ["react-native"],
     "jsx": "react-jsx",
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "allowArbitraryExtensions": true
   },
   "include": ["index.ts", "src", "modules", "device-check"], "exclude": ["device-check/write-cases.ts"]
 }

@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Builds the app for the Boox (64-bit ARM only) and signs it with a key that
-# stays on this computer. Needs JAVA_HOME and ANDROID_HOME.
+# stays on this computer. Needs JAVA_HOME and ANDROID_HOME,
+# and Node on the PATH, because Gradle calls `node` by name (see packages/README.md).
 set -euo pipefail
 app=${0:A:h:h}
 out=${1:-$app/out/freeloader.apk}
@@ -19,7 +20,7 @@ if [[ ! -f $keys/release.keystore ]]; then
 fi
 
 cd $app
-npx expo prebuild --platform android --no-install --clean
+bun --bun expo prebuild --platform android --no-install --clean
 (cd android && ./gradlew --no-daemon --console=plain :app:assembleRelease -PreactNativeArchitectures=arm64-v8a)
 
 mkdir -p ${out:h}

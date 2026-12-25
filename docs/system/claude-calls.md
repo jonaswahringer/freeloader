@@ -17,7 +17,7 @@ All calls start the local `claude` CLI headless, one new process per call, throu
 
 **The interactive features have never been used on this Mac mini.** The store has 0 threads, 0 notes, 0 check-in results and 0 quiz attempts, and the metrics log has no companion or grading calls. Day-to-day reading happens on the MacBook (D-7). Its `~/Library/Application Support/Freeloader/claude-metrics.jsonl` holds the real numbers for the features that matter most.
 
-**On the Boox** (D-5), none of this transport exists. The CLI can't run there. See system-map open question 1.
+**On the Boox** (D-5), none of this transport exists. The CLI can't run there. The [relay](../../packages/README.md#relay) is built for it, but the Boox app has no AI features yet.
 
 ## 2. Grounding: what the model sees
 

@@ -12,8 +12,8 @@ import { compare } from "../../../packages/fidelity/src/compare.ts";
 import { outlineOf, readExpected } from "../../../packages/fidelity/src/expected.ts";
 
 /**
- * `npm run check-import -w @freeloader/mac`: does the built app make the same books
- * as Node does, and as the reviewed output says? Also asks the relay, with its
+ * `bun run --cwd apps/mac check-import`: does the built app make the same books
+ * as the computer does, and as the reviewed output says? Also asks the relay, with its
  * stand-in for Claude, for one answer and cancels a second one.
  */
 const here = dirname(fileURLToPath(import.meta.url));
@@ -40,8 +40,8 @@ const run = (command: string, args: string[]) => {
   if (status !== 0) throw new Error(`${command} failed: ${stdout}${stderr}`);
 };
 const bundle = join(temporary, "main.jsbundle");
-run("node", ["node_modules/react-native-macos/scripts/bundle.js", "bundle", "--entry-file", "device-check/import-screen.tsx", "--platform", "macos", "--dev", "false", "--minify", "false",
-  "--bundle-output", bundle, "--config-cmd", "node node_modules/react-native-macos/cli.js config"]);
+run(process.execPath, ["node_modules/react-native-macos/scripts/bundle.js", "bundle", "--entry-file", "device-check/import-screen.tsx", "--platform", "macos", "--dev", "false", "--minify", "false",
+  "--bundle-output", bundle, "--config-cmd", `"${process.execPath}" node_modules/react-native-macos/cli.js config`]);
 run("macos/Pods/hermes-engine/destroot/bin/hermesc", ["-emit-binary", "-O", "-w", "-out", join(checker, "Contents/Resources/main.jsbundle"), bundle]);
 run("codesign", ["--force", "--deep", "--sign", "-", checker]);
 
@@ -61,7 +61,7 @@ if (report.failed) {
   failures++;
 } else {
   console.log(`Hermes: ${report.hermes}. WebAssembly: ${report.webAssembly}.\n`);
-  console.log("| File | Same as in Node | As reviewed | Time in the app |\n| --- | --- | --- | --- |");
+  console.log("| File | Same as on the computer | As reviewed | Time in the app |\n| --- | --- | --- | --- |");
   for (const file of files) {
     const name = basename(file);
     const made = JSON.parse(readFileSync(join(documents, "out", `${name}.json`), "utf8")) as Book;

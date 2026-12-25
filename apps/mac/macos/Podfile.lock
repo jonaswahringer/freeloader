@@ -2587,15 +2587,15 @@ DEPENDENCIES:
   - boost (from `../node_modules/react-native-macos/third-party-podspecs/boost.podspec`)
   - ChapterText (from `../modules/chapter-text/macos`)
   - DoubleConversion (from `../node_modules/react-native-macos/third-party-podspecs/DoubleConversion.podspec`)
-  - Expo (from `../node_modules/expo`)
-  - ExpoAsset (from `../node_modules/expo/node_modules/expo-asset/ios`)
-  - ExpoFileSystem (from `../node_modules/expo-file-system/ios`)
-  - ExpoFont (from `../node_modules/expo/node_modules/expo-font/ios`)
-  - ExpoKeepAwake (from `../node_modules/expo/node_modules/expo-keep-awake/ios`)
-  - "ExpoLogBox (from `../node_modules/expo/node_modules/@expo/log-box`)"
-  - ExpoModulesCore (from `../node_modules/expo/node_modules/expo-modules-core`)
-  - ExpoModulesJSI (from `../node_modules/expo/node_modules/expo-modules-core`)
-  - ExpoSQLite (from `../node_modules/expo-sqlite/ios`)
+  - "Expo (from `../../../node_modules/.bun/expo@55.0.32+208c917f6ca04ab3/node_modules/expo`)"
+  - "ExpoAsset (from `../../../node_modules/.bun/expo-asset@55.0.20+4d571a2ee6ff3ad0/node_modules/expo-asset/ios`)"
+  - "ExpoFileSystem (from `../../../node_modules/.bun/expo-file-system@55.0.26+208c917f6ca04ab3/node_modules/expo-file-system/ios`)"
+  - "ExpoFont (from `../../../node_modules/.bun/expo-font@55.0.8+4d571a2ee6ff3ad0/node_modules/expo-font/ios`)"
+  - "ExpoKeepAwake (from `../../../node_modules/.bun/expo-keep-awake@55.0.8+64ddb1576cb543cb/node_modules/expo-keep-awake/ios`)"
+  - "ExpoLogBox (from `../../../node_modules/.bun/@expo+log-box@55.0.13+4d571a2ee6ff3ad0/node_modules/@expo/log-box`)"
+  - "ExpoModulesCore (from `../../../node_modules/.bun/expo-modules-core@55.0.27+cf454b099cf495e2/node_modules/expo-modules-core`)"
+  - "ExpoModulesJSI (from `../../../node_modules/.bun/expo-modules-core@55.0.27+cf454b099cf495e2/node_modules/expo-modules-core`)"
+  - "ExpoSQLite (from `../../../node_modules/.bun/expo-sqlite@55.0.20+208c917f6ca04ab3/node_modules/expo-sqlite/ios`)"
   - fast_float (from `../node_modules/react-native-macos/third-party-podspecs/fast_float.podspec`)
   - FBLazyVector (from `../node_modules/react-native-macos/Libraries/FBLazyVector`)
   - fmt (from `../node_modules/react-native-macos/third-party-podspecs/fmt.podspec`)
@@ -2690,23 +2690,23 @@ EXTERNAL SOURCES:
   DoubleConversion:
     :podspec: "../node_modules/react-native-macos/third-party-podspecs/DoubleConversion.podspec"
   Expo:
-    :path: "../node_modules/expo"
+    :path: "../../../node_modules/.bun/expo@55.0.32+208c917f6ca04ab3/node_modules/expo"
   ExpoAsset:
-    :path: "../node_modules/expo/node_modules/expo-asset/ios"
+    :path: "../../../node_modules/.bun/expo-asset@55.0.20+4d571a2ee6ff3ad0/node_modules/expo-asset/ios"
   ExpoFileSystem:
-    :path: "../node_modules/expo-file-system/ios"
+    :path: "../../../node_modules/.bun/expo-file-system@55.0.26+208c917f6ca04ab3/node_modules/expo-file-system/ios"
   ExpoFont:
-    :path: "../node_modules/expo/node_modules/expo-font/ios"
+    :path: "../../../node_modules/.bun/expo-font@55.0.8+4d571a2ee6ff3ad0/node_modules/expo-font/ios"
   ExpoKeepAwake:
-    :path: "../node_modules/expo/node_modules/expo-keep-awake/ios"
+    :path: "../../../node_modules/.bun/expo-keep-awake@55.0.8+64ddb1576cb543cb/node_modules/expo-keep-awake/ios"
   ExpoLogBox:
-    :path: "../node_modules/expo/node_modules/@expo/log-box"
+    :path: "../../../node_modules/.bun/@expo+log-box@55.0.13+4d571a2ee6ff3ad0/node_modules/@expo/log-box"
   ExpoModulesCore:
-    :path: "../node_modules/expo/node_modules/expo-modules-core"
+    :path: "../../../node_modules/.bun/expo-modules-core@55.0.27+cf454b099cf495e2/node_modules/expo-modules-core"
   ExpoModulesJSI:
-    :path: "../node_modules/expo/node_modules/expo-modules-core"
+    :path: "../../../node_modules/.bun/expo-modules-core@55.0.27+cf454b099cf495e2/node_modules/expo-modules-core"
   ExpoSQLite:
-    :path: "../node_modules/expo-sqlite/ios"
+    :path: "../../../node_modules/.bun/expo-sqlite@55.0.20+208c917f6ca04ab3/node_modules/expo-sqlite/ios"
   fast_float:
     :podspec: "../node_modules/react-native-macos/third-party-podspecs/fast_float.podspec"
   FBLazyVector:
@@ -2884,9 +2884,9 @@ SPEC CHECKSUMS:
   FBLazyVector: b0681f6b13ef1222f8d3050dc88a51472dc81fd6
   fmt: 4cf0c5ec5864511c96d8d4bd7b03c3c69040af06
   glog: 2cf3e30a412574b50b1a29c4a3768cc840ab9ecf
-  hermes-engine: f37e1d6f1eb198649a60b3f17b6f685a6ac12470
+  hermes-engine: 8b10346711430e1619f638881b2a2c30ddf78fb4
   MacShell: 81970047d81fc9b7445fbf1db3f6ee3a7bc83af5
-  PdfEngine: ca7df3eadee0c35a60e9badad11d340009666761
+  PdfEngine: 323653dceae41194568642c79da14b6c5ca70a40
   RCT-Folly: 239ade45e818f69f53984f215571cbbd78c3c133
   RCTDeprecation: 69aace19c9b7ff1c8b32b50ccf5858727e9c8228
   RCTRequired: ef2c08a6b39e8d84c09f01fc399556845295d2ea
@@ -2956,7 +2956,7 @@ SPEC CHECKSUMS:
   React-utils: a09f4c3bc3a7af44d7ba28a9223d7a91eeb95def
   React-webperformancenativemodule: af52921aa05715c74e3f8fad0f998e5f4110fcbc
   ReactAppDependencyProvider: 681e20b0519b3b4e1ac33b004c3040aa55ac1b41
-  ReactCodegen: 6a8cae02b302dba088545bca53419b35aeba1b5c
+  ReactCodegen: 2e631d82541b7e7855f88f9354dd055093699ade
   ReactCommon: 3b42c1af02fae4359de3dba732fddf80d4e29309
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
   Yoga: 0c4a0190608d14f9a89b696f5e863c70fdbe6d4d

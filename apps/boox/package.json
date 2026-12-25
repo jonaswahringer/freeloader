@@ -7,8 +7,8 @@
   "scripts": {
     "start": "expo start",
     "apk": "scripts/build-apk.sh",
-    "device-cases": "node device-check/write-cases.ts",
-    "typecheck": "tsc"
+    "device-cases": "bun device-check/write-cases.ts",
+    "typecheck": "bun --bun tsc"
   },
   "dependencies": {
     "@freeloader/core": "*",

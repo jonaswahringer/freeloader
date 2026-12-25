@@ -1,6 +1,6 @@
 # PDF import against the reviewed expected output
 
-Written by `npm run score -- --write`. One part is a chapter, a heading or a block.
+Written by `bun run score --write`. One part is a chapter, a heading or a block.
 It counts as right only if kind, label, text and every inline style match.
 
 | PDF | Exactly right | Mismatches |

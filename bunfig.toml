@@ -1,0 +1,4 @@
+[install]
+# Every package gets exactly the versions it asks for. The Mac and the Boox app need
+# different versions of React, React Native and Expo.
+linker = "isolated"

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Text } from "react-native";
 import { cases } from "./cases.ts";
 
-/** A screen in place of the app: does the core give the same books on the device as in Node, PDFs included? */
+/** A screen in place of the app: does the core give the same books on the device as on the computer, PDFs included? */
 async function check({ path, open, expected }: (typeof cases)[number]): Promise<string> {
   const start = Date.now();
   try {
