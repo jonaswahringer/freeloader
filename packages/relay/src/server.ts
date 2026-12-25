@@ -31,6 +31,8 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   const hosts = new Set(["127.0.0.1", "localhost", "[::1]", ...(options.allowedHosts ?? [])]);
 
   const server = createServer((request, response) => {
+    // A browser names the page that asks. The apps are no browsers and send no origin.
+    if (!isOwnOrigin(request.headers.origin, hosts)) return reply(response, 403, { error: "unknown origin" });
     // A web page can reach loopback through a name it controls; the Host
     // header then gives it away.
     if (!hosts.has((request.headers.host ?? "").replace(/:\d+$/, "").toLowerCase())) return reply(response, 403, { error: "unknown host" });
@@ -62,9 +64,19 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   };
 }
 
+function isOwnOrigin(origin: string | undefined, hosts: ReadonlySet<string>): boolean {
+  if (origin === undefined) return true;
+  try { return hosts.has(new URL(origin).hostname); } catch { return false; } // "null" is a page without an origin
+}
+
 async function answer(request: IncomingMessage, response: ServerResponse, signal: AbortSignal, slots: Slots, options: RelayOptions): Promise<void> {
-  const body = await readBody(request).catch(() => undefined);
-  if (signal.aborted) return;
+  const body = await Promise.race([readBody(request).catch(() => undefined), aborted(signal)]);
+  if (signal.aborted) {
+    // Bun keeps a connection open that still waits for a body, also when the server closes.
+    request.destroy();
+    response.destroy();
+    return;
+  }
   if (body === undefined) return reply(response, 413, { type: "error", code: "invalid", message: "The question is too long." } satisfies AskEvent);
   const parsed = askRequestSchema.safeParse(body);
   if (!parsed.success) {
@@ -101,6 +113,11 @@ async function answer(request: IncomingMessage, response: ServerResponse, signal
 function reply(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(body));
+}
+
+/** So that nobody waits for the rest of a question whose sender is slow or gone. */
+function aborted(signal: AbortSignal): Promise<undefined> {
+  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
 }
 
 /** Undefined when it is not JSON; throws when it is too long. */
