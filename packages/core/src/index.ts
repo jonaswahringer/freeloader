@@ -4,7 +4,7 @@ export { blockText } from "./format/draft.ts";
 export { resolveAnchor, type Anchor, type ResolvedAnchor } from "./format/anchor.ts";
 export { ImportError, type ImportErrorCode } from "./import/errors.ts";
 export { IMPORTER_VERSION } from "./import/version.ts";
-export type { SourceFile } from "./import/text/source.ts";
+export { decodeText, type SourceFile } from "./import/text/source.ts";
 export { importMarkdownFile, importMarkdownFolder, type MarkdownOptions } from "./import/markdown/import-markdown.ts";
 export { importHtml, type HtmlOptions, type HtmlPage } from "./import/html/import-html.ts";
 export { readSiteIndex, type SiteVolume } from "./import/html/site-index.ts";

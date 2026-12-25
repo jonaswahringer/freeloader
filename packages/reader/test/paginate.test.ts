@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chapterPieces, paginate, type MeasuredPiece, type Piece } from "../src/index.ts";
+import { layOut, markdownBook, words } from "./helpers.ts";
+
+const piece = (over: Partial<Piece> = {}): Piece => ({
+  role: "paragraph", text: "", spans: [], depth: 0, startsBlock: true, keepWithNext: false, ...over,
+});
+const lines = (count: number, spaceBefore = 0): MeasuredPiece => ({
+  lines: Array.from({ length: count }, (_, i) => ({ end: (i + 1) * 10, height: 10 })), spaceBefore,
+});
+/** Pages as "piece:firstLine-lastLine". */
+const shape = (pieces: Piece[], measured: MeasuredPiece[], height: number) =>
+  paginate(pieces, measured, height).map((p) => p.slices.map((s) => `${s.piece}:${s.start / 10 + 1}-${s.end / 10}`).join(" "));
+
+test("every character is on exactly one page, in order, at any size", () => {
+  const book = markdownBook(`# One\n\n${words(300)}\n\n## Part\n\n- ${words(40)}\n- ${words(3)}\n\n${words(500)}`);
+  for (const [columns, height] of [[20, 95], [33, 200], [60, 41], [15, 10], [15, 3]] as const) {
+    const { pieces, pages } = layOut(book, 0, columns, height);
+    const seen = pieces.map(() => "");
+    for (const slice of pages.flatMap((p) => p.slices)) seen[slice.piece] += pieces[slice.piece]!.text.slice(slice.start, slice.end);
+    assert.deepEqual(seen, pieces.map((p) => p.text));
+    assert.ok(pages.every((p) => p.slices.length > 0));
+  }
+});
+
+test("no page is higher than the screen", () => {
+  const { pieces, pages } = layOut(markdownBook(`# One\n\n${words(90)}\n\n${words(70)}\n\n${words(110)}`), 0, 20, 95);
+  assert.ok(pages.length > 3);
+  for (const page of pages) {
+    const text = page.slices.map((s) => ({ s, chars: pieces[s.piece]!.text.slice(s.start, s.end) }));
+    // Words here are at least 5 characters, so a line of 20 holds at least 13.
+    const atLeast = text.reduce((sum, { s, chars }) => sum + s.spaceBefore + Math.ceil(chars.length / 21) * 10, 0);
+    assert.ok(atLeast <= 95, `${atLeast}`);
+  }
+});
+
+test("space above a piece counts, but not at the top of a page", () => {
+  assert.deepEqual(shape([piece(), piece()], [lines(2, 5), lines(2, 5)], 45), ["0:1-2 1:1-2"]);
+  assert.deepEqual(shape([piece(), piece()], [lines(2, 5), lines(2, 5)], 44), ["0:1-2", "1:1-2"]);
+});
+
+test("a title moves to the next page with its text", () => {
+  const title = piece({ role: "heading", keepWithNext: true });
+  assert.deepEqual(shape([piece(), title, title, piece()], [lines(4), lines(1), lines(1), lines(4)], 65), ["0:1-4", "1:1-1 2:1-1 3:1-4"]);
+});
+
+test("a paragraph leaves two lines on both sides of a break", () => {
+  assert.deepEqual(shape([piece(), piece()], [lines(4), lines(6)], 50), ["0:1-4", "1:1-4", "1:5-6"]);
+  assert.deepEqual(shape([piece()], [lines(6)], 50), ["0:1-4", "0:5-6"]);
+  assert.deepEqual(shape([piece(), piece()], [lines(3), lines(3)], 50), ["0:1-3", "1:1-3"]);
+});
+
+test("a line higher than the page still gets a page", () => {
+  assert.deepEqual(shape([piece(), piece(), piece()], [lines(1), { lines: [{ end: 10, height: 99 }], spaceBefore: 0 }, lines(1)], 50), ["0:1-1", "1:1-1", "2:1-1"]);
+});
+
+test("narrow tables keep their columns, wide ones become one cell per line without moving offsets", () => {
+  const table = (columns: number) => `# T\n\n|${"a|".repeat(columns)}\n|${"-|".repeat(columns)}\n|${"b|".repeat(columns)}`;
+  const [, header, row] = chapterPieces(markdownBook(table(3)).chapters[0]!);
+  assert.equal(header!.cells!.length, 3);
+  assert.equal(header!.keepWithNext, true);
+  assert.equal(row!.keepWithNext, false);
+  const [, wide] = chapterPieces(markdownBook(table(6)).chapters[0]!);
+  assert.equal(wide!.cells, undefined);
+  assert.equal(wide!.text, "a\na\na\na\na\na");
+});
