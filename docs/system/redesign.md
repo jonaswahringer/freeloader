@@ -46,7 +46,7 @@ You know both. Research and the shape of the app point to TypeScript.
 |---|---|---|
 | Runs inside the RN app | Yes, natively in Hermes | Only through `gomobile bind` → Kotlin/Swift wrapper → Expo module |
 | Runs on the Mac and the Mac mini | Yes, same package in Node or Electron | Yes |
-| PDF via MuPDF | Official mupdf.js (WASM) on Mac; MuPDF Java on Android | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://gh.ali360.cloudns.ch/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
+| PDF via MuPDF | Official mupdf.js (WASM) on Mac; MuPDF Java on Android | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://github.com/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
 | Passing data to the UI | Plain objects, no bridge | JSON or `[]byte` serialised twice: Go → native → JS |
 | Markdown / HTML parsing | remark/unified, parse5: mature, and their trees map to our block types | goldmark, x/net/html: good, smaller |
 | Debugging | One stack, one debugger | Two stacks across an FFI |
@@ -63,7 +63,7 @@ You know both. Research and the shape of the app point to TypeScript.
 | PDFium | Yes | Yes | Prebuilt binaries | Prebuilt binaries | Same native-glue cost as MuPDF, with no JS build |
 | PDFKit (today) | Yes | Needs our own font-dictionary scan | No | Yes | Being replaced (D-6) |
 
-Researched: [MuPDF Java StructuredText and Font](https://gh.ali360.cloudns.ch/ArtifexSoftware/mupdf/tree/master/platform/java/src/com/artifex/mupdf/fitz), [mupdf.js FAQ](https://mupdfjs.readthedocs.io/en/latest/faq/index.html), [stext options](https://mupdf.readthedocs.io/en/1.28.0/reference/common/stext-options.html).
+Researched: [MuPDF Java StructuredText and Font](https://github.com/ArtifexSoftware/mupdf/tree/master/platform/java/src/com/artifex/mupdf/fitz), [mupdf.js FAQ](https://mupdfjs.readthedocs.io/en/latest/faq/index.html), [stext options](https://mupdf.readthedocs.io/en/1.28.0/reference/common/stext-options.html).
 
 **The port.** The core asks for one thing: *"give me this page as lines, each with a box, a size and style flags"*. Each platform answers with the engine it has. Grouping characters into lines happens on the native side, so a 500-page book doesn't send millions of character boxes across.
 
@@ -164,7 +164,7 @@ The book model becomes the contract between the core, the apps and the relay. Ch
 
 ## 8. Boox constraints that shape the UI
 
-Onyx's own guidance (Researched: [OnyxAndroidDemo e-ink guide](https://gh.ali360.cloudns.ch/onyx-intl/OnyxAndroidDemo)) asks for greyscale, no transparency, **paged rather than scrolled** content, little or no animation, and large touch targets. A refresh-control SDK (`EpdController`) exists and would need a small Kotlin module.
+Onyx's own guidance (Researched: [OnyxAndroidDemo e-ink guide](https://github.com/onyx-intl/OnyxAndroidDemo)) asks for greyscale, no transparency, **paged rather than scrolled** content, little or no animation, and large touch targets. A refresh-control SDK (`EpdController`) exists and would need a small Kotlin module.
 
 This conflicts directly with today's reader: infinite scroll, a sweeping amber cursor, a magnifier and spring glides. **When playback is redesigned, the Boox is the harder target and should lead.** On the Mac the same design can add motion.
 
