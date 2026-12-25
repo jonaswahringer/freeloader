@@ -1,4 +1,3 @@
-import { contentHash } from "./hash.ts";
 import { IdMaker } from "./ids.ts";
 import type { RichText } from "./rich-text.ts";
 import { FORMAT_VERSION, type Block, type BlockKind, type Book, type BookSource, type Chapter, type Diagnostic, type Item, type Section, type Span } from "./schema.ts";
@@ -36,7 +35,7 @@ export interface DraftChapter {
 export interface BookDraft {
   title: string;
   author?: string | undefined;
-  source: { format: BookSource["format"]; name?: string | undefined; content: Parameters<typeof contentHash>[0] };
+  source: { format: BookSource["format"]; name?: string | undefined; contentHash: string };
   importer: Book["importer"];
   chapters: DraftChapter[];
   diagnostics: Diagnostic[];
@@ -57,7 +56,7 @@ export function blockText(block: Pick<Block, "items">): string {
 /** Turns a draft into a finished book: ids, content hash, resolved links, no empty parts. */
 export function finishBook(draft: BookDraft): Book {
   const ids = new IdMaker();
-  const hash = contentHash(draft.source.content);
+  const hash = draft.source.contentHash;
   const anchors = new Map<string, string>();
   const name = (names: readonly string[] | undefined, id: string) => {
     for (const n of names ?? []) if (!anchors.has(n)) anchors.set(n, id);

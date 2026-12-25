@@ -1,4 +1,5 @@
 import { finishBook, type BookDraft, type DraftBlock, type DraftItem } from "../../format/draft.ts";
+import { contentHash } from "../../format/hash.ts";
 import { EMPTY, plain, type RichText } from "../../format/rich-text.ts";
 import type { BlockKind, Book, Diagnostic } from "../../format/schema.ts";
 import { splitCaptionLabel } from "../caption.ts";
@@ -6,7 +7,7 @@ import { ImportError } from "../errors.ts";
 import { IMPORTER_VERSION } from "../version.ts";
 import { buildChapters, tierOf, type Flow } from "./chapters.ts";
 import type { Element, TextLine } from "./elements.ts";
-import type { PdfEngine, PdfPage } from "./engine.ts";
+import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
 import { citedIn, linkNotes } from "./notes.ts";
 import { readColumn } from "./read-column.ts";
@@ -21,9 +22,17 @@ export interface PdfOptions {
 }
 
 export async function importPdf(bytes: Uint8Array, engine: PdfEngine, options: PdfOptions = {}): Promise<Book> {
-  // An engine may take over the memory it is given, so the hash needs its own copy.
-  const content = bytes.slice();
-  const document = await engine.open(bytes);
+  // An engine may take over the memory it is given, so the hash comes first.
+  const hash = contentHash(bytes);
+  return importPdfDocument(await engine.open(bytes), hash, options);
+}
+
+/**
+ * For an engine that opens files itself, so that a large PDF never has to be in
+ * memory here. `hash` is what `contentHash` gives for the file: `sha256:` and the
+ * SHA-256 in lower-case hex. Closes the document.
+ */
+export async function importPdfDocument(document: PdfDocument, hash: string, options: PdfOptions = {}): Promise<Book> {
   const pages: PdfPage[] = [];
   try {
     for (let i = 0; i < document.pageCount; i++) {
@@ -36,7 +45,7 @@ export async function importPdf(bytes: Uint8Array, engine: PdfEngine, options: P
   const letters = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.runs.reduce((k, r) => k + r.text.trim().length, 0), 0), 0);
   if (letters < pages.length * 10) throw new ImportError("no-text", "This PDF has no text, only pictures of pages. It needs text recognition (OCR) first.");
 
-  const source = { format: "pdf" as const, name: options.name, content };
+  const source = { format: "pdf" as const, name: options.name, contentHash: hash };
   return finishBook(structure(pages, { title: document.title, author: document.author, source }));
 }
 
