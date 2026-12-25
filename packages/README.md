@@ -26,6 +26,15 @@ bun run convert ~/book.pdf    # writes book.json next to it
 bun run schema   # after a change to the book format
 ```
 
+### Tests
+
+`bun run check` is the one command for everything. `bun test packages/relay` runs one part, and
+`bun test --coverage` shows what the tests reach.
+
+Some tests make up books, pages and damaged files at random. They use fixed seeds, so every
+run is the same, and a failure names its seed. `DAMAGED_PDFS=200 bun test packages/pdf-mupdf`
+searches longer than usual. The relay's tests use a made-up `claude` and no network.
+
 ### Where Bun runs, and where not
 
 Bun installs the packages, and runs the scripts, the tests and the relay. **The apps don't
@@ -99,6 +108,8 @@ as server-sent events. `GET /health` says whether Claude is installed and how bu
 - **Reach:** it listens on `127.0.0.1` only and has no login. Whatever makes it
   reachable from other devices has to control who gets in. That name also has to be
   listed in `FREELOADER_RELAY_HOSTS`.
+- **Web pages** from elsewhere are refused by the `Origin` and `Host` their browser sends.
+- **Stopping it** with Ctrl-C, SIGTERM or by closing the terminal ends its Claude processes too.
 - **Billing:** it uses the Claude login of the account it runs under, and removes API
   keys from the environment so that nothing is billed to the API.
 - **Privacy:** it logs priority, model, outcome and time, never the question.
