@@ -18,6 +18,8 @@ const BLOCKS = new Set([
   "figure", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "html", "li", "main", "ol", "p", "pre", "section",
   "summary", "table", "ul",
 ]);
+/** Inside a line of text these begin a new word. */
+const SEPARATE = new Set([...BLOCKS, "tr", "td", "th"]);
 const STYLES: Record<string, "strong" | "emphasis" | "code" | "superscript" | "subscript"> = {
   b: "strong", strong: "strong", em: "emphasis", i: "emphasis", cite: "emphasis", dfn: "emphasis", var: "emphasis",
   code: "code", kbd: "code", samp: "code", tt: "code", sup: "superscript", sub: "subscript",
@@ -79,7 +81,7 @@ class Reader {
   readonly tokens: Token[] = [];
   readonly #base: string;
   /** Inline content waiting for the block boundary that ends its paragraph. */
-  #run: RichText = EMPTY;
+  #run: RichText[] = [];
   /** Ids seen since the last block: they name whatever comes next. */
   #anchors: string[] = [];
   /** Images found inside a paragraph, list or table. They follow it. */
@@ -99,7 +101,7 @@ class Reader {
 
   node(node: Node): void {
     if (node.nodeName === "#text") {
-      this.#run = concat(this.#run, plain((node as T.TextNode).value));
+      this.#run.push(plain((node as T.TextNode).value));
     } else if (isElement(node) && !isIgnored(node)) {
       if (BLOCKS.has(node.tagName) || find(node, (e) => BLOCKS.has(e.tagName))) {
         this.flush();
@@ -109,14 +111,13 @@ class Reader {
       } else if (node.tagName === "img") {
         this.#image(node);
       } else {
-        this.#run = concat(this.#run, this.#inline(node));
+        this.#run.push(this.#inline(node));
       }
     }
   }
 
   flush(): void {
-    const content = collapseWhitespace(this.#run);
-    this.#run = EMPTY;
+    const content = collapseWhitespace(concat(...this.#run.splice(0)));
     if (content.text) this.#push({ kind: "paragraph", items: [{ content }] });
     for (const image of this.#images.splice(0)) this.#push(image);
   }
@@ -219,15 +220,9 @@ class Reader {
       items = [];
     };
     const walk = (list: Element, depth: number) => {
-      let number = Number(attribute(list, "start") ?? 1) || 1;
-      for (const child of childrenOf(list)) {
-        if (!isElement(child)) continue;
-        // Old pages nest a list directly in the list instead of in an item.
-        if (child.tagName === "ul" || child.tagName === "ol") { walk(child, depth + 1); continue; }
-        if (child.tagName !== "li") continue;
-        const value = Number(attribute(child, "value"));
-        if (value) number = value;
-        let marker: string | undefined = list.tagName === "ol" ? `${number++}.` : "•";
+      let number = wholeNumber(attribute(list, "start")) ?? 1;
+      const entry = (nodes: readonly Node[], printed: string | undefined) => {
+        let marker = printed;
         const place = depth > 0 ? { depth } : {};
         const add = (content: RichText) => {
           items.push({ content, marker, ...place });
@@ -247,10 +242,31 @@ class Reader {
           else if (BLOCKS.has(node.tagName) || find(node, (e) => BLOCKS.has(e.tagName))) { endLine(); this.#name(node); childrenOf(node).forEach(read); endLine(); }
           else line = concat(line, this.#inline(node));
         };
-        this.#name(child);
-        childrenOf(child).forEach(read);
+        nodes.forEach(read);
         endLine();
-      }
+      };
+      const visit = (nodes: readonly Node[]) => {
+        // What stands between the entries, against the rules. It goes on from the entry before.
+        let loose: Node[] = [];
+        const endLoose = () => entry(loose.splice(0), undefined);
+        for (const child of nodes) {
+          const tag = isElement(child) ? child.tagName : undefined;
+          if (!isElement(child) || (tag !== "li" && tag !== "ul" && tag !== "ol" && !find(child, (e) => e.tagName === "li"))) {
+            loose.push(child);
+            continue;
+          }
+          endLoose();
+          if (isIgnored(child)) continue;
+          // Old pages nest a list directly in the list instead of in an item.
+          if (tag === "ul" || tag === "ol") { walk(child, depth + 1); continue; }
+          this.#name(child);
+          if (tag !== "li") { visit(childrenOf(child)); continue; }
+          number = wholeNumber(attribute(child, "value")) ?? number;
+          entry(childrenOf(child), list.tagName === "ol" ? `${number++}.` : "•");
+        }
+        endLoose();
+      };
+      visit(childrenOf(list));
     };
     walk(root, 0);
     close();
@@ -259,15 +275,25 @@ class Reader {
   /** A definition reads as a paragraph that opens with its term in bold. */
   #definitions(e: Element): void {
     let term = EMPTY;
+    const endTerm = () => {
+      if (term.text) this.#push({ kind: "paragraph", items: [{ content: term }] });
+      term = EMPTY;
+    };
     const visit = (node: Node) => {
       for (const child of childrenOf(node)) {
-        if (!isElement(child)) continue;
-        if (child.tagName === "div") visit(child);
-        else if (child.tagName === "dt") {
+        const tag = isElement(child) ? child.tagName : undefined;
+        if (!isElement(child) || (tag !== "div" && tag !== "dt" && tag !== "dd")) {
+          if (rawText(child).trim()) endTerm();
+          this.node(child);
+          continue;
+        }
+        this.flush();
+        if (tag === "div") visit(child);
+        else if (tag === "dt") {
           this.#name(child);
           const next = mark(collapseWhitespace(this.#inlineChildren(child)), { type: "strong" });
           term = term.text ? concat(term, plain(", "), next) : next;
-        } else if (child.tagName === "dd") {
+        } else {
           const before = this.tokens.length;
           this.#name(child);
           this.children(child);
@@ -283,7 +309,8 @@ class Reader {
       }
     };
     visit(e);
-    if (term.text) this.#push({ kind: "paragraph", items: [{ content: term }] });
+    this.flush();
+    endTerm();
   }
 
   #code(e: Element): void {
@@ -295,7 +322,7 @@ class Reader {
   }
 
   #table(e: Element): void {
-    const rows: { cells: RichText[]; header: boolean }[] = [];
+    const found: { cells: Element[]; header: boolean }[] = [];
     const visit = (node: Node, inHead: boolean) => {
       for (const child of childrenOf(node)) {
         if (!isElement(child)) continue;
@@ -304,16 +331,20 @@ class Reader {
           if (content.text) this.#push({ kind: "caption", label, items: [{ content }] });
         } else if (child.tagName === "tr") {
           const cells = childrenOf(child).filter((c): c is Element => isElement(c) && (c.tagName === "td" || c.tagName === "th"));
-          if (cells.length > 0) rows.push({ cells: cells.map((c) => this.#text(c)), header: inHead || cells.every((c) => c.tagName === "th") });
+          if (cells.length > 0) found.push({ cells, header: inHead || cells.every((c) => c.tagName === "th") });
         } else visit(child, inHead || child.tagName === "thead");
       }
     };
     visit(e, false);
     // A table with one column holds layout, not data.
-    if (rows.length > 0 && rows.every((r) => r.cells.length === 1)) {
-      for (const r of rows) if (r.cells[0]!.text) this.#push({ kind: "paragraph", items: [{ content: r.cells[0]! }] });
+    if (found.every((r) => r.cells.length === 1)) {
+      for (const r of found) {
+        this.children(r.cells[0]!);
+        this.flush();
+      }
       return;
     }
+    const rows = found.map((r) => ({ cells: r.cells.map((c) => this.#text(c)), header: r.header }));
     const kept = rows.filter((r) => r.cells.some((c) => c.text));
     if (kept.length === 0) return;
     const firstBody = kept.findIndex((r) => !r.header);
@@ -327,7 +358,7 @@ class Reader {
   #image(e: Element): void {
     if (this.#captioned || this.#showImage(e)) return;
     const alt = (attribute(e, "alt") ?? "").trim();
-    if (!alt || collapseWhitespace(this.#run).text) return;
+    if (!alt || this.#run.some(({ text }) => text.trim())) return;
     const { label, content } = splitCaptionLabel(plain(alt));
     this.#push({ kind: "caption", label, items: [{ content: collapseWhitespace(content) }] });
   }
@@ -352,7 +383,7 @@ class Reader {
   #inlineChildren(e: Node): RichText {
     return concat(...childrenOf(e).map((c) => {
       const inner = this.#inline(c);
-      return isElement(c) && BLOCKS.has(c.tagName) ? concat(plain(" "), inner, plain(" ")) : inner;
+      return isElement(c) && SEPARATE.has(c.tagName) ? concat(plain(" "), inner, plain(" ")) : inner;
     }));
   }
 
@@ -368,6 +399,10 @@ class Reader {
     const href = node.tagName === "a" ? attribute(node, "href")?.trim() : undefined;
     return href ? markInside(inner, linkMark(this.#base, href)) : inner;
   }
+}
+
+function wholeNumber(text: string | undefined): number | undefined {
+  return text !== undefined && /^\s*-?\d{1,9}\s*$/.test(text) ? Number(text) : undefined;
 }
 
 /** Marks the text but not the spaces around it. */

@@ -66,12 +66,20 @@ function requireText(chapters: readonly DraftChapter[], message: string): void {
   if (!chapters.some((c) => c.sections.some((s) => s.blocks.length > 0))) throw new ImportError("empty", message);
 }
 
+/**
+ * YAML between two lines of dashes. It opens with a name or a comment; anything else
+ * is text between two lines drawn across the page.
+ */
+const FRONT_MATTER = /^---[ \t]*\n((?:[ \t]*\n)*(?:#|["']?[\w-]+["']?[ \t]*:(?:\s)).*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/s;
+
 function read(file: SourceFile, findImage: FindImage): Document {
   const text = decodeText(file);
-  const front = /^---[ \t]*\n(.*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/s.exec(text);
+  const front = FRONT_MATTER.exec(text);
   const field = (name: string): string | undefined => {
     const value = new RegExp(`^${name}:[ \\t]*(.+)$`, "im").exec(front?.[1] ?? "")?.[1]?.trim();
-    return value?.replace(/^(["'])(.*)\1$/, "$2") || undefined;
+    // After ">" or "|" the value stands on the lines below, which is more YAML than is read here.
+    if (value === undefined || /^[>|][+-]?\d?[+-]?$/.test(value)) return undefined;
+    return value.replace(/^(["'])(.*)\1$/, "$2") || undefined;
   };
   return {
     path: file.path,
