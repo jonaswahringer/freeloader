@@ -102,13 +102,16 @@ test("what the process started dies with it", async () => {
 });
 
 test("a reader's question overtakes background work that waits", async () => {
-  const free = [await hang("hang background", "background"), await hang("hang reader")];
+  const freeBackground = await hang("hang background", "background");
+  const freeReader = await hang("hang reader");
   const background = all({ prompt: "later: wiki", priority: "background" });
   await until(async () => (await health()).waiting === 1, "background waits");
   const reader = all({ prompt: "sooner: define" });
   await until(async () => (await health()).waiting === 2, "both wait");
-  for (const disconnect of free) disconnect();
+  // One place at a time, so the order in which processes start is the queue's.
+  freeReader();
   assert.equal((await reader)[0]!.type, "queued");
+  freeBackground();
   await background;
   const order = calls().filter((c) => c.what === "start" && /^(later|sooner)/.test(c.prompt)).map((c) => c.prompt);
   assert.deepEqual(order, ["sooner: define", "later: wiki"]);
