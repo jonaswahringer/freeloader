@@ -2,6 +2,7 @@ import type { Book } from "@freeloader/core";
 import type { ReadingPosition } from "@freeloader/reader";
 import { Directory, File, Paths } from "expo-file-system";
 import { openDatabaseSync, type SQLiteDatabase } from "expo-sqlite";
+import { PictureStore, type PictureIndex, type StoredPictures } from "./picture-store.ts";
 
 export interface LibraryEntry {
   id: string;
@@ -9,13 +10,24 @@ export interface LibraryEntry {
   author: string | null;
 }
 
+/** What the JSON file holds. A book from before there were pictures has no index. */
+type StoredBook = Omit<Book, "pictures"> & { pictures?: PictureIndex };
+
+/** A book without its pictures, and where those are. */
+export interface LibraryBook {
+  book: Book;
+  pictures: StoredPictures;
+}
+
 /**
  * The books on this device. A book is a JSON file named by its id, which comes
- * from its content; everything that changes while reading is in the database.
+ * from its content, and its pictures lie beside it; everything that changes while
+ * reading is in the database.
  */
 export class Library {
   readonly #db: SQLiteDatabase;
   readonly #books = new Directory(Paths.document, "books");
+  readonly #pictures = new PictureStore(this.#books);
 
   constructor() {
     this.#books.create({ intermediates: true, idempotent: true });
@@ -40,11 +52,14 @@ export class Library {
 
   /** Adding a book again replaces its text and keeps the reading position. */
   async add(book: Book): Promise<void> {
+    const pictures = await this.#pictures.write(book.id, book.pictures ?? {});
+    const stored: StoredBook = { ...book, pictures };
     // Written beside the old file first, so that a kill halfway leaves no broken book.
     const draft = new File(this.#books, `${book.id}.tmp`);
     draft.create({ overwrite: true });
-    await draft.write(JSON.stringify(book));
+    await draft.write(JSON.stringify(stored));
     await draft.move(this.#file(book.id), { overwrite: true });
+    this.#pictures.keepOnly(book.id, pictures);
     this.#db.runSync(
       `INSERT INTO books (id, title, author, opened_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET title = excluded.title, author = excluded.author`,
@@ -53,8 +68,9 @@ export class Library {
   }
 
   /** The file was checked when the book was added. */
-  load(id: string): Book {
-    return JSON.parse(this.#file(id).textSync()) as Book;
+  load(id: string): LibraryBook {
+    const { pictures = {}, ...book } = JSON.parse(this.#file(id).textSync()) as StoredBook;
+    return { book, pictures: this.#pictures.locate(id, pictures) };
   }
 
   position(id: string): ReadingPosition | null {

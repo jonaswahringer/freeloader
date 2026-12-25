@@ -46,6 +46,7 @@ export function pieceStyle(piece: Piece, size: number): PieceStyle {
     case "verse": return set(1, 1.45, 0.65, {}, 1.2);
     case "equation": return set(1, 1.45, 0.65, {}, 1.2);
     case "code": return { ...set(0.8, 1.4, 0.8, { fontFamily: MONO }), ...(piece.startsBlock ? {} : { spaceBefore: 0 }) };
+    case "picture": return set(1, 1.45, 0.9);
     case "caption": return set(0.85, 1.4, 0.5, { fontStyle: "italic" });
     case "table": return set(0.85, 1.35, 0.8, piece.header ? bold : {});
     case "footnote": return set(0.8, 1.4, 0.6, {}, 1.4);

@@ -1,7 +1,7 @@
 # Freeloader for the Boox
 
 An Android reader for e-ink: pages without animation, turned by tap or page button.
-It opens PDF, Markdown and HTML files and books in [format v1](../../docs/book-format.md), and
+It opens PDF, Markdown and HTML files and books in [format v2](../../docs/book-format.md), and
 goes back to the same words after a restart or a change of text size. There are no AI features yet.
 
 - **Install it:** [INSTALL.md](INSTALL.md)
@@ -22,6 +22,11 @@ apps/boox/modules  page-keys: passes on the device's buttons          ← Kotlin
 2. `ChapterMeasurer` sets them off screen and reports where Android breaks the lines.
 3. `paginate` fills pages with those lines. `PageView` draws one page.
 4. The next and previous chapters are laid out ahead.
+
+**Pictures** are files of their own beside the book, because a textbook has tens of megabytes of
+them. `PictureView` draws them, vector or not, with `expo-image`. They grow with the text and fill
+at most four fifths of a page. Images that lie beside a Markdown or HTML file aren't found on
+Android, which hands the app only the one file.
 
 **PDFs** are read on the device by MuPDF for Android, the same library as on the computer. It only
 reports what is on a page; the core turns that into a book, so both give the same result. A PDF
@@ -61,5 +66,5 @@ in place of `index.ts`; each shows its result and logs it.
 ## Not built
 
 - Raised letters are small but stay on the line, so 2ⁿ reads like 2n. Raised numbers are fine.
-- Links and note markers can't be followed; pictures aren't part of the book format.
+- Links and note markers can't be followed.
 - Removing a book from the library.
