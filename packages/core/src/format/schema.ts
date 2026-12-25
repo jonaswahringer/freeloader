@@ -10,6 +10,8 @@ export const FORMAT_VERSION = 2;
 /** Offsets are UTF-16 code units: what `String.length` counts in JavaScript and Kotlin. */
 const offset = z.number().int().min(0);
 const range = { start: offset, end: offset };
+/** Apps name files and folders by these, so they can't be a path. */
+const fileSafeId = z.string().regex(/^[A-Za-z0-9_-]+$/);
 
 const styleSpan = z.strictObject({
   type: z.enum(["strong", "emphasis", "code", "superscript", "subscript"]),
@@ -107,14 +109,14 @@ export const sourceSchema = z.strictObject({
 
 export const bookSchema = z.strictObject({
   formatVersion: z.literal(FORMAT_VERSION),
-  id: z.string().min(1),
+  id: fileSafeId,
   title: z.string().min(1),
   author: z.string().min(1).optional(),
   source: sourceSchema,
   importer: z.strictObject({ name: z.string().min(1), version: z.string().min(1) }),
   chapters: z.array(chapterSchema).min(1),
   /** By id. Missing in a book without pictures. */
-  pictures: z.record(z.string().min(1), pictureSchema).optional(),
+  pictures: z.record(fileSafeId, pictureSchema).optional(),
   diagnostics: z.array(diagnosticSchema),
 });
 

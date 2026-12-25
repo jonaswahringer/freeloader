@@ -79,6 +79,8 @@ The same source gives the same ids on every import and every device.
 - When a block's own text changes, its id changes. Anchors to it are then not
   found, which an app can show, instead of silently pointing at other words.
 - Chapter ids hash the title. Section ids hash the chapter and section title.
+- The ids of books and pictures hold only letters, digits, `_` and `-`, because apps name
+  files and folders by them. `parseBook` refuses others.
 - The book id comes from `contentHash`, the SHA-256 of the source bytes. For a
   folder it covers the sorted hash and path of each file.
 
