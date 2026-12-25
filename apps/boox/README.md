@@ -46,10 +46,11 @@ in place of `index.ts`; each shows its result and logs it.
 | Entry | Question | Emulator, 25 December 2026 |
 | --- | --- | --- |
 | `device-check/hermes.tsx` | Does the core make the same books in Hermes as in Node, byte for byte? | 10 of 10 the same |
-| `device-check/pages.tsx` | Is every page as high as planned, at three text sizes, so that no line is cut off? | 842 of 842 |
+| `device-check/pages.tsx` | Is every page as high as planned, at three text sizes, so that no line is cut off? | 833 of 833 |
 
 ## Not built
 
+- Raised letters are small but stay on the line, so 2ⁿ reads like 2n. Raised numbers are fine.
 - PDF import on the device. It would need MuPDF as a native library.
 - Links and note markers can't be followed; pictures aren't part of the book format.
 - Removing a book from the library, and opening a file from another app.
