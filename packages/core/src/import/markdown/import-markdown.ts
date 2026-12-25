@@ -1,4 +1,5 @@
 import { finishBook, type DraftChapter } from "../../format/draft.ts";
+import { contentHash } from "../../format/hash.ts";
 import type { Book, Diagnostic } from "../../format/schema.ts";
 import { ImportError } from "../errors.ts";
 import { firstTitle, outlineBook, outlineChapter, type Token } from "../text/outline.ts";
@@ -29,7 +30,7 @@ export function importMarkdownFile(file: SourceFile, options: MarkdownOptions = 
   return finishBook({
     title,
     author: document.author,
-    source: { format: "markdown", name: options.name ?? fileName(file.path), content: file.bytes },
+    source: { format: "markdown", name: options.name ?? fileName(file.path), contentHash: contentHash(file.bytes) },
     importer: { name: "markdown", version: IMPORTER_VERSION },
     chapters,
     diagnostics: [],
@@ -51,7 +52,7 @@ export function importMarkdownFolder(files: readonly SourceFile[], options: Mark
   return finishBook({
     title: readme?.title ?? (readme && firstTitle(readme.tokens)) ?? options.name ?? chapters[0]!.title,
     author: readme?.author ?? documents.find((d) => d.author)?.author,
-    source: { format: "markdown", name: options.name, content: files.filter((f) => /\.(md|markdown|mdown|mkdn|ya?ml)$/i.test(f.path)) },
+    source: { format: "markdown", name: options.name, contentHash: contentHash(files.filter((f) => /\.(md|markdown|mdown|mkdn|ya?ml)$/i.test(f.path))) },
     importer: { name: "markdown", version: IMPORTER_VERSION },
     chapters,
     diagnostics,

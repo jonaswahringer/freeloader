@@ -21,7 +21,7 @@ export function openBookFile(file: SourceFile): Book {
     case "md": case "markdown": case "mdown": case "mkdn": case "txt": return importMarkdownFile(file);
     case "html": case "htm": case "xhtml": return importHtml([file], { name: file.path });
     case "pdf": throw new UnsupportedFileError("PDFs are converted on the computer first. Open the .json file made there.");
-    default: throw new UnsupportedFileError("Freeloader opens Markdown, HTML and converted books (.json).");
+    default: throw new UnsupportedFileError("Freeloader opens PDF, Markdown and HTML files, and converted books (.json).");
   }
 }
 
