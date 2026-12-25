@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ImportError, InvalidBookError } from "@freeloader/core";
-import { openBookFile, tapAction, UnsupportedFileError } from "../src/index.ts";
+import { ImportError, InvalidBookError, type PdfEngine } from "@freeloader/core";
+import { openBookFile, openFile, tapAction, UnsupportedFileError } from "../src/index.ts";
 import { markdownBook } from "./helpers.ts";
 
 const file = (path: string, text: string) => ({ path, bytes: new TextEncoder().encode(text) });
@@ -22,4 +22,14 @@ test("a file that can't be opened says why", () => {
 
 test("the page has three tap zones", () => {
   assert.deepEqual([0, 199, 200, 399, 400, 599].map((x) => tapAction(x, 600)), ["back", "back", "menu", "menu", "forward", "forward"]);
+});
+
+test("with a PDF engine, PDFs open too", async () => {
+  const engine: PdfEngine = {
+    open: async () => {
+      throw new ImportError("password", "locked");
+    },
+  };
+  await assert.rejects(openFile(file("a.PDF", ""), engine), { code: "password" });
+  assert.equal((await openFile(file("a.md", "# Hello\n\ntext"), engine)).title, "Hello");
 });
