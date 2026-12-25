@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@freeloader/core": "*",
+    "@freeloader/pdf-mupdf": "*",
     "@freeloader/reader": "*",
     "expo": "~58.1.5",
     "expo-document-picker": "~58.0.0",
@@ -22,7 +23,6 @@
     "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
-    "@freeloader/pdf-mupdf": "*",
     "@noble/hashes": "^2.0.0",
     "@types/react": "~19.3.0"
   }

@@ -3,7 +3,7 @@ import type { TextStyle } from "react-native";
 import { BLACK } from "../ui/theme.ts";
 
 export const TEXT_SIZES = [15, 17, 19, 21, 24, 27, 31, 36] as const;
-export const DEFAULT_TEXT_SIZE = 21;
+export const DEFAULT_TEXT_SIZE = 24;
 
 /** The text size one step up or down, or null at the end of the scale. */
 export function nextTextSize(size: number, step: 1 | -1): number | null {

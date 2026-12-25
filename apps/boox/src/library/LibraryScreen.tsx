@@ -1,46 +1,29 @@
-import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Button } from "../ui/Button.tsx";
 import { PagedList } from "../ui/PagedList.tsx";
 import { BLACK } from "../ui/theme.ts";
 import type { Library } from "./library.ts";
-import { pickBook } from "./pick-book.ts";
 
 interface Props {
   library: Library;
-  /** Why the last book could not be opened. */
-  problem?: string | undefined;
+  /** What an import is doing, or why something could not be opened. */
+  message?: string | undefined;
+  busy: boolean;
+  onAdd: () => void;
   onOpen: (bookId: string) => void;
 }
 
-export function LibraryScreen({ library, problem, onOpen }: Props) {
-  const [message, setMessage] = useState(problem);
-  const [busy, setBusy] = useState(false);
-
-  const add = async () => {
-    setMessage(undefined);
-    try {
-      const book = await pickBook(() => setBusy(true));
-      if (!book) return;
-      await library.add(book);
-      onOpen(book.id);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "This file could not be opened.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
+export function LibraryScreen({ library, message, busy, onAdd, onOpen }: Props) {
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
         <Text allowFontScaling={false} style={styles.title}>Library</Text>
-        <Button label={busy ? "Opening…" : "Open a file"} disabled={busy} onPress={add} />
+        <Button label={busy ? "Opening…" : "Open a file"} disabled={busy} onPress={onAdd} />
       </View>
       {message !== undefined && <Text allowFontScaling={false} style={styles.message}>{message}</Text>}
       <PagedList
         rows={library.list().map((b) => ({ key: b.id, title: b.title, detail: b.author ?? undefined, onPress: () => onOpen(b.id) }))}
-        empty={<Text allowFontScaling={false} style={styles.message}>Open a Markdown or HTML file, or a book converted on the computer (.json).</Text>}
+        empty={<Text allowFontScaling={false} style={styles.message}>Open a PDF, Markdown or HTML file. The book is made on this device.</Text>}
       />
     </View>
   );

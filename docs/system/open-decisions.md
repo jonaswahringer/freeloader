@@ -60,8 +60,9 @@ fails if PDF import doesn't work, or if a check still fails with a Swift part.
 
 **Situation.** The repository is public and has no license file. PDF import uses
 MuPDF, which is licensed under the AGPL, version 3 or later. MuPDF isn't copied
-into the repository; `npm install` fetches it. Only `packages/pdf-mupdf` imports
-it, and `packages/fidelity` uses that package to score.
+into the repository; it is downloaded when building. Three places use it: `packages/pdf-mupdf`
+on the computer, `apps/boox/modules/mupdf` and `apps/mac/modules/pdf-engine`. So **the APK for
+the Boox and the Mac test app contain MuPDF**.
 
 **What it means, as far as we can tell without a lawyer:**
 

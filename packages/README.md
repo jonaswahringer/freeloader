@@ -7,7 +7,7 @@ is in [docs/system/redesign.md](../docs/system/redesign.md).
 | Package | What it does | Runs in |
 | --- | --- | --- |
 | [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Node, no browser |
-| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node |
+| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node. The Boox has [its own](../apps/boox/modules/mupdf), and so does [the Mac app](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Node, on the machine with the Claude login |
 | [`fidelity`](fidelity) | Scores PDF import against reviewed output | Node, for development |
@@ -21,7 +21,7 @@ npm install
 npm run check    # types, tests and score
 npm run score    # each test PDF, with every mismatch
 npm run relay    # http://127.0.0.1:4817
-npm run convert -- book.pdf   # writes book.json, for devices that can't read PDFs
+npm run convert -- book.pdf   # writes book.json next to it
 npm run schema   # after a change to the book format
 ```
 

@@ -1,7 +1,7 @@
 # Freeloader for the Boox
 
 An Android reader for e-ink: pages without animation, turned by tap or page button.
-It opens books in [format v1](../../docs/book-format-v1.md), Markdown and HTML, and
+It opens PDF, Markdown and HTML files and books in [format v1](../../docs/book-format-v1.md), and
 goes back to the same words after a restart or a change of text size. There are no AI features yet.
 
 - **Install it:** [INSTALL.md](INSTALL.md)
@@ -14,12 +14,19 @@ packages/core      book format and import
 packages/reader    what goes on which page, and where the reader is   ← tested in Node
 apps/boox/src      draws pages, stores books                          ← React Native
 apps/boox/modules  page-keys: passes on the device's buttons          ← Kotlin
+                   mupdf: reads PDFs for the core
+                   opened-file: takes files from "Open with"
 ```
 
 1. `chapterPieces` cuts a chapter into pieces: titles, paragraphs, list entries, code lines.
 2. `ChapterMeasurer` sets them off screen and reports where Android breaks the lines.
 3. `paginate` fills pages with those lines. `PageView` draws one page.
 4. The next and previous chapters are laid out ahead.
+
+**PDFs** are read by MuPDF for Android, the same library as on the computer. It only reports
+what is on a page; the core turns that into a book, so both give the same result. A PDF stays on storage while it is read, so even a large
+one never has to fit in memory. Keep the
+versions in `modules/mupdf/android/build.gradle` and `packages/pdf-mupdf` in step.
 
 **The position** is a block and an offset in its text, never a page number. It is saved
 in SQLite on every turn.
@@ -45,12 +52,11 @@ in place of `index.ts`; each shows its result and logs it.
 
 | Entry | Question | Emulator, 25 December 2026 |
 | --- | --- | --- |
-| `device-check/hermes.tsx` | Does the core make the same books in Hermes as in Node, byte for byte? | 10 of 10 the same |
+| `device-check/hermes.tsx` | Does the core make the same books in Hermes as in Node, byte for byte, PDFs included? | 10 of 10 the same |
 | `device-check/pages.tsx` | Is every page as high as planned, at three text sizes, so that no line is cut off? | 833 of 833 |
 
 ## Not built
 
 - Raised letters are small but stay on the line, so 2ⁿ reads like 2n. Raised numbers are fine.
-- PDF import on the device. It would need MuPDF as a native library.
 - Links and note markers can't be followed; pictures aren't part of the book format.
-- Removing a book from the library, and opening a file from another app.
+- Removing a book from the library.

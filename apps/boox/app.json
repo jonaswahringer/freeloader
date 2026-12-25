@@ -3,7 +3,9 @@
     "name": "Freeloader",
     "slug": "freeloader",
     "version": "0.1.0",
-    "platforms": ["android"],
+    "platforms": [
+      "android"
+    ],
     "orientation": "default",
     "userInterfaceStyle": "light",
     "backgroundColor": "#ffffff",
@@ -16,6 +18,80 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.VIBRATE"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content"
+            },
+            {
+              "scheme": "file"
+            },
+            {
+              "mimeType": "application/pdf"
+            },
+            {
+              "mimeType": "text/markdown"
+            },
+            {
+              "mimeType": "text/x-markdown"
+            },
+            {
+              "mimeType": "text/html"
+            },
+            {
+              "mimeType": "application/xhtml+xml"
+            },
+            {
+              "mimeType": "text/plain"
+            },
+            {
+              "mimeType": "application/json"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content"
+            },
+            {
+              "scheme": "file"
+            },
+            {
+              "host": "*"
+            },
+            {
+              "mimeType": "application/octet-stream"
+            },
+            {
+              "pathPattern": ".*\\\\.pdf"
+            },
+            {
+              "pathPattern": ".*\\\\.md"
+            },
+            {
+              "pathPattern": ".*\\\\.markdown"
+            },
+            {
+              "pathPattern": ".*\\\\.html"
+            },
+            {
+              "pathPattern": ".*\\\\.htm"
+            }
+          ]
+        }
       ]
     }
   }
