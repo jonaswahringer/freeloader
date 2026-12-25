@@ -29,9 +29,11 @@ export interface Piece {
   keepWithNext: boolean;
 }
 
-/** Wider tables get one cell per line, because columns would be too narrow to read. */
-const MAX_COLUMNS = 4;
+/** Up to this many columns, cells may hold whole sentences. */
+const TEXT_COLUMNS = 4;
 const MAX_CELL_LENGTH = 120;
+/** With more columns, their longest words have to fit next to each other. */
+const MAX_ROW_LENGTH = 50;
 
 export function chapterPieces(chapter: Chapter): Piece[] {
   const pieces: Piece[] = [title("chapterTitle", chapter.title)];
@@ -70,9 +72,12 @@ function blockPieces(block: Block): Piece[] {
   return pieces;
 }
 
+/** A table that doesn't fit gets one cell per line instead. */
 function fitsColumns(rows: readonly Item[]): boolean {
-  return rows.every((row) => {
-    const cells = row.cells ?? [];
-    return cells.length > 0 && cells.length <= MAX_COLUMNS && cells.every((c) => c.end - c.start <= MAX_CELL_LENGTH);
-  });
+  if (rows.some((row) => !row.cells?.length)) return false;
+  const columns = Math.max(...rows.map((row) => row.cells!.length));
+  const cells = rows.flatMap((row) => row.cells!.map((c) => row.text.slice(c.start, c.end)));
+  if (columns <= TEXT_COLUMNS) return cells.every((cell) => cell.length <= MAX_CELL_LENGTH);
+  const longestWord = Math.max(...cells.flatMap((cell) => cell.split(/\s+/).map((word) => word.length)));
+  return columns * longestWord <= MAX_ROW_LENGTH;
 }

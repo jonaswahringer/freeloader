@@ -55,13 +55,15 @@ test("a line higher than the page still gets a page", () => {
   assert.deepEqual(shape([piece(), piece(), piece()], [lines(1), { lines: [{ end: 10, height: 99 }], spaceBefore: 0 }, lines(1)], 50), ["0:1-1", "1:1-1", "2:1-1"]);
 });
 
-test("narrow tables keep their columns, wide ones become one cell per line without moving offsets", () => {
-  const table = (columns: number) => `# T\n\n|${"a|".repeat(columns)}\n|${"-|".repeat(columns)}\n|${"b|".repeat(columns)}`;
-  const [, header, row] = chapterPieces(markdownBook(table(3)).chapters[0]!);
+test("tables keep their columns if the words fit, others get one cell per line without moving offsets", () => {
+  const table = (columns: number, cell: string) =>
+    chapterPieces(markdownBook(`# T\n\n|${`${cell}|`.repeat(columns)}\n|${"-|".repeat(columns)}\n|${"b|".repeat(columns)}`).chapters[0]!).slice(1);
+  const [header, row] = table(3, "a whole sentence in a cell");
   assert.equal(header!.cells!.length, 3);
   assert.equal(header!.keepWithNext, true);
   assert.equal(row!.keepWithNext, false);
-  const [, wide] = chapterPieces(markdownBook(table(6)).chapters[0]!);
+  assert.equal(table(5, "Structure (s)")[0]!.cells!.length, 5);
+  const [wide] = table(6, "Structures");
   assert.equal(wide!.cells, undefined);
-  assert.equal(wide!.text, "a\na\na\na\na\na");
+  assert.equal(wide!.text, Array(6).fill("Structures").join("\n"));
 });
