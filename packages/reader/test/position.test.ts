@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockText, resolveAnchor, type Book } from "@freeloader/core";
-import { chapterPieces, firstPlace, pageAt, positionOf, restorePlace, turnPage, type Page, type Place } from "../src/index.ts";
+import { chapterPieces, firstPlace, pageAt, positionAt, positionOf, restorePlace, turnPage, type Page, type Place } from "../src/index.ts";
 import { layOut, markdownBook, words } from "./helpers.ts";
 
 const BOOK = markdownBook(
@@ -80,4 +80,11 @@ test("a book opens past its title page", () => {
   const [front, ...rest] = BOOK.chapters;
   assert.equal(firstPlace({ ...BOOK, chapters: [{ ...front!, role: "front" }, ...rest] }).chapter, 1);
   assert.equal(firstPlace(BOOK).chapter, 0);
+});
+
+test("a scrolled place is saved without pages and found again", () => {
+  const pieces = chapterPieces(BOOK.chapters[0]!);
+  const piece = pieces.findIndex((p) => p.role === "bulletList") + 1;
+  const position = positionAt(BOOK, 0, pieces, { piece, offset: 7 });
+  assert.deepEqual(restorePlace(BOOK, position), { chapter: 0, at: { piece, offset: 7 } });
 });

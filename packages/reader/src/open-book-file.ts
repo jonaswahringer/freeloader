@@ -1,10 +1,16 @@
-import { decodeText, importHtml, importMarkdownFile, ImportError, parseBook, type Book, type SourceFile } from "@freeloader/core";
+import { decodeText, importHtml, importMarkdownFile, ImportError, importPdf, parseBook, type Book, type PdfEngine, type SourceFile } from "@freeloader/core";
 
 export class UnsupportedFileError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "UnsupportedFileError";
   }
+}
+
+/** For a device with a PDF engine: like `openBookFile`, and PDFs too. */
+export async function openFile(file: SourceFile, pdfEngine: PdfEngine): Promise<Book> {
+  if (/\.pdf$/i.test(file.path)) return importPdf(file.bytes, pdfEngine, { name: file.path });
+  return openBookFile(file);
 }
 
 /** Turns a file the reader picked into a book, going by its name. */

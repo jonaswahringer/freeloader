@@ -19,8 +19,13 @@ export function firstPlace(book: Book): Place {
 
 export function positionOf(book: Book, place: Place, pieces: readonly Piece[], pages: readonly Page[]): ReadingPosition {
   const cursor = place.at === "end" ? pageStart(pages[pageAt(pages, "end")]!) : place.at;
+  return positionAt(book, place.chapter, pieces, cursor);
+}
+
+/** For a screen that scrolls, and so has no pages: the position of one character. */
+export function positionAt(book: Book, chapter: number, pieces: readonly Piece[], cursor: Cursor): ReadingPosition {
   const anchor = anchorAt(pieces, cursor);
-  return { chapterId: book.chapters[place.chapter]!.id, ...(anchor ? { anchor } : {}) };
+  return { chapterId: book.chapters[chapter]!.id, ...(anchor ? { anchor } : {}) };
 }
 
 /** Finds a stored position again. When its text is gone, the start of its chapter is the next best. */
