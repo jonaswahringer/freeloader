@@ -13,13 +13,14 @@ flowchart TB
         CX[AI context assembly<br/>prompts · schemas]
     end
 
-    subgraph PDF["PDF engine port (one interface, two backends)"]
-        MJ[mupdf.js WASM<br/>Mac, Mac mini]
+    subgraph PDF["PDF engine port (one interface, a backend per platform)"]
+        MJ[mupdf.js WASM<br/>Node on the Mac mini]
+        MC[MuPDF C via native module<br/>Mac, likely, not built]
         MK[MuPDF Java via Expo module<br/>Boox]
     end
 
     subgraph Apps
-        MAC[Mac app<br/>shell: spike decides]
+        MAC[Mac app<br/>react-native-macos]
         BOOX[Boox app<br/>Expo / React Native, Android]
     end
 
@@ -36,7 +37,7 @@ flowchart TB
     RL -.->|if subscription path fails| KEY
 ```
 
-**In words:** one TypeScript core does import, the book model, analysis and prompt building. Both apps embed it. The only native code is a thin MuPDF wrapper on Android. Every AI call goes to one small relay on the Mac mini, which runs the `claude` CLI on your subscription and streams the answer back.
+**In words:** one TypeScript core does import, the book model, analysis and prompt building. Both apps embed it. Native code is kept small: a thin MuPDF wrapper on Android, most likely one on the Mac, and Swift parts where the Mac app needs them to feel native. Every AI call goes to one small relay on the Mac mini, which runs the `claude` CLI on your subscription and streams the answer back.
 
 ## 2. Core language: TypeScript or Go
 
@@ -45,8 +46,8 @@ You know both. Research and the shape of the app point to TypeScript.
 | | TypeScript core | Go core |
 |---|---|---|
 | Runs inside the RN app | Yes, natively in Hermes | Only through `gomobile bind` → Kotlin/Swift wrapper → Expo module |
-| Runs on the Mac and the Mac mini | Yes, same package in Node or Electron | Yes |
-| PDF via MuPDF | Official mupdf.js (WASM) on Mac; MuPDF Java on Android | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://github.com/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
+| Runs on the Mac and the Mac mini | Yes in Node; in the Mac app through Hermes, not tested yet | Yes |
+| PDF via MuPDF | Official mupdf.js (WASM) in Node; MuPDF Java on Android; on the Mac most likely MuPDF C in a native module | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://github.com/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
 | Passing data to the UI | Plain objects, no bridge | JSON or `[]byte` serialised twice: Go → native → JS |
 | Markdown / HTML parsing | remark/unified, parse5: mature, and their trees map to our block types | goldmark, x/net/html: good, smaller |
 | Debugging | One stack, one debugger | Two stacks across an FFI |
@@ -58,7 +59,7 @@ You know both. Research and the shape of the app point to TypeScript.
 
 | Engine | Per-char boxes | Bold / italic / mono | Runs on Boox | Runs on Mac | Verdict |
 |---|---|---|---|---|---|
-| **MuPDF** | Yes (`StructuredText.walk → onChar`, quads) | Yes (`Font.isBold/isItalic/isMono`) | Official Java/JNI binding | Official mupdf.js (WASM) in Node/Electron; C from Swift | **Pick** |
+| **MuPDF** | Yes (`StructuredText.walk → onChar`, quads) | Yes (`Font.isBold/isItalic/isMono`) | Official Java/JNI binding | C from Swift (likely); mupdf.js (WASM) runs in Node, untested in Hermes | **Pick** |
 | pdf.js | Runs, not characters | No real flags; generic font family guess | Only inside a WebView | Yes | Weaker than what we have today |
 | PDFium | Yes | Yes | Prebuilt binaries | Prebuilt binaries | Same native-glue cost as MuPDF, with no JS build |
 | PDFKit (today) | Yes | Needs our own font-dictionary scan | No | Yes | Being replaced (D-6) |
@@ -71,19 +72,22 @@ Researched: [MuPDF Java StructuredText and Font](https://github.com/ArtifexSoftw
 
 **License.** MuPDF is AGPL. It's fine for an app you build and sideload only onto your own devices. If the app is ever shared with others, check again (Researched: [Artifex Android guide](https://mupdf.readthedocs.io/en/latest/guide/using-with-android.html)).
 
-## 4. The Mac app: the one real unknown
+## 4. The Mac app: react-native-macos
 
-You asked for React Native / Expo. On Android, Expo is the mainstream choice. On the Mac, the picture is weaker than expected.
+> **Decided on 25 December 2026:** React Native / Expo on every platform, with react-native-macos on the Mac. The app has to feel native, and Swift parts are allowed where that needs them. Electron is out.
 
-| Mac path | Status (Researched) | Finder open, files, menus | Shares code with Boox |
-|---|---|---|---|
-| **react-native-macos + Expo modules** | `0.83`, about 5 RN versions and 3 Expo SDKs behind Android. Expo modules on macOS are "experimental"; roughly a third of SDK modules support it | Yes, with some Swift in the app delegate | UI and core. Two RN versions in one repo |
-| **Electron + react-native-web** | Mature shell. Expo native modules don't run there, so web libraries replace them | Yes, all in TypeScript (`open-file`, `fs`, native menus) | UI (via RN-web) and core. mupdf.js and the relay code run in-process |
-| iPad build on Mac / Mac Catalyst | Limited sandbox and menus; Catalyst has only a 0.0.1 community package | Poor | Yes |
+On Android, Expo is the mainstream choice. On the Mac, the picture is weaker:
+
+- **Versions:** `react-native-macos` is at `0.83`, several React Native versions behind Android. One repo may have to hold two versions.
+- **Expo modules** on macOS are "experimental"; roughly a third of the SDK modules support it.
+- **Finder open, files and menus** work, with some Swift in the app delegate.
+- **Shared with the Boox:** UI and core.
 
 Researched: [react-native-macos + Expo](https://microsoft.github.io/react-native-macos/docs/guides/installing-expo-modules), [Expo additional platforms](https://docs.expo.dev/modules/additional-platform-support/).
 
-**Proposal: a one-week spike, react-native-macos first, Electron as the fallback.** The spike passes if all of these work: open a PDF from Finder, read and write the library folder, show a menu bar with shortcuts, run mupdf.js or MuPDF C, and stream from the relay. If react-native-macos fights back, switch to Electron. Electron's quiet advantage is that **everything on the Mac is TypeScript**, including mupdf.js and, if wanted, an in-process copy of the relay.
+**Biggest risk: PDF import.** mupdf.js in Hermes is untested. The likely way is a native module around MuPDF's C library, behind the same engine port.
+
+**Next: a first test, not started.** What it has to prove, including what "feels native" means, is in [open-decisions.md](open-decisions.md).
 
 ## 5. AI transport
 
@@ -172,7 +176,7 @@ Device note: current Boox models run Android 13–15 with Google Play. RAM range
 
 ## 9. Migration path
 
-> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The reading part of step 4 is built in [`apps/boox`](../../apps/boox/README.md), without Define or notes. The Mac shell spike has not started; see [open-decisions.md](open-decisions.md).
+> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The reading part of step 4 is built in [`apps/boox`](../../apps/boox/README.md), without Define or notes. The Mac shell is decided (react-native-macos), but its first test has not started; see [open-decisions.md](open-decisions.md).
 
 Build the new app next to the Swift one; keep reading in the Swift app until the new one is better.
 
@@ -182,7 +186,7 @@ flowchart LR
     B --> C[2 · PDF on mupdf.js<br/>scored against goldens]
     C --> D[3 · Relay on the mini<br/>stream, cancel, queue]
     D --> E[4 · Boox reader<br/>paged, Define/notes]
-    D --> F[5 · Mac shell spike<br/>RN-macOS or Electron]
+    D --> F[5 · Mac app<br/>first test on RN-macOS]
     E & F --> G[6 · Import the Swift library<br/>retire the Swift app]
 ```
 
@@ -190,14 +194,14 @@ flowchart LR
 2. **Core** with Markdown and HTML first. They're simpler and have mature TypeScript parsers.
 3. **PDF on mupdf.js** in Node on the Mac mini, where it's fastest to iterate.
 4. **Relay**, usable by the Swift app too. It can replace today's in-app CLI spawning early and fix F-02 and streaming before the new app exists.
-5. **Boox reader** and **6. Mac shell** in either order.
+5. **Boox reader** and **6. Mac app** in either order.
 6. **Migration** of the existing library: re-import from source where possible; carry over positions, notes and threads with anchor mapping.
 
 Step 4 is the cheapest real win: it improves the app you use today.
 
 ## 10. Open questions for the next round
 
-1. **Mac shell:** are you open to Electron + RN-web if the react-native-macos spike fails, or is native-feeling Mac a hard requirement?
+1. **Mac shell:** answered on 25 December 2026. A native feel is a requirement; react-native-macos it is (see §4).
 2. **Relay first?** Should step 4 come before steps 1–3, so the Swift app gets streaming and real cancel now?
 3. **Where does import run?** D-5 says on each device. Parsing a large PDF in Hermes on a 4 GB Boox may be slow. Is it acceptable for the Boox to hand big imports to the mini, with an on-device fallback?
 4. **New repo or monorepo here?** The Swift app and the TypeScript app could share this repo during migration, or the new app could start clean.

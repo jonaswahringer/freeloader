@@ -1,32 +1,64 @@
 # Open decisions
 
-Two decisions are waiting for Jonas. Nothing built so far depends on either.
+The shell for the Mac app is decided. The license is still waiting for Jonas.
 Versions were checked on 25 December 2026.
 
-## 1. Which shell for the Mac app
+## 1. Shell for the Mac app: decided on 25 December 2026
 
-The core and the relay are done and don't care which shell runs them. No spike
-has been built.
+**Decision: React Native / Expo on every platform, with react-native-macos on
+the Mac.** The Mac app has to feel native. It need not be written in Swift, but
+parts of it may be where the native feel needs them.
 
-| | react-native-macos + Expo modules | Electron + react-native-web | iPad app on the Mac |
-|---|---|---|---|
-| **State today** | `react-native-macos` 0.83.2; React Native itself is at 0.89.1 | Electron 45.8.2 and react-native-web 0.22.0, both current | Comes with an iOS build, which isn't planned |
-| **How it feels** | Native controls and menus | A web view with native menus and dialogs | An iPad app in a window |
-| **PDF import** | mupdf.js needs WebAssembly. Hermes announced support in 2026, but we found no proof that it is on in a stable React Native release. Otherwise it needs MuPDF's C library behind a Swift module and an adapter for the engine port | The mupdf.js adapter in this repo runs as it is | Same native module as react-native-macos |
-| **Markdown, HTML, book format** | Runs as it is | Runs as it is | Runs as it is |
-| **Shared with the Boox app** | Screens and core, but two React Native versions in one repo | Core, and screens through react-native-web; Expo native modules need web replacements | Screens and core |
-| **What a spike has to settle** | Does mupdf.js run in Hermes? Do the Expo modules we need work? How much Swift is left? Can one repo hold two React Native versions? | Do the reading screens feel right in a web view? Is text selection good enough? | Files, menus and shortcuts, the weak spots of this path |
+Electron is out. So is running an iPad app on the Mac.
 
-**A spike passes if** it opens a PDF from Finder, reads and writes the library
-folder, has a menu bar with shortcuts, imports `TestPDFs/01-tidewater-literary.pdf`
-through the core, and streams one answer from the relay.
+Nothing has been tried on react-native-macos yet. The first test below is still
+to do.
 
-**Recommendation:** decide first whether a native feel is a hard requirement.
+### Main risk: PDF import
 
-- If it isn't, take Electron: PDF import and everything else in this repo runs
-  there unchanged.
-- If it is, spike react-native-macos first, starting with MuPDF,
-  because that is the part most likely to fail.
+| Way | State |
+|---|---|
+| **MuPDF's C library in a native module** | The likely way. Needs a Swift module and an adapter for the core's PDF engine port. Not built |
+| **mupdf.js in Hermes** | Untested. It needs WebAssembly. Hermes announced support in 2026, but we found no proof that it is on in a stable React Native release |
+
+The mupdf.js adapter in this repo is proven in Node only. The core has not run
+in Hermes at all. If neither way works, the PDF engine has to be looked at again.
+
+### Other known risks
+
+- `react-native-macos` is at 0.83.2, while React Native is at 0.89.1. The Mac and
+  Boox apps may need two React Native versions in one repo.
+- Expo modules on macOS are experimental, and many don't support it.
+
+### What the first test has to prove
+
+**It works**
+
+1. A PDF opens from Finder, by double-click and by "Open With".
+2. The app reads and writes the library folder, also after a restart.
+3. `TestPDFs/01-tidewater-literary.pdf` imports through the core in the app, and
+   all 119 parts match the expected output.
+4. One answer streams from the relay. Closing it stops the process.
+5. The Expo modules we need work on macOS, or each has a named replacement.
+6. The Mac and Boox apps build from one repo and share the core.
+7. The Swift parts are listed, with the reason for each.
+
+**It feels native**
+
+These checks are a proposal. Every one has to pass, compared side by side with a
+Mac app from Apple such as Preview or TextEdit.
+
+| Area | Passes if |
+|---|---|
+| **Menus** | The real menu bar has App, File, Edit, View, Window and Help. Items that can't be used are greyed out. A right-click on text opens a native context menu |
+| **Shortcuts** | ⌘O, ⌘W, ⌘Q, ⌘C, ⌘A, ⌘F, ⌘M and ⌘, do what they do elsewhere, and the menus show them. Tab moves the focus, and Escape closes cards |
+| **Windows** | Two books can be open in two windows. Resizing reflows the text without blank areas. Full screen and tiling work. Size and position return after a restart |
+| **Text selection** | Dragging selects across paragraphs. Double-click selects a word, triple-click a paragraph, and Shift-click extends. The system highlight colour is used. Copy gives the exact text. Look Up works. The selection gives the core the right block id and offset |
+| **Trackpad scrolling** | A long chapter scrolls with the system's momentum and bounce, follows the user's scroll direction, and shows no blank areas or visible stutter in a fast fling |
+| **Dark mode** | The app follows the system setting while it runs, without a restart. Text, menus, cards and selection all stay readable |
+
+If a check fails in React Native, a native Swift part for it is allowed. The test
+fails if PDF import doesn't work, or if a check still fails with a Swift part.
 
 ## 2. License of this repository
 
