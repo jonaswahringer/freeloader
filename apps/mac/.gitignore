@@ -1,0 +1,7 @@
+/macos/Pods/
+/macos/build/
+/macos/.xcode.env.local
+/modules/pdf-engine/vendor/
+/out/
+device-check/cases.json
+/macos/build.log
