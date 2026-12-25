@@ -1,6 +1,7 @@
 # Open decisions
 
-The shell for the Mac app is decided. The license is still waiting for Jonas.
+The shell for the Mac app is decided. MuPDF stays for now, and the license is decided
+before a build is shared.
 Versions were checked on 25 December 2026.
 
 ## 1. Shell for the Mac app: decided on 25 December 2026
@@ -59,6 +60,10 @@ fails if PDF import doesn't work, or if a check still fails with a Swift part.
 
 ## 2. License of this repository
 
+**Decision on 25 December 2026: keep MuPDF for now, and choose the license before sharing a build.**
+Sharing means giving a built app to anyone else, also for free: sending the APK, a test program or
+a store. Until then no license file is added.
+
 **Situation.** The repository is public and has no license file. PDF import uses
 MuPDF, which is licensed under the AGPL, version 3 or later. MuPDF isn't copied
 into the repository; it is downloaded when building. Three places use it: `packages/pdf-mupdf`
@@ -69,16 +74,20 @@ the Boox and the Mac test app contain MuPDF**.
 
 - Building the app for your own devices is fine.
 - Giving a built app that contains MuPDF to anyone else means giving them the
-  whole app's source under the AGPL.
+  whole app's source under the AGPL. Naming MuPDF isn't enough.
+- Selling the app is allowed, but buyers get the source too and may pass it on.
+- An online service that uses MuPDF: Artifex, who make it, ask for the
+  [whole app's source](https://artifex.com/licensing) there as well.
+- Outside contributions need an agreement first, if a closed version is to stay possible.
 - Without a license file nobody else may reuse this code. That isn't a breach by
   itself, but it doesn't fit with handing out a build.
 
 | Option | Effect |
 |---|---|
-| **Leave it as it is** | Fine while the app stays on your own devices |
+| **Leave it as it is** (chosen for now) | Fine while the app stays on your own devices |
 | **License the repository under the AGPL** | You can share builds. Others can use the code under the same terms |
-| **Buy a commercial MuPDF license** | You can share builds under any terms, for a fee |
-| **Change the engine** | PDFium has a permissive license. Only the adapter changes, but it has to be written and scored again |
+| **Buy a commercial MuPDF license** | You can share builds under any terms, for a fee. Artifex publishes no prices |
+| **Change the engine** | PDFium has a permissive license, so a closed app is possible. Only the adapters change, but they have to be written and scored again |
 
-**Recommendation:** leave it until you want to give the app to someone. Then pick
-the AGPL, unless you want to keep the source closed. No license file was added.
+**When a build is to be shared:** pick the AGPL if the app may be open source. If it should stay
+closed, ask Artifex for a price and compare it with the work of changing to PDFium.

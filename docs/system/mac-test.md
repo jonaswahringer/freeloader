@@ -142,7 +142,7 @@ Tried with the Hermes that comes with React Native 0.83:
 - Its compiler refuses `await` outside a function, which mupdf.js uses.
 
 The app uses the same MuPDF version, 1.28.6, with the same switches, so both read a page alike.
-MuPDF is under the AGPL. That question is still open: see
+MuPDF is under the AGPL. The license is chosen before a build is shared: see
 [open decisions](open-decisions.md#2-license-of-this-repository).
 
 ## Versions
