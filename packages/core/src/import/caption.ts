@@ -1,6 +1,13 @@
 import { slice, trim, type RichText } from "../format/rich-text.ts";
 
-const CAPTION = /^((?:figure|fig\.|table|listing|plate|example|exhibit|chart|diagram|map)\s+(?:\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+))(?=[\s.:–—-]|$)[.:]?\s*(?:[-–—]\s+)?/i;
+const CAPTION = /^((?:figure|fig\.|table|listing|plate|example|exhibit|chart|diagram|map)\s+(?:(?:[A-Z][.\-–]?)?\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+))(?=[\s.:–—-]|$)[.:]?\s*(?:[-–—]\s+)?/i;
+
+/** The kind of thing a caption names, or undefined when the text doesn't open with a numbered label. */
+export function captionType(text: string): "figure" | "table" | "listing" | undefined {
+  const word = CAPTION.exec(text)?.[1]?.split(/\s/)[0]!.toLowerCase();
+  if (word === undefined) return undefined;
+  return word === "table" || word === "listing" ? word : "figure";
+}
 
 /** Splits "Figure 2.1. A map" into its label "Figure 2.1" and the text "A map". */
 export function splitCaptionLabel(content: RichText): { label?: string; content: RichText } {

@@ -8,3 +8,5 @@ export type { SourceFile } from "./import/text/source.ts";
 export { importMarkdownFile, importMarkdownFolder, type MarkdownOptions } from "./import/markdown/import-markdown.ts";
 export { importHtml, type HtmlOptions, type HtmlPage } from "./import/html/import-html.ts";
 export { readSiteIndex, type SiteVolume } from "./import/html/site-index.ts";
+export type { Box, PdfDocument, PdfEngine, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./import/pdf/engine.ts";
+export { importPdf, type PdfOptions } from "./import/pdf/import-pdf.ts";

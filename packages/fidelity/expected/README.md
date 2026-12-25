@@ -1,6 +1,6 @@
 # Expected output of the four test PDFs
 
-These files say what a perfect import of each PDF in `Tools/PDFFixtures/output`
+These files say what a perfect import of each PDF in `TestPDFs`
 contains. The scorer compares the importer with them (`npm run score`).
 
 ## How they were made and reviewed
