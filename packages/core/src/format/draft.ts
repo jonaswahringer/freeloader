@@ -1,0 +1,156 @@
+import { contentHash } from "./hash.ts";
+import { IdMaker } from "./ids.ts";
+import type { RichText } from "./rich-text.ts";
+import { FORMAT_VERSION, type Block, type BlockKind, type Book, type BookSource, type Chapter, type Diagnostic, type Item, type Section, type Span } from "./schema.ts";
+
+/** What an importer produces: a book without ids, whose inner links are still names. */
+export interface DraftItem {
+  content: RichText;
+  marker?: string | undefined;
+  depth?: number | undefined;
+  /** Table rows: the cells. `content` is then ignored. */
+  cells?: readonly RichText[] | undefined;
+}
+export interface DraftBlock {
+  kind: BlockKind;
+  items: DraftItem[];
+  label?: string | undefined;
+  language?: string | undefined;
+  headerRows?: number | undefined;
+  page?: number | undefined;
+  /** Names links can use to reach this block, chapter or section. */
+  anchors?: string[] | undefined;
+}
+export interface DraftSection {
+  title?: string | undefined;
+  level: number;
+  blocks: DraftBlock[];
+  anchors?: string[] | undefined;
+}
+export interface DraftChapter {
+  title: string;
+  role?: Chapter["role"] | undefined;
+  sections: DraftSection[];
+  anchors?: string[] | undefined;
+}
+export interface BookDraft {
+  title: string;
+  author?: string | undefined;
+  source: { format: BookSource["format"]; name?: string | undefined; content: Parameters<typeof contentHash>[0] };
+  importer: Book["importer"];
+  chapters: DraftChapter[];
+  diagnostics: Diagnostic[];
+}
+
+/**
+ * Prefix of a link `target` that names an anchor and still has to be resolved.
+ * Until then a link may also hold an `href`, used when the name is not in the book.
+ */
+const PENDING = "anchor:";
+export const anchorTarget = (name: string): string => PENDING + name;
+
+/** The text an id and an anchor are measured in: items on lines, table cells split by tabs. */
+export function blockText(block: Pick<Block, "items">): string {
+  return block.items.map((i) => i.text).join("\n");
+}
+
+/** Turns a draft into a finished book: ids, content hash, resolved links, no empty parts. */
+export function finishBook(draft: BookDraft): Book {
+  const ids = new IdMaker();
+  const hash = contentHash(draft.source.content);
+  const anchors = new Map<string, string>();
+  const name = (names: readonly string[] | undefined, id: string) => {
+    for (const n of names ?? []) if (!anchors.has(n)) anchors.set(n, id);
+  };
+
+  const chapters: Chapter[] = [];
+  for (const chapter of draft.chapters) {
+    const kept = chapter.sections.filter((s) => s.title || s.blocks.length > 0);
+    const title = chapter.title.trim() || "Untitled";
+    const id = ids.make("c", title);
+    name(chapter.anchors, id);
+    const sections = (kept.length > 0 ? kept : [{ level: 0, blocks: [] } as DraftSection]).map((section): Section => {
+      const sectionId = ids.make("s", `${title}|${section.title ?? ""}`);
+      name(section.anchors, sectionId);
+      const blocks = section.blocks.map((b): Block => {
+        const block = finishBlock(b);
+        block.id = ids.make("b", blockText(block));
+        name(b.anchors, block.id);
+        return block;
+      });
+      return { id: sectionId, ...(section.title ? { title: section.title } : {}), level: section.title ? Math.max(1, section.level) : 0, blocks };
+    });
+    chapters.push({ id, title, role: chapter.role ?? "body", sections });
+  }
+
+  const diagnostics = [...draft.diagnostics];
+  const dropped = resolveLinks(chapters, anchors);
+  if (dropped > 0) {
+    diagnostics.push({ code: "links.unresolved", severity: "warning", message: "Links to parts that are not in the book were turned into plain text", count: dropped });
+  }
+  return {
+    formatVersion: FORMAT_VERSION,
+    id: `book_${hash.slice("sha256:".length, "sha256:".length + 16)}`,
+    title: draft.title.trim() || "Untitled",
+    ...(draft.author?.trim() ? { author: draft.author.trim() } : {}),
+    source: { format: draft.source.format, contentHash: hash, ...(draft.source.name ? { name: draft.source.name } : {}) },
+    importer: draft.importer,
+    chapters,
+    diagnostics,
+  };
+}
+
+function finishBlock(b: DraftBlock): Block {
+  return {
+    id: "",
+    kind: b.kind,
+    ...(b.label ? { label: b.label } : {}),
+    ...(b.language ? { language: b.language } : {}),
+    ...(b.headerRows !== undefined ? { headerRows: b.headerRows } : {}),
+    ...(b.page !== undefined ? { page: b.page } : {}),
+    items: b.items.map(finishItem),
+  };
+}
+
+function finishItem(item: DraftItem): Item {
+  let { text } = item.content;
+  let spans: Span[] = [...item.content.spans];
+  const cells: { start: number; end: number }[] = [];
+  if (item.cells) {
+    text = "";
+    spans = [];
+    item.cells.forEach((cell, i) => {
+      if (i > 0) text += "\t";
+      const start = text.length;
+      for (const s of cell.spans) spans.push({ ...s, start: s.start + start, end: s.end + start });
+      text += cell.text;
+      cells.push({ start, end: text.length });
+    });
+  }
+  return {
+    text,
+    ...(item.marker ? { marker: item.marker } : {}),
+    ...(item.depth ? { depth: item.depth } : {}),
+    ...(spans.length > 0 ? { spans } : {}),
+    ...(item.cells ? { cells } : {}),
+  };
+}
+
+function resolveLinks(chapters: Chapter[], anchors: ReadonlyMap<string, string>): number {
+  let dropped = 0;
+  for (const chapter of chapters) for (const section of chapter.sections) for (const block of section.blocks) for (const item of block.items) {
+    if (!item.spans) continue;
+    const spans = item.spans.flatMap((span): Span[] => {
+      if (span.type !== "link" || !span.target?.startsWith(PENDING)) return [span];
+      const target = anchors.get(span.target.slice(PENDING.length));
+      const { target: _pending, href, ...rest } = span;
+      if (target) return [{ ...rest, target }];
+      if (href) return [{ ...rest, href }];
+      dropped++;
+      return [];
+    });
+    if (spans.length > 0) item.spans = spans;
+    else delete item.spans;
+  }
+  return dropped;
+}
