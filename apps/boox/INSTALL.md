@@ -25,8 +25,8 @@ a password can't be opened; the app says so.
 
 The computer can do it, with the same result:
 
-1. Open a terminal in the folder of this repository. The first time, run `npm ci`.
-2. Run `npm run convert -- ~/Downloads/book.pdf`, with the path of your PDF.
+1. Open a terminal in the folder of this repository. The first time, run `bun install`.
+2. Run `bun run convert ~/Downloads/book.pdf`, with the path of your PDF.
 3. The result is **next to the PDF**, here `~/Downloads/book.json`. The command prints the whole path.
 4. Copy `book.json` to the Boox and open it like any other file.
 

@@ -20,7 +20,8 @@ A [test app](../../apps/mac/README.md) was built on 25 December 2026. The
   in full. mupdf.js can't run in Hermes, which has no WebAssembly.
 - **The reading text needs a native text view.** React Native's own stops a selection at the end
   of a paragraph and is too slow in long chapters.
-- **The repo carries two React Native versions,** 0.83 for the Mac and 0.88 for the Boox.
+- **The repo carries two React Native versions,** 0.83 for the Mac and 0.88 for the Boox. Bun
+  installs them side by side.
 - **Still open:** focus stream and the other decorated reading modes weren't tried, and some
   points need [Jonas's hands](mac-test.md#for-jonas-to-try).
 

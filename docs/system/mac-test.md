@@ -8,11 +8,15 @@ enough for a reader.
 Tested on 25 December 2026 on a Mac mini with Apple silicon and macOS 26.6. The app is in
 [`apps/mac`](../../apps/mac/README.md). It is a test app, not the finished Mac app.
 
+> **Since the test, the same day:** the repo moved from npm to [Bun](../../packages/README.md#where-bun-runs-and-where-not).
+> The app was built and checked again with it: [result](#built-again-with-bun). The rest of this page is as measured with npm.
+
 ## Conditions for a go
 
 1. **Native text view.** The reading column stays an `NSTextView`. All decisions about
    style stay in TypeScript.
-2. **Native MuPDF.** mupdf.js can't run in Hermes. The C library is built into the app.
+2. **Native MuPDF.** mupdf.js can't run in Hermes. The C library is built into the app. The Boox
+   has its own module; [one for both](redesign.md#proposal-one-native-module-instead-of-two) is proposed.
 3. **Two React Native versions in one repo,** until react-native-macos catches up. The
    Mac is on 0.83, the Boox on 0.88.
 4. **Decorated reading modes get their own short test first.** Focus stream, bold word
@@ -170,7 +174,8 @@ Checked on 25 December 2026.
 
 - Expo 55 and react-native-macos both declare `UIApplication`. A setting in the `Podfile`
   settles it. Expo fixed this in SDK 58.
-- Metro has to be told which copy of React and Expo is the Mac's: `metro.config.js`.
+- Metro has to be told that `react-native` means `react-native-macos` here, and which copy of a
+  few Expo packages is the Mac's: `metro.config.js`.
 - Load `expo` before `expo-file-system`. Otherwise React Native's own `URL` drops every part
   of a path after the first, and creating a file with `overwrite` can **replace the folder**.
   This happened in a check, in a temporary folder.
@@ -216,9 +221,18 @@ These need hands, eyes or a system setting:
 6. Tile two windows side by side.
 7. Compare all of it with Preview or TextEdit.
 
+## Built again with Bun
+
+On 25 December 2026, after the repo had moved from npm to Bun 1.4.2:
+
+- **Same app:** it builds and starts, and opens Tidewater from macOS's `open` in 0.5 s.
+- **Same books:** 10 of 10 files come out as on the computer. The four test PDFs match in full.
+- **Same versions:** every installed package that the build uses has the version it had with npm.
+- **Node is needed for one step,** `pod install`. Xcode's own steps run on Bun.
+
 ## How it was checked
 
-`npm run check-import -w @freeloader/mac` runs the imports and the relay in the built app.
+`bun run --cwd apps/mac check-import` runs the imports and the relay in the built app.
 `apps/mac/device-check/drive.sh` starts the app with a small driver inside, which sends it keys, clicks and
 files and draws its window into a picture. It uses no screen recording and no permission, so
 blurred areas look plain in the pictures.
