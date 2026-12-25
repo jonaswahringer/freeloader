@@ -11,26 +11,22 @@ parts of it may be where the native feel needs them.
 
 Electron is out. So is running an iPad app on the Mac.
 
-Nothing has been tried on react-native-macos yet. The first test below is still
-to do.
+### The first test: go, with conditions
 
-### Main risk: PDF import
+A [test app](../../apps/mac/README.md) was built on 25 December 2026. The
+[report](mac-test.md) has the evidence. In short:
 
-| Way | State |
-|---|---|
-| **MuPDF's C library in a native module** | The likely way. Needs a Swift module and an adapter for the core's PDF engine port. Not built |
-| **mupdf.js in Hermes** | Untested. It needs WebAssembly. Hermes announced support in 2026, but we found no proof that it is on in a stable React Native release |
+- **PDF import works** through MuPDF's C library in a native module. All four test PDFs match
+  in full. mupdf.js can't run in Hermes, which has no WebAssembly.
+- **The reading text needs a native text view.** React Native's own stops a selection at the end
+  of a paragraph and is too slow in long chapters.
+- **The repo carries two React Native versions,** 0.83 for the Mac and 0.88 for the Boox.
+- **Still open:** focus stream and the other decorated reading modes weren't tried, and some
+  points need [Jonas's hands](mac-test.md#for-jonas-to-try).
 
-The mupdf.js adapter in this repo is proven in Node only. The core has not run
-in Hermes at all. If neither way works, the PDF engine has to be looked at again.
+### What the first test had to prove
 
-### Other known risks
-
-- `react-native-macos` is at 0.83.2, while React Native is at 0.89.1. The Mac and
-  Boox apps may need two React Native versions in one repo.
-- Expo modules on macOS are experimental, and many don't support it.
-
-### What the first test has to prove
+The results are in the [report](mac-test.md#what-was-to-be-proven).
 
 **It works**
 

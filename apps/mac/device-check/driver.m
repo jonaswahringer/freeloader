@@ -228,6 +228,8 @@ static void run(NSArray<NSString *> *words, NSString *rest) {
     listMenu([text menuForEvent:mouse(NSEventTypeRightMouseDown, number(1), number(2), 1, 0)], @"", out);
     say(@"contextmenu: %@", out);
   } else if ([command isEqual:@"windows"]) {
+    for (NSWindow *window in NSApp.windows)
+      if (window.isVisible && [window isKindOfClass:NSOpenPanel.class]) say(@"open panel%@", window.isKeyWindow ? @" key" : @"");
     for (NSWindow *window in NSApp.orderedWindows)
       if (window.isVisible) say(@"window %ld \"%@\" %@%@ file %@", (long)window.windowNumber, window.title, NSStringFromRect(window.frame), window.isKeyWindow ? @" key" : @"", window.representedURL.lastPathComponent);
   } else if ([command isEqual:@"selection"]) {
@@ -326,7 +328,7 @@ static BOOL shows(NSString *what) {
 __attribute__((constructor)) static void start(void) {
   dispatch_async(dispatch_get_main_queue(), ^{ watchForText(); });
   NSThread *thread = [[NSThread alloc] initWithBlock:^{
-    double sent = 0;
+    double sent = CACurrentMediaTime();
     char *line = NULL;
     size_t capacity = 0;
     ssize_t length;

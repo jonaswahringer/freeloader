@@ -1,13 +1,13 @@
 # TypeScript packages
 
-The parts of the next Freeloader that both apps share. The first app is in
-[`apps/boox`](../apps/boox/README.md). Why they look like this
+The parts of the next Freeloader that both apps share. The apps are in
+[`apps/boox`](../apps/boox/README.md) and, as a test, [`apps/mac`](../apps/mac/README.md). Why they look like this
 is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
 | [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Node, no browser |
-| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node, Electron |
+| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Node, on the machine with the Claude login |
 | [`fidelity`](fidelity) | Scores PDF import against reviewed output | Node, for development |
