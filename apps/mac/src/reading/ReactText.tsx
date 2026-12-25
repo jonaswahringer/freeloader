@@ -7,6 +7,7 @@ const FONTS = { serif: "ui-serif", system: "System", mono: "ui-monospace" } as c
 /**
  * The same chapter without the native text view, to see how far React Native
  * alone gets. Each paragraph is a Text of its own, so a selection ends with it.
+ * It can't draw SVG, so a picture is only described.
  */
 export function ReactText({ paragraphs }: { paragraphs: readonly StyledParagraph[] }) {
   return (
@@ -19,6 +20,7 @@ export function ReactText({ paragraphs }: { paragraphs: readonly StyledParagraph
         <View style={{ paddingLeft: item.indent, marginTop: item.spaceBefore }}>
           {item.marker !== undefined && <Text style={[styles.marker, runStyle(item.runs[0]!), { width: item.indent - 7, lineHeight: item.lineHeight }]}>{item.marker}</Text>}
           <Text selectable style={{ lineHeight: item.lineHeight }}>
+            {item.picture && <Text style={runStyle({ ...item.runs[0]!, color: "secondary" })}>[{item.picture.description || "Picture"}] {item.number}</Text>}
             {item.runs.map((run, i) => <Text key={i} style={runStyle(run)}>{run.text}</Text>)}
           </Text>
         </View>
