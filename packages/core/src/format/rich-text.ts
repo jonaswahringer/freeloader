@@ -52,21 +52,40 @@ export function trim(rich: RichText): RichText {
   return slice(rich, start, Math.max(start, rich.text.trimEnd().length));
 }
 
-/** Rebuilds the text by replacing every match, moving the spans with it. */
+/**
+ * Rebuilds the text by replacing every match, moving the spans with it. A
+ * replacement keeps only the marks that covered all of what it replaces.
+ */
 export function replace(rich: RichText, pattern: RegExp, replacement: string): RichText {
-  const parts: RichText[] = [];
+  const matches = [...rich.text.matchAll(pattern)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  if (matches.length === 0) return rich;
+  let text = "";
   let at = 0;
-  for (const match of rich.text.matchAll(pattern)) {
-    parts.push(slice(rich, at, match.index));
-    const covered = slice(rich, match.index, match.index + match[0].length);
-    // A replacement keeps only the marks that covered all of what it replaces.
-    const whole = covered.spans.filter((s) => s.start === 0 && s.end === covered.text.length);
-    parts.push({ text: replacement, spans: replacement ? whole.map((s) => ({ ...s, start: 0, end: replacement.length })) : [] });
-    at = match.index + match[0].length;
+  /** Where each match begins in the new text. */
+  const placed: number[] = [];
+  for (const { start, end } of matches) {
+    text += rich.text.slice(at, start);
+    placed.push(text.length);
+    text += replacement;
+    at = end;
   }
-  if (at === 0 && parts.length === 0) return rich;
-  parts.push(slice(rich, at));
-  return concat(...parts);
+  text += rich.text.slice(at);
+
+  /** The new place of an edge. One inside a match moves to the side the span has text on. */
+  const moved = (offset: number, side: "start" | "end"): number => {
+    let low = 0;
+    for (let high = matches.length; low < high; ) {
+      const middle = (low + high) >> 1;
+      if (matches[middle]!.end <= offset) low = middle + 1;
+      else high = middle;
+    }
+    // `low` is the first match that ends after the offset.
+    const match = matches[low];
+    if (match && offset > match.start) return placed[low]! + (side === "start" ? replacement.length : 0);
+    return low === 0 ? offset : placed[low - 1]! + replacement.length + offset - matches[low - 1]!.end;
+  };
+  const spans = rich.spans.map((s): Span => ({ ...s, start: moved(s.start, "start"), end: moved(s.end, "end") }));
+  return { text, spans: tidy(spans.filter((s) => s.end > s.start)) };
 }
 
 export function collapseWhitespace(rich: RichText): RichText {
@@ -77,28 +96,28 @@ export function without(rich: RichText, ...types: readonly Span["type"][]): Rich
   return { text: rich.text, spans: rich.spans.filter((s) => !types.includes(s.type)) };
 }
 
-function sameMark(a: Span, b: Span): boolean {
-  if (a.type !== b.type) return false;
-  if (a.type === "link" && b.type === "link") return a.href === b.href && a.target === b.target;
-  // Two note markers side by side are two notes.
-  return a.type !== "noteRef";
+/** The same for marks that join when they touch. Two note markers side by side are two notes. */
+function joinKey(span: Span): string | undefined {
+  if (span.type === "noteRef") return undefined;
+  return span.type === "link" ? JSON.stringify([span.href, span.target]) : span.type;
 }
 
 /** Sorts, and joins spans of one kind that touch, so equal content has equal spans. */
 function tidy(spans: readonly Span[]): Span[] {
   const sorted = [...spans].sort((a, b) => a.start - b.start || b.end - a.end || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
   const out: Span[] = [];
+  /** The last span of each mark, which is also the one that reaches furthest. */
+  const latest = new Map<string, Span>();
   for (const span of sorted) {
-    const joined = lastIndex(out, (o) => o.end >= span.start && sameMark(o, span));
-    if (joined >= 0) {
-      const o = out[joined]!;
-      out[joined] = { ...o, end: Math.max(o.end, span.end) };
-    } else out.push({ ...span });
+    const key = joinKey(span);
+    const before = key === undefined ? undefined : latest.get(key);
+    if (before && before.end >= span.start) {
+      before.end = Math.max(before.end, span.end);
+      continue;
+    }
+    const own = { ...span };
+    out.push(own);
+    if (key !== undefined) latest.set(key, own);
   }
   return out;
-}
-
-function lastIndex<T>(list: readonly T[], test: (value: T) => boolean): number {
-  for (let i = list.length - 1; i >= 0; i--) if (test(list[i]!)) return i;
-  return -1;
 }
