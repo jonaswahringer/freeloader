@@ -17,6 +17,12 @@ export interface PdfDocument {
   readonly author?: string | undefined;
   /** 0-based. Pages are read once and in order, so the adapter may free each one. */
   page(index: number): Promise<PdfPage>;
+  /**
+   * The same page as it is drawn, as SVG with its text as outlines. Figures and
+   * formulas are cut out of it. Asked for after all pages were read, and only
+   * for pages that have some.
+   */
+  drawing(index: number): Promise<string>;
   close(): void;
 }
 

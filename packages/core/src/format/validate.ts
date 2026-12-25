@@ -27,17 +27,20 @@ export function validateBook(value: unknown): Problem[] {
 
 export function parseBook(value: unknown): Book {
   const version = (value as { formatVersion?: unknown } | null)?.formatVersion;
-  if (typeof version === "number" && version !== FORMAT_VERSION) {
+  if (typeof version === "number" && version !== FORMAT_VERSION && version !== 1) {
     throw new InvalidBookError([
-      { path: "formatVersion", message: `version ${version} is not supported; this build reads ${FORMAT_VERSION}` },
+      { path: "formatVersion", message: `version ${version} is not supported; this build reads 1 to ${FORMAT_VERSION}` },
     ]);
   }
-  const problems = validateBook(value);
+  // Version 2 only added pictures, so every older book is a book without any.
+  const book = version === 1 ? { ...(value as object), formatVersion: FORMAT_VERSION } : value;
+  const problems = validateBook(book);
   if (problems.length > 0) throw new InvalidBookError(problems);
-  return value as Book;
+  return book as Book;
 }
 
 const SINGLE_ITEM = new Set<Block["kind"]>(["paragraph", "equation", "caption"]);
+const WITH_PICTURE = new Set<Block["kind"]>(["equation", "caption"]);
 
 function semanticProblems(book: Book): Problem[] {
   const problems: Problem[] = [];
@@ -49,6 +52,8 @@ function semanticProblems(book: Book): Problem[] {
     ids.add(id);
   };
   const links: { path: string; target: string }[] = [];
+  const pictures = new Set(Object.keys(book.pictures ?? {}));
+  const shown = new Set<string>();
 
   claim("id", book.id);
   book.chapters.forEach((chapter, c) => {
@@ -63,6 +68,10 @@ function semanticProblems(book: Book): Problem[] {
         const path = `${at}.blocks.${b}`;
         claim(path, block.id);
         checkBlock(block, path, add);
+        if (block.picture !== undefined) {
+          shown.add(block.picture);
+          if (!pictures.has(block.picture)) add(path, `picture ${block.picture} does not exist`);
+        }
         block.items.forEach((item, i) => {
           for (const span of item.spans ?? []) {
             if (span.type === "link" && span.target) links.push({ path: `${path}.items.${i}`, target: span.target });
@@ -72,11 +81,13 @@ function semanticProblems(book: Book): Problem[] {
     });
   });
   for (const { path, target } of links) if (!ids.has(target)) add(path, `link target ${target} does not exist`);
+  for (const id of pictures) if (!shown.has(id)) add(`pictures.${id}`, "no block shows this picture");
   return problems;
 }
 
 function checkBlock(block: Block, path: string, add: (path: string, message: string) => void): void {
   if (SINGLE_ITEM.has(block.kind) && block.items.length !== 1) add(path, `a ${block.kind} has exactly one item`);
+  if (block.picture !== undefined && !WITH_PICTURE.has(block.kind)) add(path, "only an equation or a caption has a picture");
   if (block.language !== undefined && block.kind !== "code") add(path, "only code has a language");
   if (block.headerRows !== undefined) {
     if (block.kind !== "table") add(path, "only a table has headerRows");

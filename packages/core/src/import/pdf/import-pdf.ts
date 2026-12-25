@@ -10,9 +10,11 @@ import type { Element, TextLine } from "./elements.ts";
 import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
 import { linkNotes, takeCited } from "./notes.ts";
+import { cutPictures } from "./pictures.ts";
 import { readColumn } from "./read-column.ts";
 import { stitch } from "./stitch.ts";
 import { Hyphenation, joinLines, pieceText, toRichText, type RichOptions } from "./text.ts";
+import { findZones } from "./zones.ts";
 
 export interface PdfOptions {
   /** File name, kept in the book as its source and used as the title of last resort. */
@@ -33,36 +35,42 @@ export async function importPdf(bytes: Uint8Array, engine: PdfEngine, options: P
  * SHA-256 in lower-case hex. Closes the document.
  */
 export async function importPdfDocument(document: PdfDocument, hash: string, options: PdfOptions = {}): Promise<Book> {
-  const pages: PdfPage[] = [];
   try {
-    for (let i = 0; i < document.pageCount; i++) {
-      pages.push(await document.page(i));
-      options.onPage?.(i + 1, document.pageCount);
-    }
+    return await read(document, hash, options);
   } finally {
     document.close();
+  }
+}
+
+async function read(document: PdfDocument, hash: string, options: PdfOptions): Promise<Book> {
+  const pages: PdfPage[] = [];
+  for (let i = 0; i < document.pageCount; i++) {
+    pages.push(await document.page(i));
+    options.onPage?.(i + 1, document.pageCount);
   }
   const letters = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.runs.reduce((k, r) => k + r.text.trim().length, 0), 0), 0);
   if (letters < pages.length * 10) throw new ImportError("no-text", "This PDF has no text, only pictures of pages. It needs text recognition (OCR) first.");
 
   const source = { format: "pdf" as const, name: options.name, contentHash: hash };
-  return finishBook(structure(pages, { title: document.title, author: document.author, source }));
+  return finishBook(await structure(pages, document, source));
 }
 
 /** From printed pages to a book: rows, elements, joined elements, chapters. */
-function structure(pages: readonly PdfPage[], about: { title: string | undefined; author: string | undefined; source: BookDraft["source"] }): BookDraft {
+async function structure(pages: readonly PdfPage[], document: PdfDocument, source: BookDraft["source"]): Promise<BookDraft> {
   const layout = layOut(pages);
   const hyphenation = new Hyphenation(pages.flatMap((p) => p.lines.map((l) => l.runs.map((r) => r.text).join(""))));
   const text = (lines: readonly TextLine[], options?: RichOptions) => toRichText(joinLines(lines, hyphenation), options);
   const diagnostics: Diagnostic[] = [];
   const titlePage = takeTitlePage(layout);
+  const columns = layout.columns.map((column) => ({ column, zones: findZones(column, layout.metrics) }));
+  const pictures = await cutPictures(columns, layout.metrics, document);
 
   const elements: Element[] = [];
   const notes: Element[] = [];
   const uncited: Element[] = [];
   let figureLabels = 0, ornaments = 0;
   for (const page of new Set(layout.columns.map((c) => c.page))) {
-    const contents = layout.columns.filter((c) => c.page === page).map((c) => readColumn(c, layout.metrics));
+    const contents = columns.filter((c) => c.column.page === page).map((c) => readColumn(c.column, c.zones, layout.metrics));
     const own = contents.flatMap((c) => c.elements);
     const found: Element[] = [];
     for (const note of contents.flatMap((c) => c.notes)) {
@@ -98,23 +106,26 @@ function structure(pages: readonly PdfPage[], about: { title: string | undefined
   const report = (code: string, count: number, message: string, severity: Diagnostic["severity"] = "info") => {
     if (count > 0) diagnostics.push({ code, severity, message, count });
   };
-  report("figure.labels-dropped", figureLabels, "Lines of text drawn inside figures were left out; the captions are kept");
+  report("figure.missing", pictures.figuresMissing, "Figures whose drawing was not found have only their caption", "warning");
+  report("figure.labels", figureLabels, "Lines of text drawn inside figures are only in the pictures");
+  report("equation.text", pictures.formulasMissing, "Formulas that could not be cut out are kept as text, which may be hard to read", "warning");
+  report("equation.unsure", pictures.formulasUnsure, "Formulas with other signs close to them may lack a part", "warning");
   report("ornament.dropped", ornaments, "Ornaments between passages were left out");
   report("footnote.uncited", uncited.length, "Footnotes whose number was not found in the text stand at the end of their page", "warning");
   const blank = pages.filter((p) => p.lines.length === 0 && p.graphics.some((g) => g.kind === "image")).length;
   report("page.no-text", blank, "Pages that are only a picture have no text to import", "warning");
 
-  const title = about.title ?? titlePage.title ?? about.source.name?.replace(/\.pdf$/i, "") ?? "Untitled";
+  const title = document.title ?? titlePage.title ?? source.name?.replace(/\.pdf$/i, "") ?? "Untitled";
   const chapters = buildChapters(flow, { title });
   if (chapters.length === 1) report("chapters.none", 1, "No chapter headings were found, so the book is one chapter", "warning");
-  return { title, author: about.author, source: about.source, importer: { name: "pdf", version: IMPORTER_VERSION }, chapters, diagnostics };
+  return { title, author: document.author, source, importer: { name: "pdf", version: IMPORTER_VERSION }, chapters, diagnostics };
 }
 
 type ToText = (lines: readonly TextLine[], options?: RichOptions) => RichText;
 
 function toBlock(element: Element, text: ToText): DraftBlock {
   const kind = element.kind as Exclude<Element["kind"], "heading">;
-  const base = { page: element.page, ...(element.label ? { label: text(element.label).text } : {}) };
+  const base = { page: element.page, picture: element.picture, ...(element.label ? { label: text(element.label).text } : {}) };
   switch (kind) {
     case "contents": return { ...base, kind: "bulletList", items: element.entries.map((e) => ({ content: text(e.lines) })) };
     case "caption": {

@@ -7,6 +7,7 @@ type Opened = { status: "opened"; id: number; pageCount: number; title: string; 
 const native = requireNativeModule<{
   open(bytes: Uint8Array): Promise<Opened | { status: "password" } | { status: "unreadable" }>;
   readPage(id: number, index: number): Promise<{ values: Uint8Array; fonts: string }>;
+  drawPage(id: number, index: number): Promise<string>;
   close(id: number): Promise<void>;
 }>("PdfEngine");
 
@@ -24,6 +25,7 @@ export const nativePdfEngine: PdfEngine = {
       title: file.title.trim() || undefined,
       author: file.author.trim() || undefined,
       page: async (index) => readPage(await native.readPage(file.id, index)),
+      drawing: (index) => native.drawPage(file.id, index),
       close: () => void native.close(file.id),
     };
   },

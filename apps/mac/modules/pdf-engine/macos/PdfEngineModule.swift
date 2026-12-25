@@ -32,6 +32,12 @@ public final class PdfEngineModule: Module {
       ]
     }.runOnQueue(queue)
 
+    AsyncFunction("drawPage") { (id: Int, index: Int) throws -> String in
+      guard let file = self.files[id], let svg = fl_pdf_draw_page(file, Int32(index)) else { throw PageUnreadable(index) }
+      defer { free(svg) }
+      return String(cString: svg)
+    }.runOnQueue(queue)
+
     AsyncFunction("close") { (id: Int) in
       fl_pdf_close(self.files.removeValue(forKey: id))
     }.runOnQueue(queue)

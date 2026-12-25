@@ -22,7 +22,7 @@ const full = (text: string) => text.padEnd((RIGHT - LEFT) / 5, "x");
 const page = (lines: PdfLine[], graphics: PdfGraphic[] = []): PdfPage => ({ width: WIDTH, height: 600, lines, graphics });
 
 function engine(pages: PdfPage[], about: Partial<PdfDocument> = {}): PdfEngine {
-  return { open: async () => ({ pageCount: pages.length, page: async (i) => pages[i]!, close: () => {}, ...about }) };
+  return { open: async () => ({ pageCount: pages.length, page: async (i) => pages[i]!, drawing: async () => "<svg/>", close: () => {}, ...about }) };
 }
 const read = async (pages: PdfPage[], about: Partial<PdfDocument> = {}) => valid(await importPdf(new Uint8Array([1, 2, 3]), engine(pages, about), { name: "book.pdf" }));
 

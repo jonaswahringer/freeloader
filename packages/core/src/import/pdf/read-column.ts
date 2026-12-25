@@ -1,7 +1,8 @@
+import type { Picture } from "../../format/schema.ts";
 import { splitCell, type Cell, type Column, type Metrics, type Row } from "./layout.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
-import { findZones, isLanguageTag, noteMarker, type Zone } from "./zones.ts";
+import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
 export interface ColumnContent {
   elements: Element[];
@@ -14,28 +15,26 @@ const ORNAMENT = /^[⁂*•·✦✧❦❧~–—\s]{1,9}$/;
 const LEADER = /(?:[·.…]\s*){5,}/;
 /** In a list of contents a title can be so long that only a few dots have room. */
 const ENTRY_END = /\s*(?:[·.…]\s*){5,}$|(?:\s[·.…]){2,}\s*$/;
-const EQUATION_LABEL = /^\((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?\)$/;
 const ATTRIBUTION = /^(?:—|–|--)\s*(?=\S)/;
 /** A dash marks an entry only below an entry with another marker; elsewhere it is speech or a source. */
 const DASH = /^\s*[–—-](?=\s)/;
-const LIST_MARKER = /^\s*(?:([•◦▪‣●○■])|(\d{1,3}|[a-z])([.)]))(?=\s|$)/;
 
-/** Reads one column from top to bottom into elements. */
-export function readColumn(column: Column, metrics: Metrics): ColumnContent {
-  return new Reader(column, metrics).read();
+/** Reads one column from top to bottom into elements. `zones` says what each row is part of. */
+export function readColumn(column: Column, zones: readonly Zone[], metrics: Metrics): ColumnContent {
+  return new Reader(column, zones, metrics).read();
 }
 
 class Reader {
   readonly #column: Column;
   readonly #m: Metrics;
-  readonly #zones: Zone[];
+  readonly #zones: readonly Zone[];
   readonly #out: ColumnContent = { elements: [], notes: [], figureLabels: 0, ornaments: 0 };
   #at = 0;
 
-  constructor(column: Column, metrics: Metrics) {
+  constructor(column: Column, zones: readonly Zone[], metrics: Metrics) {
     this.#column = column;
     this.#m = metrics;
-    this.#zones = findZones(column, metrics);
+    this.#zones = zones;
   }
 
   read(): ColumnContent {
@@ -69,11 +68,12 @@ class Reader {
       case "figure": this.#at++; this.#out.figureLabels++; return;
       case "caption": {
         const rows = this.#take((_, z, last) => z === zone || (z.type === "caption" && last !== undefined && z.of === zone.of && this.#isNear(last, this.#row()!)));
-        this.#push("caption", rows, [{ lines: rows.map(linesOf) }]);
+        this.#push("caption", rows, [{ lines: rows.map(linesOf) }], { picture: zone.picture });
         return;
       }
       case "code": return this.#code(this.#take((_, z) => same(z)));
       case "box": return this.#box(this.#take((_, z) => same(z)));
+      case "equation": return this.#equation(this.#take((_, z) => same(z)), zone.label, zone.picture);
       case "table": return this.#table(zone.id);
       case "quote": return this.#quote(this.#take((_, z) => same(z)));
       default: this.#text();
@@ -204,7 +204,7 @@ class Reader {
       this.#out.ornaments++;
       return;
     }
-    if (row.cells.length > 1 && EQUATION_LABEL.test(row.cells[row.cells.length - 1]!.text.trim())) return this.#equation();
+    if (row.cells.length > 1 && equationLabel(row, this.#column)) return this.#equation(this.#equationRows(), row);
     if (this.#startsList(row)) return this.#list();
     const inset = row.x0 - this.#column.left > this.#m.bodySize * 1.7 && !row.besideDropCap;
     if (inset && row.italic) return this.#quote(this.#take((r, z, last) => z.type === "text" && r.italic && (!last || r.baseline - last.baseline < r.size * 1.9) && !ATTRIBUTION.test(r.text.trim())));
@@ -247,14 +247,18 @@ class Reader {
     }));
   }
 
-  #equation(): void {
+  /** The rows of a formula that is only known by the number at its end. */
+  #equationRows(): Row[] {
     const { left, right } = this.#column;
-    const label = this.#row()!.cells[this.#row()!.cells.length - 1]!;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last
+    return this.#take((r, z, last) => z.type === "text" && (!last
       // A long equation runs on below, still centred.
       || (r.italic && r.cells.length === 1 && r.x0 > left + this.#m.bodySize * 1.7 && right - r.x1 > this.#m.bodySize && r.baseline - last.baseline < r.size * 2)));
+  }
+
+  #equation(rows: readonly Row[], labelled: Row | undefined, picture?: Picture): void {
+    const label = labelled && equationLabel(labelled, this.#column);
     const lines = rows.map((r) => r.cells.filter((c) => c !== label).flatMap((c) => c.pieces));
-    this.#push("equation", rows, [{ lines }], { label: [label.pieces] });
+    this.#push("equation", rows, [{ lines }], { label: label && [label.pieces], picture });
   }
 
   #startsList(row: Row): boolean {
@@ -341,7 +345,7 @@ class Reader {
     if (row.besideDropCap) return false;
     const match = LIST_MARKER.exec(row.text);
     if (match && (match[1] || match[2] === "1") && (row.cells.length > 1 || match[1] || row.x0 > this.#column.left + this.#m.bodySize * 0.4)) return true;
-    if (row.cells.length > 1 && EQUATION_LABEL.test(row.cells[row.cells.length - 1]!.text.trim())) return true;
+    if (row.cells.length > 1 && equationLabel(row, this.#column)) return true;
     if (ORNAMENT.test(row.text) || LEADER.test(row.text)) return true;
     const inset = row.x0 - this.#column.left > this.#m.bodySize * 1.7;
     return inset && (row.italic || row.size < this.#m.bodySize - 0.3);

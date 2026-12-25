@@ -1,7 +1,7 @@
 # Freeloader for the Boox
 
 An Android reader for e-ink: pages without animation, turned by tap or page button.
-It opens PDF, Markdown and HTML files and books in [format v1](../../docs/book-format-v1.md), and
+It opens PDF, Markdown and HTML files and books in [format v1](../../docs/book-format.md), and
 goes back to the same words after a restart or a change of text size. There are no AI features yet.
 
 - **Install it:** [INSTALL.md](INSTALL.md)

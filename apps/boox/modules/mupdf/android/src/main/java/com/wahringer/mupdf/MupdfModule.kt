@@ -21,6 +21,7 @@ class MupdfModule : Module() {
       Property("title") { pdf: OpenPdf -> pdf.title }
       Property("author") { pdf: OpenPdf -> pdf.author }
       AsyncFunction("readPage") { pdf: OpenPdf, index: Int -> pdf.readPage(index) }
+      AsyncFunction("drawPage") { pdf: OpenPdf, index: Int -> pdf.drawPage(index) }
       Function("close") { pdf: OpenPdf -> pdf.close() }
     }
   }

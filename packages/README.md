@@ -6,7 +6,7 @@ is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
-| [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
+| [`core`](core) | [Book format v1](../docs/book-format.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
 | [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Bun. The apps reach the same library through native modules: [Boox](../apps/boox/modules/mupdf), [Mac](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Bun, on the machine with the Claude login |
