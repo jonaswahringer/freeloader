@@ -1,0 +1,67 @@
+import { openBookFile, type MeasuredPiece, type Page } from "@freeloader/reader";
+import { chapterPieces, paginate } from "@freeloader/reader";
+import { utf8ToBytes } from "@noble/hashes/utils.js";
+import { registerRootComponent } from "expo";
+import { useRef, useState } from "react";
+import { Text, useWindowDimensions, View } from "react-native";
+import { ChapterMeasurer } from "../src/reading/ChapterMeasurer.tsx";
+import { PageView } from "../src/reading/PageView.tsx";
+import cases from "./cases.json";
+
+/**
+ * A screen in place of the app: does every page come out as high as planned? If
+ * Android broke a line elsewhere when drawing than when measuring, a page would
+ * be higher, and its last line would be cut off.
+ */
+const HEIGHT = 720;
+const chapters = [15, 21, 36].flatMap((textSize) =>
+  cases.flatMap(({ path, text }) => openBookFile({ path, bytes: utf8ToBytes(text) }).chapters.map((chapter) => ({ path, textSize, chapter }))));
+
+function PageCheck() {
+  const width = Math.floor(useWindowDimensions().width) - 56;
+  const [index, setIndex] = useState(0);
+  const [measured, setMeasured] = useState<MeasuredPiece[] | null>(null);
+  const totals = useRef({ pages: 0, wrong: 0 });
+  const left = useRef(0);
+  const job = chapters[index];
+  if (!job) return <Text style={{ padding: 40, fontSize: 16 }}>{JSON.stringify(totals.current)}</Text>;
+
+  const { path, textSize, chapter } = job;
+  const pieces = chapterPieces(chapter);
+  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} textSize={textSize} width={width} onMeasured={setMeasured} />;
+
+  const pages = paginate(pieces, measured, HEIGHT);
+  if (left.current === 0) left.current = pages.length;
+  const check = (page: number, height: number) => {
+    totals.current.pages++;
+    const planned = plannedHeight(pages[page]!, measured);
+    if (Math.abs(height - planned) > 1 || planned > HEIGHT) {
+      totals.current.wrong++;
+      console.log(`page-check WRONG ${path} at ${textSize}, "${chapter.title}", page ${page + 1}: ${height}, planned ${planned}`);
+    }
+    if (--left.current > 0) return;
+    if (index === chapters.length - 1) console.log(`page-check done: ${totals.current.pages} pages, ${totals.current.wrong} wrong`);
+    setMeasured(null);
+    setIndex(index + 1);
+  };
+  return (
+    <View key={index} style={{ width }}>
+      {pages.map((_, i) => (
+        <View key={i} style={{ position: "absolute", width }} collapsable={false} onLayout={(e) => check(i, e.nativeEvent.layout.height)}>
+          <PageView layout={{ chapter: index, textSize, pieces, pages }} at={{ piece: pages[i]!.slices[0]!.piece, offset: pages[i]!.slices[0]!.start }} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function plannedHeight(page: Page, measured: readonly MeasuredPiece[]): number {
+  return page.slices.reduce((sum, { piece, start, end, spaceBefore }) => {
+    const lines = measured[piece]!.lines;
+    // An empty line starts and ends at the same place.
+    const shown = lines.filter((line, i) => (i === 0 ? 0 : lines[i - 1]!.end) >= start && line.end <= end);
+    return sum + spaceBefore + shown.reduce((height, line) => height + line.height, 0);
+  }, 0);
+}
+
+registerRootComponent(PageCheck);

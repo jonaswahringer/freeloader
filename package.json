@@ -2,14 +2,15 @@
   "name": "freeloader",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
+  "workspaces": ["packages/*", "apps/*"],
   "engines": { "node": ">=22.18" },
   "scripts": {
     "check": "npm run typecheck && npm test && npm run score",
-    "typecheck": "tsc -p packages/core && tsc -p packages/pdf-mupdf && tsc -p packages/relay && tsc -p packages/fidelity",
+    "typecheck": "tsc -p packages/core && tsc -p packages/pdf-mupdf && tsc -p packages/relay && tsc -p packages/fidelity && tsc -p packages/reader && tsc -p apps/boox",
     "test": "node --test \"packages/*/test/**/*.test.ts\"",
     "schema": "node packages/core/scripts/write-schema.ts",
     "score": "node packages/fidelity/src/cli.ts",
+    "convert": "node packages/pdf-mupdf/src/convert.ts",
     "relay": "node packages/relay/src/main.ts"
   },
   "devDependencies": { "@types/node": "^22.0.0", "typescript": "^7.1.0" }
