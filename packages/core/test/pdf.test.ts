@@ -88,7 +88,7 @@ test("a scanned PDF is refused, and a book without headings is one chapter", asy
 test("the document is closed when a page cannot be read", async () => {
   let closed = false;
   const failing = engine([page([])], { page: async () => { throw new Error("broken page"); }, close: () => { closed = true; } });
-  await assert.rejects(importPdf(new Uint8Array(1), failing), /broken page/);
+  await assert.rejects(importPdf(new Uint8Array(1), failing), { name: "ImportError", code: "unreadable", message: /page 1 / });
   assert.ok(closed);
 });
 
@@ -168,4 +168,10 @@ test("chapters without dots belong to the contents too", async () => {
   const [list, ...rest] = blocksOf(await read(pages));
   assert.equal(rest.length, 0);
   assert.deepEqual(list!.items.map((i) => i.text), ["One", "1.1 Aa", "1.2 Bb", "Two", "2.1 Cc", "2.2 So long that it has"]);
+});
+
+test("code letters without any width don't push the next ones out without end", async () => {
+  const code = (text: string, y: number, x: number, x1: number): PdfLine => ({ ...line(text, y, { mono: true, x }), box: { x0: x, x1, y0: y - 10, y1: y + 3 }, runs: [{ ...line(text, y, { mono: true, x }).runs[0]!, x1, starts: Array.from(text, () => x) }] });
+  const book = await read([page([line("Some words of prose before the code.", 100), code("if (a) {", 130, 50, 90), code("b", 142, 90, 90), code("}", 154, 50, 55)])]);
+  assert.ok(blocksOf(book).every((b) => blockText(b).length < 2000));
 });

@@ -2,7 +2,7 @@ import { utf8ToBytes } from "@noble/hashes/utils.js";
 import type { Picture } from "../../format/schema.ts";
 import { isExternal, resolveReference } from "../text/source.ts";
 import { fromBase64 } from "./base64.ts";
-import { readImage, TEXT_PIXELS } from "./read-image.ts";
+import { isImageSize, readImage, TEXT_PIXELS } from "./read-image.ts";
 
 /** Gives a file that lies beside the text, or undefined. `path` is relative to the book folder, with `/`. */
 export type ReadFile = (path: string) => Uint8Array | undefined;
@@ -26,7 +26,7 @@ export function imageFinder(readFile: ReadFile = () => undefined): FindImage {
   return (base, reference, width) => {
     const path = /^data:/i.test(reference) ? undefined : pathBeside(base, reference);
     const picture = path === undefined ? fromDataAddress(reference) : beside(path);
-    if (!picture || !width) return picture;
+    if (!picture || width === undefined || !isImageSize(width)) return picture;
     const wanted = width / TEXT_PIXELS;
     return { ...picture, width: wanted, height: (picture.height * wanted) / picture.width };
   };

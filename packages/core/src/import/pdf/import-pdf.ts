@@ -45,7 +45,7 @@ export async function importPdfDocument(document: PdfDocument, hash: string, opt
 async function read(document: PdfDocument, hash: string, options: PdfOptions): Promise<Book> {
   const pages: PdfPage[] = [];
   for (let i = 0; i < document.pageCount; i++) {
-    pages.push(await document.page(i));
+    pages.push(await readPage(document, i));
     options.onProgress?.(i + 1, document.pageCount * 2);
   }
   const letters = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.runs.reduce((k, r) => k + r.text.trim().length, 0), 0), 0);
@@ -53,6 +53,15 @@ async function read(document: PdfDocument, hash: string, options: PdfOptions): P
 
   const source = { format: "pdf" as const, name: options.name, contentHash: hash };
   return finishBook(await structure(pages, document, source, (page) => options.onProgress?.(pages.length + page, pages.length * 2)));
+}
+
+/** An engine opens a damaged file as far as it can, and may only fail at one of its pages. */
+async function readPage(document: PdfDocument, index: number): Promise<PdfPage> {
+  try {
+    return await document.page(index);
+  } catch {
+    throw new ImportError("unreadable", `This PDF is damaged: page ${index + 1} could not be read.`);
+  }
 }
 
 /** From printed pages to a book: rows, elements, joined elements, chapters. */
