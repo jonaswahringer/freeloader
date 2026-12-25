@@ -158,6 +158,33 @@ test("a web page that points its own name at loopback is refused", async () => {
   assert.equal(status, 403);
 });
 
+test("a page from elsewhere is refused by its origin, and never starts a process", async () => {
+  const ask = async (origin?: string, path = "/ask") => (await fetch(url(path), {
+    method: path === "/ask" ? "POST" : "GET", headers: { "content-type": "application/json", ...(origin === undefined ? {} : { origin }) },
+    ...(path === "/ask" ? { body: JSON.stringify({ prompt: `from ${origin}`, model: "haiku", priority: "interactive" }) } : {}),
+  })).status;
+  for (const origin of ["https://evil.example", "http://127.0.0.1.evil.example", "http://localhost.evil.example:4817", "null", "", "file://", "chrome-extension://abc"]) {
+    assert.equal(await ask(origin), 403, origin);
+    assert.equal(await ask(origin, "/health"), 403, origin);
+    assert.ok(!calls().some((c) => c.prompt === `from ${origin}`), origin);
+  }
+  assert.equal(await ask(url("")), 200);
+});
+
+test("only the names it was given count as the relay's own", async () => {
+  const own = await startRelay({ port: 0, directory, binary: "/nonexistent", allowedHosts: ["mini.example"] });
+  const status = (host: string) => new Promise((resolve) => httpRequest({ host: "127.0.0.1", port: own.port, path: "/health", headers: { host } }, (r) => { r.resume(); resolve(r.statusCode); }).end());
+  for (const host of ["mini.example", "MINI.example:443", "localhost:1", "[::1]:4817"]) assert.equal(await status(host), 200, host);
+  for (const host of ["mini.example.evil.example", "evil.example", "xmini.example", "127.0.0.1.evil.example", "mini.example:80:80", "0.0.0.0"]) assert.equal(await status(host), 403, host);
+  await own.close();
+});
+
+test("a page can't ask the browser for leave to send a question", async () => {
+  const response = await fetch(url("/ask"), { method: "OPTIONS", headers: { "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
 test("the relay answers on loopback only", async () => {
   const outside = Object.values(networkInterfaces()).flat().filter((a) => a && !a.internal && a.family === "IPv4").map((a) => a!.address);
   for (const host of outside) {

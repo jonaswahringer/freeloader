@@ -115,3 +115,8 @@ test("a book from a newer format is refused by name", () => {
   assert.throws(() => parseBook({ ...make(), formatVersion: 3 }), (e: Error) => e instanceof InvalidBookError && /version 3 is not supported/.test(e.message));
   assert.throws(() => parseBook(null), InvalidBookError);
 });
+
+test("text that looks like a numbered copy of other text still gets its own id", () => {
+  make("x\n\nx\n\nx|2\n\nx|2\n\nx|2|2\n\nx");
+  assert.deepEqual(blocksOf(make("x\n\nx\n\ny")).map((b) => b.id), blocksOf(make("x\n\nx\n\ny\n\nx|2")).map((b) => b.id).slice(0, 3), "the ids of the others stay");
+});

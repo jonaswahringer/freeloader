@@ -5,6 +5,11 @@ import { toBase64 } from "./base64.ts";
 /** On the web, text is 16 pixels high unless a page says otherwise. */
 export const TEXT_PIXELS = 16;
 
+/** False for a size in pixels that is no number, or that nobody can have meant. */
+export function isImageSize(pixels: number): boolean {
+  return pixels > 0.01 && pixels < 1e6;
+}
+
 type Size = [width: number, height: number];
 
 /** An image file as a picture in its own size. Undefined for other files and damaged ones. */
@@ -79,7 +84,7 @@ function readSvg(bytes: Uint8Array): Picture | undefined {
   const size: Size = boxWidth > 0 && boxHeight > 0
     ? [width ?? ((height ?? boxHeight) * boxWidth) / boxHeight, height ?? ((width ?? boxWidth) * boxHeight) / boxWidth]
     : [width ?? 0, height ?? 0];
-  if (!(size[0] > 0 && size[1] > 0)) return undefined;
+  if (!size.every(isImageSize)) return undefined;
   // Without a view box an SVG is cut off instead of scaled.
   const data = box ? source : source.replace("<svg", `<svg viewBox="0 0 ${size[0]} ${size[1]}"`);
   return { type: "image/svg+xml", data, width: size[0] / TEXT_PIXELS, height: size[1] / TEXT_PIXELS };

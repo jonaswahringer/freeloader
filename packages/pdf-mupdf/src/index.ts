@@ -18,10 +18,10 @@ export const mupdfEngine: PdfEngine = {
       document.destroy();
       throw new ImportError("password", "This PDF is protected by a password.");
     }
-    const pageCount = document.countPages();
+    const pageCount = countPages(document);
     if (pageCount === 0) {
       document.destroy();
-      throw new ImportError("unreadable", "This PDF has no pages.");
+      throw new ImportError("unreadable", "This PDF has no pages, or is damaged.");
     }
     return {
       pageCount,
@@ -33,6 +33,15 @@ export const mupdfEngine: PdfEngine = {
     } satisfies PdfDocument;
   },
 };
+
+/** 0 when the file is so damaged that its pages can't be found. */
+function countPages(document: mupdf.Document): number {
+  try {
+    return document.countPages();
+  } catch {
+    return 0;
+  }
+}
 
 function metadata(document: mupdf.Document, key: string): string | undefined {
   return document.getMetaData(key)?.trim() || undefined;

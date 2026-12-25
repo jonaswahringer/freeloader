@@ -385,13 +385,17 @@ function dropPrefix(line: TextLine, count: number): TextLine {
   return trimPieces(out);
 }
 
+/** Further to the right than any code; only letters of a broken size lead there. */
+const MAX_CODE_COLUMN = 400;
+
 /** The line as typed, with an indent that is only drawn turned back into spaces. */
 function codeText(row: Row, left: number): string {
   const [first, ...rest] = row.cells;
   const text = first!.text.trimEnd();
   const advance = text.length > 0 ? (first!.box.x1 - first!.box.x0) / text.length : row.size * 0.6;
-  let out = " ".repeat(Math.max(0, Math.round((first!.box.x0 - left) / advance))) + text;
-  for (const cell of rest) out = out.padEnd(Math.round((cell.box.x0 - left) / advance)) + cell.text.trimEnd();
+  const column = (cell: Cell) => Math.min(MAX_CODE_COLUMN, Math.max(0, Math.round((cell.box.x0 - left) / advance) || 0));
+  let out = " ".repeat(column(first!)) + text;
+  for (const cell of rest) out = out.padEnd(column(cell)) + cell.text.trimEnd();
   return out;
 }
 

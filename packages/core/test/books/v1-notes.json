@@ -1,0 +1,210 @@
+{
+ "formatVersion": 1,
+ "id": "book_70630e17ccedb0fd",
+ "title": "Field notes",
+ "source": {
+  "format": "markdown",
+  "contentHash": "sha256:70630e17ccedb0fd6219c7b898eb1e7bb2fe8aef9fef8b315ca7ba7416abf897",
+  "name": "notes.md"
+ },
+ "importer": {
+  "name": "markdown",
+  "version": "1.0.0"
+ },
+ "chapters": [
+  {
+   "id": "c_497a5ef810ccf6bb",
+   "title": "Harbour",
+   "role": "body",
+   "sections": [
+    {
+     "id": "s_0b6c100918d3da10",
+     "level": 0,
+     "blocks": [
+      {
+       "id": "b_2bb688e2aa5475d0",
+       "kind": "paragraph",
+       "items": [
+        {
+         "text": "The boats leave before dawn, and come back when the wind turns.",
+         "spans": [
+          {
+           "type": "emphasis",
+           "start": 52,
+           "end": 56
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "b_d58c00fc616a323c",
+       "kind": "caption",
+       "label": "Figure 1",
+       "items": [
+        {
+         "text": "The harbour wall"
+        }
+       ]
+      },
+      {
+       "id": "b_f5d7df24aaf34811",
+       "kind": "bulletList",
+       "items": [
+        {
+         "text": "Nets are mended on Mondays",
+         "marker": "•",
+         "spans": [
+          {
+           "type": "strong",
+           "start": 19,
+           "end": 26
+          }
+         ]
+        },
+        {
+         "text": "Ropes are never thrown away 🪢",
+         "marker": "•"
+        }
+       ]
+      },
+      {
+       "id": "b_bd35a305ad3aee97",
+       "kind": "paragraph",
+       "items": [
+        {
+         "text": "The boats leave before dawn, and come back when the wind turns.",
+         "spans": [
+          {
+           "type": "emphasis",
+           "start": 52,
+           "end": 56
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c_5240a5fbd4afa0e5",
+   "title": "Tides",
+   "role": "body",
+   "sections": [
+    {
+     "id": "s_9687d4ef4fd129f8",
+     "level": 0,
+     "blocks": [
+      {
+       "id": "b_87e1f0912be1676c",
+       "kind": "table",
+       "headerRows": 1,
+       "items": [
+        {
+         "text": "Day\tHigh\tLow",
+         "cells": [
+          {
+           "start": 0,
+           "end": 3
+          },
+          {
+           "start": 4,
+           "end": 8
+          },
+          {
+           "start": 9,
+           "end": 12
+          }
+         ]
+        },
+        {
+         "text": "Mon\t04:10\t10:20",
+         "cells": [
+          {
+           "start": 0,
+           "end": 3
+          },
+          {
+           "start": 4,
+           "end": 9
+          },
+          {
+           "start": 10,
+           "end": 15
+          }
+         ]
+        },
+        {
+         "text": "Tue\t05:00\t11:05",
+         "cells": [
+          {
+           "start": 0,
+           "end": 3
+          },
+          {
+           "start": 4,
+           "end": 9
+          },
+          {
+           "start": 10,
+           "end": 15
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "b_a12ea521c6464703",
+       "kind": "paragraph",
+       "items": [
+        {
+         "text": "See the harbour for the names.1",
+         "spans": [
+          {
+           "type": "link",
+           "start": 4,
+           "end": 15,
+           "target": "c_497a5ef810ccf6bb"
+          },
+          {
+           "type": "noteRef",
+           "label": "1",
+           "start": 30,
+           "end": 31
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "b_05969b591be51802",
+       "kind": "footnote",
+       "items": [
+        {
+         "text": "Names change with every owner.",
+         "marker": "1"
+        }
+       ]
+      },
+      {
+       "id": "b_197f89b85b4e7f5f",
+       "kind": "code",
+       "language": "sh",
+       "items": [
+        {
+         "text": "tide --station harbour"
+        },
+        {
+         "text": "  --days 2"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "diagnostics": []
+}

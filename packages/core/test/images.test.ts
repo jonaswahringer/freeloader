@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importHtml, importMarkdownFile, importMarkdownFolder, type Block, type Book } from "../src/index.ts";
+import { imageFinder } from "../src/import/image/find-image.ts";
+import { readImage } from "../src/import/image/read-image.ts";
+import { pictureSchema } from "../src/format/schema.ts";
+import { random } from "./random.ts";
 import { blocksOf, file, valid } from "./helpers.ts";
 
 /** Only the header of a PNG, which is all the import looks at. */
@@ -102,5 +106,37 @@ test("the size of every kind of image is read from the file", () => {
   };
   for (const [name, bytes] of Object.entries(all)) {
     assert.match(seen(markdown(`![](data:;base64,${base64(Uint8Array.from(bytes))})`))[0] ?? "", / 20x10\]$/, name);
+  }
+});
+
+test("a size nobody can have meant is left out, and the image keeps its own", () => {
+  const own = ["paragraph: t", "caption: A map [png 20x10]"];
+  for (const width of ["1e999", "-5", "0", "50%", "1e-320", "auto"]) assert.deepEqual(seen(html(`<p>t</p><img src="map.png" alt="A map" width="${width}">`)), own, width);
+  assert.deepEqual(seen(html(`<p>t</p><img src="map.png" alt="A map" width="160">`)), ["paragraph: t", "caption: A map [png 10x5]"]);
+  for (const size of [`viewBox="0 0 1e999 5"`, `viewBox="0 0 1e-300 1e300"`, `width="0" height="5"`, `viewBox="0 0 5"`, `width="-5" height="5"`, ""]) {
+    assert.deepEqual(seen(html(`<p>t</p><img alt="A map" src="data:image/svg+xml,${encodeURIComponent(`<svg ${size}></svg>`)}">`)), ["paragraph: t", "caption: A map"], size);
+  }
+});
+
+test("however an address is written, only files in the book's folder are asked for", () => {
+  const r = random(1);
+  const parts = ["..", "%2e%2e", ".%2E", "..%2f", "%2f", "/", "//", "\\", ".", "a", "%00", "file:", "http:", "?", "#", "%", "%25%32%65", " "];
+  for (let n = 0; n < 5000; n++) {
+    const address = r.times(1 + r.int(6), () => r.pick(parts)).join(r.pick(["", "/"]));
+    for (const base of ["book.md", "part/one/book.md"]) {
+      imageFinder((path) => {
+        assert.ok(!path.startsWith("/") && !path.split("/").includes(".."), `${address} from ${base} asked for ${path}`);
+        return undefined;
+      })(base, address);
+    }
+  }
+});
+
+test("a damaged image is left out or has a size, and never stops an import", () => {
+  const r = random(2);
+  const heads = [[0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10], [0x47, 0x49, 0x46, 0x38], [0xff, 0xd8, 0xff], [...new TextEncoder().encode("RIFF1234WEBPVP8 ")], [...new TextEncoder().encode("RIFF1234WEBPVP8X")], [...new TextEncoder().encode("RIFF1234WEBPVP8L")], [...new TextEncoder().encode("<svg viewBox='")]];
+  for (let n = 0; n < 20_000; n++) {
+    const picture = readImage(new Uint8Array([...r.pick(heads), ...r.times(r.int(40), () => r.pick([0, 0xff, 0xc0, 0x20, 0x39, r.int(256)]))]));
+    if (picture) assert.ok(pictureSchema.safeParse(picture).success, JSON.stringify(picture));
   }
 });

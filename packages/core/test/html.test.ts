@@ -57,11 +57,33 @@ test("definitions, boxes, code language and layout tables", () => {
 
   b</code></pre><table><tr><td><p>Just</p><p>layout</p></td></tr></table>`));
   assert.deepEqual(blocks.map((b) => [b.kind, b.label ?? b.language, blockText(b)]), [
-    ["paragraph", undefined, "Term Meaning."], ["box", "Note", "Mind."], ["code", "ts", "a\n\n  b"], ["paragraph", undefined, "Just layout"],
+    ["paragraph", undefined, "Term Meaning."], ["box", "Note", "Mind."], ["code", "ts", "a\n\n  b"], ["paragraph", undefined, "Just"], ["paragraph", undefined, "layout"],
   ]);
   assert.deepEqual(spansOf(blocks[0]!), ["strong:Term"]);
 });
 
 test("a page built by scripts is refused", () => {
   assert.throws(() => read("<div id=root></div><script>render()</script>"), /no readable text/);
+});
+
+test("text that stands in a list outside its entries continues the entry before it", () => {
+  const [list] = blocksOf(valid(importHtml([file("a.html", "<ol>Before <b>all</b><li>one</li>loose<p>text</p><div><li>two</li></div></ol>")])));
+  assert.deepEqual(list!.items.map((i) => [i.marker, i.text]), [[undefined, "Before all"], ["1.", "one"], [undefined, "loose"], [undefined, "text"], ["2.", "two"]]);
+});
+
+test("a numbered list starts where the page says, also at 0", () => {
+  const markers = (source: string) => blocksOf(valid(importHtml([file("a.html", source)])))[0]!.items.map((i) => i.marker);
+  assert.deepEqual(markers(`<ol start="0"><li>a</li><li>b</li><li value="0">c</li></ol>`), ["0.", "1.", "0."]);
+  assert.deepEqual(markers(`<ol start="x"><li>a</li><li value="7">b</li></ol>`), ["1.", "7."]);
+});
+
+test("a table that only gives a page its frame keeps the headings and code in it", () => {
+  const book = valid(importHtml([file("a.html", "<table><tr><td><h1>Title</h1><p>One</p><pre>a\n  b</pre></td></tr></table>")]));
+  assert.equal(book.title, "Title");
+  assert.deepEqual(blocksOf(book).map((b) => [b.kind, blockText(b)]), [["paragraph", "One"], ["code", "a\n  b"]]);
+});
+
+test("cells of a table inside a table stay apart", () => {
+  const [table] = blocksOf(valid(importHtml([file("a.html", "<table><tr><td>a</td><td><table><tr><td>b</td><td>c</td></tr><tr><td>d</td></tr></table></td></tr></table>")])));
+  assert.equal(blockText(table!), "a\tb c d");
 });

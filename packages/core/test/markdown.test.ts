@@ -78,3 +78,15 @@ test("sources that cannot be read say why", () => {
   assert.equal(code(() => importMarkdownFile({ path: "a.md", bytes: new Uint8Array([0xff, 0xfe, 0x41]) })), "encoding");
   assert.equal(code(() => importMarkdownFolder([])), "empty");
 });
+
+test("two lines across the page at the start are no metadata, and the text between them stays", () => {
+  const texts = (source: string) => blocksOf(valid(importMarkdownFile(file("a.md", source)))).map(blockText);
+  assert.deepEqual(texts("---\n\nFirst words.\n\n---\n\nMore words.\n"), ["First words.", "More words."]);
+  assert.deepEqual(texts("---\nFirst words.\n\n---\nMore words.\n"), ["First words.", "More words."]);
+  assert.deepEqual(texts("---\n# made by a tool\ntitle: A\ntags:\n  - b\n---\nText."), ["Text."]);
+  assert.deepEqual(texts("---\n---\nText."), ["Text."]);
+});
+
+test("a title that metadata spreads over several lines is left to the heading", () => {
+  assert.equal(importMarkdownFile(file("a.md", "---\ntitle: >-\n  A long title\n---\n# Heading\n\nText.")).title, "Heading");
+});
