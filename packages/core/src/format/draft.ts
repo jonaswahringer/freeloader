@@ -77,8 +77,9 @@ export function finishBook(draft: BookDraft): Book {
       const blocks = section.blocks.map((b): Block => {
         const block = finishBlock(b);
         if (b.picture) {
-          // By content, so a picture that is shown twice is stored once.
-          block.picture = `p_${sha256Hex(b.picture.data).slice(0, 16)}`;
+          // By content, so a picture that is shown twice in one size is stored once.
+          const { width, height, data } = b.picture;
+          block.picture = `p_${sha256Hex(`${width}x${height} ${data}`).slice(0, 16)}`;
           pictures.set(block.picture, b.picture);
         }
         // A picture without a caption has only itself to be known by.

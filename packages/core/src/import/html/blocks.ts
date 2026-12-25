@@ -1,7 +1,9 @@
 import { parseFragment, parse, type DefaultTreeAdapterTypes as T } from "parse5";
 import { anchorTarget, type DraftBlock, type DraftItem } from "../../format/draft.ts";
 import { collapseWhitespace, concat, EMPTY, mark, plain, slice, type RichText } from "../../format/rich-text.ts";
+import type { Picture } from "../../format/schema.ts";
 import { splitCaptionLabel } from "../caption.ts";
+import { isIcon, type FindImage } from "../image/find-image.ts";
 import { anchorKey, isExternal, resolveReference } from "../text/source.ts";
 import type { Token } from "../text/outline.ts";
 
@@ -26,8 +28,8 @@ export function parseDocument(html: string): T.Document {
 }
 
 /** Reads a piece of HTML, such as one found inside Markdown. */
-export function fragmentTokens(html: string, base: string): Token[] {
-  return readTokens(parseFragment(html), base);
+export function fragmentTokens(html: string, base: string, findImage: FindImage): Token[] {
+  return readTokens(parseFragment(html), base, findImage);
 }
 
 export function isElement(node: Node): node is Element {
@@ -60,8 +62,14 @@ export function isIgnored(e: Element): boolean {
   return IGNORED_CLASS.test(attribute(e, "class") ?? "");
 }
 
-export function readTokens(root: Node, base: string): Token[] {
-  const reader = new Reader(base);
+/** An image is a caption with a picture; its alt text is the caption until there is a better one. */
+export function imageBlock(picture: Picture, alt: string): DraftBlock {
+  const { label, content } = splitCaptionLabel(collapseWhitespace(plain(alt)));
+  return { kind: "caption", label, items: [{ content }], picture };
+}
+
+export function readTokens(root: Node, base: string, findImage: FindImage): Token[] {
+  const reader = new Reader(base, findImage);
   reader.children(root);
   reader.flush();
   return reader.tokens;
@@ -74,9 +82,15 @@ class Reader {
   #run: RichText = EMPTY;
   /** Ids seen since the last block: they name whatever comes next. */
   #anchors: string[] = [];
+  /** Images found inside a paragraph, list or table. They follow it. */
+  #images: DraftBlock[] = [];
+  /** Set inside a figure with a caption, which then speaks for its images. */
+  #captioned: { picture: Picture | undefined } | undefined;
+  readonly #findImage: FindImage;
 
-  constructor(base: string) {
+  constructor(base: string, findImage: FindImage) {
     this.#base = base;
+    this.#findImage = findImage;
   }
 
   children(node: Node): void {
@@ -104,6 +118,7 @@ class Reader {
     const content = collapseWhitespace(this.#run);
     this.#run = EMPTY;
     if (content.text) this.#push({ kind: "paragraph", items: [{ content }] });
+    for (const image of this.#images.splice(0)) this.#push(image);
   }
 
   #push(block: DraftBlock): void {
@@ -136,15 +151,13 @@ class Reader {
       case "blockquote": return this.#wrap(e, "quote");
       case "figcaption": {
         const { label, content } = splitCaptionLabel(this.#text(e));
-        if (content.text) this.#push({ kind: "caption", label, items: [{ content }] });
+        const picture = this.#captioned?.picture;
+        if (content.text || picture) this.#push({ kind: "caption", label, items: [{ content }], picture });
         return;
       }
       case "figure": {
         // The caption says what the picture shows; its alt text is the fallback.
-        const caption = find(e, (x) => x.tagName === "figcaption");
-        if (!caption) return this.children(e);
-        for (const child of childrenOf(e)) if (!(isElement(child) && child.tagName === "img")) this.node(child);
-        return;
+        return find(e, (x) => x.tagName === "figcaption") ? this.#figure(e) : this.children(e);
       }
       case "hr": return;
       case "aside": return this.#wrap(e, "box");
@@ -154,9 +167,25 @@ class Reader {
     }
   }
 
+  /** The caption goes with the last image; the ones before it have none of their own. */
+  #figure(e: Element): void {
+    const pictures: Picture[] = [];
+    find(e, (x) => {
+      const picture = x.tagName === "img" ? this.#picture(x) : undefined;
+      if (picture) pictures.push(picture);
+      return false;
+    });
+    const last = pictures.pop();
+    for (const picture of pictures) this.#push(imageBlock(picture, ""));
+    const outer = this.#captioned;
+    this.#captioned = { picture: last };
+    this.children(e);
+    this.#captioned = outer;
+  }
+
   /** A quote or box: its paragraphs become one block; anything else inside stays its own block. */
   #wrap(e: Element, kind: "quote" | "box"): void {
-    const inner = new Reader(this.#base);
+    const inner = new Reader(this.#base, this.#findImage);
     inner.children(e);
     inner.flush();
     let items: DraftItem[] = [];
@@ -296,10 +325,24 @@ class Reader {
   }
 
   #image(e: Element): void {
+    if (this.#captioned || this.#showImage(e)) return;
     const alt = (attribute(e, "alt") ?? "").trim();
     if (!alt || collapseWhitespace(this.#run).text) return;
     const { label, content } = splitCaptionLabel(plain(alt));
     this.#push({ kind: "caption", label, items: [{ content: collapseWhitespace(content) }] });
+  }
+
+  /** Puts the image after the text it is in. False when there is none to show, or only an icon. */
+  #showImage(e: Element): boolean {
+    const picture = this.#picture(e);
+    if (picture) this.#images.push(imageBlock(picture, attribute(e, "alt") ?? ""));
+    return picture !== undefined;
+  }
+
+  #picture(e: Element): Picture | undefined {
+    const address = attribute(e, "src")?.trim();
+    const picture = address ? this.#findImage(this.#base, address, Number(attribute(e, "width")) || undefined) : undefined;
+    return picture && !isIcon(picture) ? picture : undefined;
   }
 
   #text(e: Element): RichText {
@@ -318,6 +361,7 @@ class Reader {
     if (!isElement(node) || isIgnored(node)) return EMPTY;
     this.#name(node);
     if (node.tagName === "br") return plain("\n");
+    if (node.tagName === "img" && !this.#captioned) this.#showImage(node);
     const inner = this.#inlineChildren(node);
     const style = STYLES[node.tagName];
     if (style) return markInside(inner, { type: style });

@@ -2,6 +2,7 @@ import { finishBook, type DraftChapter } from "../../format/draft.ts";
 import { contentHash } from "../../format/hash.ts";
 import type { Book, Diagnostic } from "../../format/schema.ts";
 import { ImportError } from "../errors.ts";
+import { imageFinder, type FindImage, type ReadFile } from "../image/find-image.ts";
 import { firstTitle, outlineBook, outlineChapter, type Token } from "../text/outline.ts";
 import { anchorKey, decodeText, fileName, stem, type SourceFile } from "../text/source.ts";
 import { IMPORTER_VERSION } from "../version.ts";
@@ -20,9 +21,9 @@ interface Document {
   tokens: Token[];
 }
 
-/** One Markdown file that is a whole book. */
-export function importMarkdownFile(file: SourceFile, options: MarkdownOptions = {}): Book {
-  const document = read(file);
+/** One Markdown file that is a whole book. `readFile` gives the images beside it. */
+export function importMarkdownFile(file: SourceFile, options: MarkdownOptions & { readFile?: ReadFile | undefined } = {}): Book {
+  const document = read(file, imageFinder(options.readFile));
   const title = document.title ?? firstTitle(document.tokens) ?? stem(file.path);
   const chapters = outlineBook(document.tokens, title);
   chapters[0]?.anchors?.push(anchorKey(file.path));
@@ -37,9 +38,11 @@ export function importMarkdownFile(file: SourceFile, options: MarkdownOptions = 
   });
 }
 
-/** A folder of Markdown files, one chapter each. Pass every file; what is not a chapter is ignored. */
+/** A folder of Markdown files, one chapter each. Pass every file, also the images; what is not used is ignored. */
 export function importMarkdownFolder(files: readonly SourceFile[], options: MarkdownOptions = {}): Book {
-  const documents = chapterFiles(files).map(read);
+  const byPath = new Map(files.map((f) => [f.path, f.bytes]));
+  const findImage = imageFinder((path) => byPath.get(path));
+  const documents = chapterFiles(files).map((file) => read(file, findImage));
   const diagnostics: Diagnostic[] = [];
   const chapters: DraftChapter[] = [];
   for (const document of documents) {
@@ -63,7 +66,7 @@ function requireText(chapters: readonly DraftChapter[], message: string): void {
   if (!chapters.some((c) => c.sections.some((s) => s.blocks.length > 0))) throw new ImportError("empty", message);
 }
 
-function read(file: SourceFile): Document {
+function read(file: SourceFile, findImage: FindImage): Document {
   const text = decodeText(file);
   const front = /^---[ \t]*\n(.*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/s.exec(text);
   const field = (name: string): string | undefined => {
@@ -74,6 +77,6 @@ function read(file: SourceFile): Document {
     path: file.path,
     title: field("title"),
     author: field("author"),
-    tokens: markdownTokens(front ? text.slice(front[0].length) : text, file.path),
+    tokens: markdownTokens(front ? text.slice(front[0].length) : text, file.path, findImage),
   };
 }
