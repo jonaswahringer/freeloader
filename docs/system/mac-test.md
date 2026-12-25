@@ -33,9 +33,13 @@ the Mac app, and the four test PDFs don't contain such pages.
 - **Fixed:** running heads and page numbers inside the text, chapters split into
   "Chapter 1" and "Introduction", torn lists, broken accents, words from inside drawings,
   a mixed-up table of contents, and footnotes from another chapter.
-- **Open: figures are missing and larger formulas fall apart.** The book format can't hold
-  pictures yet. Until it can, a book like this one isn't fully readable in Freeloader.
-- **Slow:** the book, 20 MB, takes about 14 s to open, on every start.
+- **Fixed since: figures and formulas.** They are drawn as vector pictures, sharp at every text
+  size, and formulas follow dark mode. 148 of the book's 149 figures and all 629 formulas that
+  stand on lines of their own are there.
+- **Open: code listings are torn** into single lines and lose their indentation.
+- **Slow:** the book, 20 MB, takes about 19 s to open, on every start: 14 s before it had
+  pictures. Hermes runs the import three times slower than Bun. A library that keeps the
+  imported book would spare it; opening the converted book takes one second.
 
 ## What was to be proven
 
@@ -100,15 +104,14 @@ and without Claude. It does far more, so compare only the first rows.
 
 | Import in the app | Time |
 | --- | --- |
-| Tidewater, 2.5 MB PDF | 1.2 s |
+| Tidewater, 2.5 MB PDF | 0.7 s; 1.2 s before the hash was native |
 | The other test PDFs | 0.3 to 0.8 s |
 | README of this repo | 0.01 s |
-| A 500-page textbook, 20 MB PDF | **14 s** |
+| A 500-page textbook, 20 MB PDF | **19 s** with its 777 pictures; memory then is 630 MB |
 | One chapter of 750 kB | **4.8 s,** in Node 0.3 s |
 
-**Two known causes of slow imports.** Hermes runs JavaScript without a compiler, so
-parsing is slow. The SHA-256 hash of the file is computed in JavaScript as well: about
-0.9 s of Tidewater's 1.2 s, going by the time for 750 kB. A native hash would save most of that.
+**Why imports are slow.** Hermes runs JavaScript without a compiler, so parsing is slow. The
+SHA-256 hash of a PDF is native by now; in JavaScript it took 6 s for the textbook.
 
 **Scrolling the 750 kB chapter,** as work on the main thread for each of 60 steps a
 second. The limit is 16.7 ms.
@@ -199,7 +202,7 @@ core already replaces.
 | --- | --- |
 | Test of focus stream, bold beginnings and highlights in the native text view | 1 |
 | Library: folder, collections, covers, moving the books over | 2 |
-| Reading: images, tables, code, formulas, links, notes at the side, search through the book | 3 |
+| Reading: tables, code, formulas, links, notes at the side, search through the book | 3 |
 | Reading modes, once the test has passed | 2 to 3 |
 | Chat about a passage and notes, with text fields that feel native | 2 |
 | Quiz and repetition | 1 to 2 |

@@ -14,7 +14,7 @@ These docs describe how Freeloader behaves: what states it can be in, what moves
 | [import-pipeline.md](import-pipeline.md) | From a file or URL to a structured book, and the analysis after it | Draft 1 |
 | [claude-calls.md](claude-calls.md) | Claude callers, grounding, Define/Explain, notes, check-ins, latency | Draft 1 |
 | reading-session.md | Reader states: playback, landings, overlays, presentation mode | Parked (D-3) |
-| [redesign.md](redesign.md) | TypeScript core, MuPDF, Mac shell, AI relay, book format v1, migration | Draft 1; steps 0-3 are built, see [packages](../../packages/README.md). So are the [Boox reader](../../apps/boox/README.md), without AI or notes, and a [test of the Mac app](../../apps/mac/README.md) |
+| [redesign.md](redesign.md) | TypeScript core, MuPDF, Mac shell, AI relay, the book format, migration | Draft 1; steps 0-3 are built, see [packages](../../packages/README.md). So are the [Boox reader](../../apps/boox/README.md), without AI or notes, and a [test of the Mac app](../../apps/mac/README.md) |
 | [boox-go-7.md](boox-go-7.md) | The Boox Go 7, Onyx's rules for e-ink, and what only the device can show | First session on the device done |
 | [mac-test.md](mac-test.md) | Whether the Mac app can be built in react-native-macos and feel native, measured on a test app | Go, with conditions |
 | [open-decisions.md](open-decisions.md) | The Mac shell and what its first test had to prove; the license options | Shell decided; license to be chosen before a build is shared |
