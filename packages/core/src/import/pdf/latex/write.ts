@@ -10,7 +10,14 @@ const HALF: Record<Style, Style> = { display: "text", text: "script", script: "s
 export function writeFormula(line: Line): string {
   const only = line.items.length === 1 ? line.items[0]! : undefined;
   if (only?.node?.kind === "table" && only.node.open === undefined && !only.lower && !only.upper) return writeRows(only.node.rows.map((r) => r[0]!));
-  return writeLine(line, "display");
+  const style = isInText(line) ? "text" : "display";
+  return `${style === "text" ? "\\textstyle " : ""}${writeLine(line, style)}`;
+}
+
+/** In a line of text, sums and integrals are about as tall as the letters around them. */
+function isInText({ items }: Line): boolean {
+  const heights = items.flatMap(({ node }) => (node?.kind === "operator" && !node.isWord && !node.under && !node.over ? [heightOf(node)] : []));
+  return heights.length > 0 && Math.max(...heights) < 1.25;
 }
 
 /** Lines of one formula, lined up at the first relation of each where they are in the print. */
@@ -72,6 +79,7 @@ function writeNode(node: Node, style: Style, partner?: "left" | "right"): string
     case "fraction": return writeFraction(node, style);
     case "root": return `\\sqrt${node.index ? `[${writeLine(node.index, "smallest")}]` : ""}{${writeLine(node.body, style)}}`;
     case "covered": {
+      if (node.command.endsWith("set")) return `${node.command}{${writeLine(node.label!, INDEX[style])}}{${writeLine(node.body, style)}}`;
       const label = node.label ? `${node.side === "over" ? "^" : "_"}{${writeLine(node.label, INDEX[style])}}` : "";
       return `${node.command}{${writeLine(node.body, style)}}${label}`;
     }

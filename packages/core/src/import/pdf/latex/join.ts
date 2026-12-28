@@ -1,7 +1,7 @@
 import { ACCENTS, FUNCTIONS } from "./names.ts";
 import { byX, coverOf, heightOf, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
 
-type ReadLine = (nodes: readonly Node[]) => Line;
+export type ReadLine = (nodes: readonly Node[]) => Line;
 
 /** Puts together what is drawn as several signs but is one: arrows, strokes, dots, words, accents. */
 export function joinSigns(nodes: readonly Node[], readLine: ReadLine): Node[] {
@@ -132,7 +132,7 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.56 * accent.size;
     const covered = isWide ? under.filter((n) => middleX(n) > x0 && middleX(n) < x1) : [];
     // An index that goes on past the accent is not under it.
-    const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !under.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
+    const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !list.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.
     const closest = under.filter((n) => n.box.x0 < middleX(accent) + 0.1 && n.box.x1 > middleX(accent) - 0.3).sort((a, b) => Math.abs(middleX(a) + 0.05 - middleX(accent)) - Math.abs(middleX(b) + 0.05 - middleX(accent)))[0];
     const body = inside.length > 1 ? inside : closest ? [closest] : [];
