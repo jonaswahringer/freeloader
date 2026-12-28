@@ -105,6 +105,44 @@ test("a running head that changes with every section goes, by the page number be
   assert.ok(book.chapters.some((c) => c.title === "Chapter 4"));
 });
 
+/** Pages that open and end with the given lines, and hold prose in between. */
+const pagesWith = (count: number, extra: (n: number) => { top?: PdfLine[]; bottom?: PdfLine[] }) => Array.from({ length: count }, (_, i) => {
+  const { top = [], bottom = [] } = extra(i + 1);
+  return page([...top, line(full(`Opening words of page ${"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i % 26]} `), 120), line("which end here.", 134), ...bottom]);
+});
+
+test("footnotes that count along with the pages stay, and the page numbers go", async () => {
+  const words = ["As the letters say.", "Told by a neighbour.", "The count is uncertain.", "Nobody else saw it.", "Lost since."];
+  const note = (n: number): PdfLine => ({ ...line(words[n - 1]!, 560, { size: 7, x: 56 }), runs: [line(String(n), 557, { size: 5 }).runs[0]!, line(` ${words[n - 1]}`, 560, { size: 7, x: 53 }).runs[0]!] });
+  for (const numbered of [true, false]) {
+    const pages = pagesWith(40, (n) => ({
+      top: numbered ? [line(String(n), 30, { x: n % 2 ? 340 : LEFT })] : [],
+      bottom: n >= 10 && n < 15 ? [note(n - 9)] : [],
+    }));
+    const blocks = blocksOf(await read(pages));
+    assert.deepEqual(blocks.filter((b) => b.kind === "footnote").map((b) => b.items[0]!.text), words);
+    assert.ok(!blocks.some((b) => /^\d+$/.test(blockText(b))));
+  }
+});
+
+test("numbered headings at the top of the pages stay, whether the pages are numbered or not", async () => {
+  const titles = ["Introduction", "Methods", "Results", "Discussion", "Outlook"];
+  const heading = (n: number) => line(`${n} ${titles[n - 1]}`, 60, { bold: true });
+  for (const number of [[], [line("#", 570, { x: 200 })]]) {
+    const pages = pagesWith(5, (n) => ({ top: [heading(n)], bottom: number.map(() => line(String(n), 570, { x: 200 })) }));
+    const book = await read(pages);
+    const texts = [...book.chapters.flatMap((c) => [c.title, ...c.sections.map((s) => s.title)]), ...blocksOf(book).map(blockText)];
+    for (const title of titles) assert.ok(texts.some((t) => t?.includes(title)), `${title} is missing`);
+    assert.ok(!texts.some((t) => /^\d+$/.test(t ?? "")));
+  }
+});
+
+test("a running head that is on one page only goes when it stands where the others do", async () => {
+  const heads = ["ON RIVERS", "ON RIVERS", "ON LAKES", "ON SEAS", "ON SEAS", "ON SEAS"];
+  const pages = pagesWith(6, (n) => ({ top: [line(`${n + 20} ${heads[n - 1]}`, 66)] }));
+  assert.ok(!/ON (?:RIVERS|LAKES|SEAS)/.test(blocksOf(await read(pages)).map(blockText).join("\n")));
+});
+
 test("a label and a title in the same size are one chapter", async () => {
   const chapter = (n: number, title: string) => page([line(`Chapter ${n}`, 80, { size: 16, bold: true }), line(title, 130, { size: 16, bold: true }), line(full("Some text "), 200), line("ends.", 214)]);
   const book = await read([chapter(1, "Introduction"), chapter(2, "Models")]);

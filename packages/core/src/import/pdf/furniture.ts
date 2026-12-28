@@ -37,38 +37,79 @@ function repeatedLines(pages: readonly PdfPage[]): PdfLine[] {
   });
 }
 
+/** A line that may be a page number with its running head. */
+interface Numbered {
+  page: PdfPage;
+  line: PdfLine;
+  /** The same for all numbers that go up by one from page to page. */
+  series: string;
+  /** What is printed next to the number. */
+  beside: string;
+  opensLine: boolean;
+}
+
 /**
  * Found by counting: the first or last printed line of a page holds a number that
  * goes up by one from page to page. That number is the page number wherever it
  * stands, and what is printed beside it is the running head, even if every
  * chapter or section has another one.
+ *
+ * Footnotes and headings can count along with the pages too. So a page has one
+ * page number, and a number that opens a line of words needs more to be it.
  */
 function numberedLines(pages: readonly PdfPage[]): PdfLine[] {
   const bodySize = mostCommon(pages.flatMap((p) => p.lines).flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
-  const found: { line: PdfLine; page: PdfPage; series: string }[] = [];
-  pages.forEach((page, p) => {
-    const baselines = page.lines.map(baselineOf);
-    const [first, last] = [Math.min(...baselines), Math.max(...baselines)];
-    for (const line of page.lines) {
-      const y = baselineOf(line);
-      const atEdge = (y < first + 1.5 && y < page.height * 0.16) || (y > last - 1.5 && y > page.height * 0.84);
-      // "Chapter 7" at the top of the seventh page is a title.
-      if (!atEdge || line.runs[0]!.size > bodySize + 0.5) continue;
-      for (const number of pageNumbers(textOf(line))) found.push({ line, page, series: `${number.roman ? "roman" : "arabic"} ${p - number.value}` });
-    }
-  });
-  const counts = new Map<string, number>();
-  for (const { series } of found) counts.set(series, (counts.get(series) ?? 0) + 1);
+  const series = new Map<string, Numbered[]>();
+  for (const found of pages.flatMap((page, p) => numberedEdges(page, p, bodySize))) series.set(found.series, [...(series.get(found.series) ?? []), found]);
   // Books start over after the front matter, or leave plates out, so there can be several series.
   // Roman numbers are only used for a few pages, and hardly ever by chance.
-  const enough = (series: string) => counts.get(series)! >= (series.startsWith("roman") ? 3 : Math.max(3, pages.length * 0.03));
-  return found.filter((f) => enough(f.series)).flatMap(({ line, page }) => page.lines.filter((l) => Math.abs(baselineOf(l) - baselineOf(line)) < 1.5));
+  const enough = (name: string) => (name.startsWith("roman") ? 3 : Math.max(3, pages.length * 0.03));
+  const pageNumbers = new Map<PdfPage, Numbered>();
+  // The longest series has the first say.
+  for (const [name, all] of [...series].sort(([, a], [, b]) => b.length - a.length)) {
+    if (all.length < enough(name)) continue;
+    const numbers = all.filter((n) => isPageNumber(n, all));
+    // A head that is on one page only stands where the others do.
+    const heads = all.filter((n) => numbers.some((o) => Math.abs(baselineOf(o.line) - baselineOf(n.line)) < 2));
+    for (const n of [...numbers.filter((o) => o.beside === ""), ...heads]) if (!pageNumbers.has(n.page)) pageNumbers.set(n.page, n);
+  }
+  return [...pageNumbers.values()].flatMap(({ page, line }) => page.lines.filter((l) => onOneLine(l, line)));
+}
+
+/** By itself, at the end of the line, or beside words that come again. A footnote or a heading is none of these. */
+function isPageNumber({ beside, opensLine }: Numbered, series: readonly Numbered[]): boolean {
+  return beside === "" || !opensLine || series.filter((o) => o.beside === beside).length > 1;
+}
+
+/** The first and the last printed line of a page, where they hold a number. */
+function numberedEdges(page: PdfPage, index: number, bodySize: number): Numbered[] {
+  const baselines = page.lines.map(baselineOf);
+  const [first, last] = [Math.min(...baselines), Math.max(...baselines)];
+  return page.lines.flatMap((line) => {
+    const y = baselineOf(line);
+    const atEdge = (y < first + 1.5 && y < page.height * 0.16) || (y > last - 1.5 && y > page.height * 0.84);
+    // "Chapter 7" at the top of the seventh page is a title.
+    if (!atEdge || line.runs[0]!.size > bodySize + 0.5) return [];
+    // A heading can stand a little apart from its number. A running head is at the other side of the page.
+    const near = page.lines.filter((l) => l !== line && onOneLine(l, line) && Math.max(l.box.x0 - line.box.x1, line.box.x0 - l.box.x1) < bodySize * 3);
+    return numbersOf(textOf(line)).map(({ value, roman, beside, opensLine }) => ({
+      page, line, series: `${roman ? "roman" : "arabic"} ${index - value}`, beside: [beside, ...near.map(textOf)].join(" ").trim(), opensLine,
+    }));
+  });
+}
+
+function onOneLine(a: PdfLine, b: PdfLine): boolean {
+  return Math.abs(baselineOf(a) - baselineOf(b)) < 1.5;
 }
 
 /** The numbers at the start and at the end of a line, one of which may be the page number. */
-function pageNumbers(text: string): { value: number; roman: boolean }[] {
-  if (/^[ivxlc]+$/i.test(text)) return [{ value: fromRoman(text.toLowerCase()), roman: true }];
-  return [/^(\d{1,4})(?=\s|$)/.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]].flatMap((n) => (n === undefined ? [] : [{ value: Number(n), roman: false }]));
+function numbersOf(text: string): { value: number; roman: boolean; beside: string; opensLine: boolean }[] {
+  if (/^[ivxlc]+$/i.test(text)) return [{ value: fromRoman(text.toLowerCase()), roman: true, beside: "", opensLine: true }];
+  const [start, end] = [/^(\d{1,4})(?=\s|$)/.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]];
+  return [
+    ...(start === undefined ? [] : [{ value: Number(start), roman: false, beside: text.slice(start.length).trim(), opensLine: true }]),
+    ...(end === undefined ? [] : [{ value: Number(end), roman: false, beside: text.slice(0, -end.length).trim(), opensLine: false }]),
+  ];
 }
 
 function fromRoman(text: string): number {
