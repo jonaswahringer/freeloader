@@ -85,7 +85,7 @@ On Android, Expo is the mainstream choice. On the Mac, the picture is weaker:
 
 Researched: [react-native-macos + Expo](https://microsoft.github.io/react-native-macos/docs/guides/installing-expo-modules), [Expo additional platforms](https://docs.expo.dev/modules/additional-platform-support/).
 
-**Biggest risk: PDF import.** mupdf.js in Hermes is untested. The likely way is a native module around MuPDF's C library, behind the same engine port.
+**Tested on 25 December 2026: go, with conditions.** PDF import works with MuPDF's C library in a native module behind the same engine port; mupdf.js can't run in Hermes. The reading text needs a native text view. See [mac-test.md](mac-test.md).
 
 **Next: a first test, not started.** What it has to prove, including what "feels native" means, is in [open-decisions.md](open-decisions.md).
 

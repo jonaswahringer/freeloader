@@ -12,8 +12,12 @@ export interface ColumnContent {
 
 const ORNAMENT = /^[⁂*•·✦✧❦❧~–—\s]{1,9}$/;
 const LEADER = /(?:[·.…]\s*){5,}/;
+/** In a list of contents a title can be so long that only a few dots have room. */
+const ENTRY_END = /\s*(?:[·.…]\s*){5,}$|(?:\s[·.…]){2,}\s*$/;
 const EQUATION_LABEL = /^\((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?\)$/;
 const ATTRIBUTION = /^(?:—|–|--)\s*(?=\S)/;
+/** A dash marks an entry only below an entry with another marker; elsewhere it is speech or a source. */
+const DASH = /^\s*[–—-](?=\s)/;
 const LIST_MARKER = /^\s*(?:([•◦▪‣●○■])|(\d{1,3}|[a-z])([.)]))(?=\s|$)/;
 
 /** Reads one column from top to bottom into elements. */
@@ -193,7 +197,7 @@ class Reader {
 
   #text(): void {
     const row = this.#row()!;
-    if (row.cells.some((c) => LEADER.test(c.text)) || LEADER.test(row.text)) return this.#contents();
+    if (this.#isContents(row)) return this.#contents();
     if (this.#isHeading(row)) return this.#heading();
     if (ORNAMENT.test(row.text) && row.x0 > this.#column.left + this.#m.bodySize * 2) {
       this.#at++;
@@ -209,10 +213,18 @@ class Reader {
     this.#paragraphs();
   }
 
+  /** Dots lead to a page number. Beside such lines, chapters have a number at the edge but no dots. */
+  #isContents(row: Row): boolean {
+    if (LEADER.test(row.text)) return true;
+    const last = row.cells[row.cells.length - 1]!;
+    return row.cells.length > 1 && /^\s*\d{1,4}\s*$/.test(last.text) && this.#column.rows.filter((r) => LEADER.test(r.text)).length > 2
+      && this.#column.rows.some((r) => LEADER.test(r.text) && Math.abs(r.x1 - last.box.x1) < 2);
+  }
+
   #isHeading(row: Row): boolean {
     const body = this.#m.bodySize;
-    // A wide space after the number makes "2.1  Methods" two cells.
-    const numbered = row.cells.length === 2 && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
+    // A wide space after the number makes "2.1  Methods" two cells, and more if a long title is stretched to the edge.
+    const numbered = (row.cells.length === 2 || row.size >= body * 1.3) && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
     if (row.mono || (row.cells.length > 1 && !numbered) || !/\p{L}/u.test(row.text)) return false;
     if (row.size >= body * 1.3) return true;
     const above = this.#row(-1);
@@ -227,10 +239,11 @@ class Reader {
   }
 
   #contents(): void {
-    const rows = this.#take((r, z) => z.type === "text" && (LEADER.test(r.text) || /\s\d{1,4}$/.test(r.text)));
+    const rows = this.#take((r, z) => z.type === "text" && (this.#isContents(r) || /\s\d{1,4}$/.test(r.text)));
     this.#push("contents", rows, rows.map((row) => {
       const line = linesOf(row);
-      return { lines: [takeStart(line, pieceText(line).search(/\s*(?:[·.…]\s*){5,}|\s+\d{1,4}\s*$/))] };
+      const title = pieceText(line).replace(/\s+\d{1,4}\s*$/, "").replace(ENTRY_END, "");
+      return { lines: [takeStart(line, title.length)] };
     }));
   }
 
@@ -248,10 +261,12 @@ class Reader {
     const match = LIST_MARKER.exec(row.text);
     if (!match) return false;
     if (match[1]) return true;
-    const last = this.#out.elements[this.#out.elements.length - 1];
     // "1995. It was" is a sentence. A list starts at one, or goes on from the
     // list before it, or from the page before.
-    return match[2] === "1" || match[2] === "a" || last === undefined || last.kind === "numberedList";
+    if (match[2] === "1" || match[2] === "a" || this.#out.elements.length === 0) return true;
+    if (this.#out.elements[this.#out.elements.length - 1]!.kind === "numberedList") return true;
+    const before = this.#out.elements.filter((e) => e.kind === "numberedList").at(-1)?.entries.at(-1)?.marker;
+    return Number.parseInt(match[2]!, 10) === Number.parseInt(before ?? "", 10) + 1 && row.x0 > this.#column.left + this.#m.bodySize * 0.4;
   }
 
   #list(): void {
@@ -266,6 +281,13 @@ class Reader {
         const pieces = linesOf(row);
         const marker = match[0].trim();
         entries.push({ marker, lines: [dropPrefix(pieces, match[0].length)] });
+        textX = row.cells[1]?.box.x0 ?? 0;
+        return true;
+      }
+      // A list inside an entry of this one.
+      const deeper = match?.[0] ?? DASH.exec(row.text)?.[0];
+      if (last && deeper !== undefined && row.x0 > opener.x0 + this.#m.bodySize * 0.8 && Boolean(match?.[1] ?? deeper) === (kind === "bulletList")) {
+        entries.push({ marker: deeper.trim(), depth: 1, lines: [dropPrefix(linesOf(row), deeper.length)] });
         textX = row.cells[1]?.box.x0 ?? 0;
         return true;
       }
@@ -318,7 +340,7 @@ class Reader {
   #startsOther(row: Row): boolean {
     if (row.besideDropCap) return false;
     const match = LIST_MARKER.exec(row.text);
-    if (match && (match[1] || match[2] === "1") && (row.cells.length > 1 || match[1])) return true;
+    if (match && (match[1] || match[2] === "1") && (row.cells.length > 1 || match[1] || row.x0 > this.#column.left + this.#m.bodySize * 0.4)) return true;
     if (row.cells.length > 1 && EQUATION_LABEL.test(row.cells[row.cells.length - 1]!.text.trim())) return true;
     if (ORNAMENT.test(row.text) || LEADER.test(row.text)) return true;
     const inset = row.x0 - this.#column.left > this.#m.bodySize * 1.7;

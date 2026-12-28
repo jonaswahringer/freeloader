@@ -1,0 +1,35 @@
+{
+  "name": "@freeloader/mac",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "type": "module",
+  "scripts": {
+    "app": "scripts/build.sh && open \"out/Freeloader Test.app\"",
+    "build": "scripts/build.sh",
+    "check-import": "node device-check/check-import.ts",
+    "typecheck": "tsc && tsc -p device-check"
+  },
+  "dependencies": {
+    "@freeloader/core": "*",
+    "@freeloader/pdf-mupdf": "*",
+    "@freeloader/reader": "*",
+    "expo": "~55.0.32",
+    "expo-file-system": "~55.0.26",
+    "expo-sqlite": "~55.0.20",
+    "react": "19.2.0",
+    "react-native": "0.83.10",
+    "react-native-macos": "0.83.2"
+  },
+  "devDependencies": {
+    "@babel/plugin-transform-export-namespace-from": "^7.0.0",
+    "@react-native-community/cli": "20.0.0",
+    "@react-native-community/cli-platform-ios": "20.0.0",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10",
+    "@types/react": "~19.2.0"
+  },
+  "expo": {
+    "autolinking": { "exclude": ["expo-constants"] }
+  }
+}

@@ -31,9 +31,16 @@ export function linkNotes(elements: readonly Element[], notes: readonly Element[
   });
 }
 
-/** Numbers of the notes an element cites, in order. */
-export function citedIn(element: Element): string[] {
-  const out: string[] = [];
-  for (const entry of element.entries) for (const line of [...entry.lines, ...(entry.cells ?? []).flat()]) for (const p of line) if (p.note) out.push(p.note);
+/**
+ * The notes an element cites, in order, taken out of `notes`. A note stands on the page
+ * that cites it, and only there: many books number them anew in every chapter.
+ */
+export function takeCited(element: Element, notes: Element[]): Element[] {
+  const out: Element[] = [];
+  for (const entry of element.entries) for (const line of [...entry.lines, ...(entry.cells ?? []).flat()]) for (const piece of line) {
+    if (!piece.note) continue;
+    const at = notes.findIndex((n) => n.entries[0]!.marker === piece.note && n.page >= element.first.page && n.page <= element.last.page);
+    if (at >= 0) out.push(...notes.splice(at, 1));
+  }
   return out;
 }

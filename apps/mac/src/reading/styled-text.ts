@@ -1,0 +1,119 @@
+import { segments, type Piece, type Segment } from "@freeloader/reader";
+
+export type FontDesign = "serif" | "system" | "mono";
+
+export interface StyledRun {
+  text: string;
+  size: number;
+  font: FontDesign;
+  color: "text" | "secondary";
+  bold?: true;
+  italic?: true;
+  /** How far the letters stand above the line; negative is below. */
+  raised?: number;
+  link?: string;
+}
+
+export interface StyledParagraph {
+  marker?: string;
+  runs: readonly StyledRun[];
+  spaceBefore: number;
+  lineHeight: number;
+  indent: number;
+  /** Table rows: where each column after the first starts, in points. */
+  columns?: readonly number[];
+}
+
+export const TEXT_SIZES = { smallest: 11, standard: 17, largest: 32 } as const;
+
+/** The column's width in ChapterTextView.swift, which table columns share. */
+const COLUMN_WIDTH = 680;
+
+interface Setting {
+  scale: number;
+  leading: number;
+  /** In multiples of the text size, like `indent`. */
+  spaceBefore: number;
+  indent?: number;
+  font?: FontDesign;
+  bold?: boolean;
+  italic?: boolean;
+  secondary?: boolean;
+}
+
+function setting(piece: Piece): Setting {
+  switch (piece.role) {
+    case "chapterTitle": return { scale: 1.8, leading: 1.2, spaceBefore: 0, bold: true };
+    case "heading": return { scale: piece.level === 1 ? 1.35 : piece.level === 2 ? 1.15 : 1, leading: 1.3, spaceBefore: 1.4, bold: true };
+    case "label": return { scale: 0.85, leading: 1.4, spaceBefore: 0.9, bold: true };
+    case "paragraph": return { scale: 1, leading: 1.5, spaceBefore: 0.75 };
+    case "bulletList":
+    case "numberedList": return { scale: 1, leading: 1.5, spaceBefore: 0.75, indent: 1.6 * (piece.depth + 1) };
+    case "quote":
+    case "box": return { scale: 1, leading: 1.5, spaceBefore: 0.75, indent: 1.4, secondary: true };
+    case "verse":
+    case "equation": return { scale: 1, leading: 1.5, spaceBefore: 0.75, indent: 1.4 };
+    case "code": return { scale: 0.8, leading: 1.45, spaceBefore: 0.9, indent: 0.8, font: "mono" };
+    case "caption": return { scale: 0.85, leading: 1.4, spaceBefore: 0.5, italic: true, secondary: true };
+    case "table": return { scale: 0.85, leading: 1.4, spaceBefore: 0.8, font: "system", bold: piece.header ?? false };
+    case "footnote": return { scale: 0.8, leading: 1.4, spaceBefore: 0.6, indent: 1.6, secondary: true };
+  }
+}
+
+/** One paragraph per piece, in the same order, so that an index means the same in both. */
+export function styledParagraphs(pieces: readonly Piece[], textSize: number): StyledParagraph[] {
+  return pieces.map((piece) => {
+    const { scale, leading, spaceBefore, indent = 0, font = "serif", bold = false, italic = false, secondary = false } = setting(piece);
+    const size = round(textSize * scale);
+    const base: StyledRun = {
+      text: "", size, font, color: secondary ? "secondary" : "text",
+      ...(bold && { bold }), ...(italic && { italic }),
+    };
+    return {
+      ...(piece.marker !== undefined && indent > 0 && { marker: piece.marker }),
+      runs: runsOf(piece, base),
+      spaceBefore: round(textSize * (piece.startsBlock ? spaceBefore : tightSpace(piece))),
+      lineHeight: Math.round(size * leading),
+      indent: round(textSize * indent),
+      ...(piece.cells && { columns: piece.cells.slice(1).map((_, i) => Math.round(((i + 1) * COLUMN_WIDTH) / piece.cells!.length)) }),
+    };
+  });
+}
+
+/** Between two pieces of one block. Code lines touch. */
+function tightSpace({ role }: Piece): number {
+  return role === "code" ? 0 : 0.25;
+}
+
+function runsOf(piece: Piece, base: StyledRun): StyledRun[] {
+  let offset = 0;
+  const runs = segments(piece, 0, piece.text.length).map((segment) => {
+    const run = { ...styledRun(segment, base), ...linkAt(piece, offset) };
+    offset += segment.text.length;
+    return run;
+  });
+  // An empty line still takes up its height.
+  return runs.length > 0 ? runs : [base];
+}
+
+function linkAt(piece: Piece, offset: number): { link?: string } {
+  const span = piece.spans.find((s) => s.type === "link" && s.start <= offset && s.end > offset);
+  return span?.type === "link" && span.href !== undefined ? { link: span.href } : {};
+}
+
+function styledRun({ text, styles }: Segment, base: StyledRun): StyledRun {
+  const has = (style: Segment["styles"][number]) => styles.includes(style);
+  const small = has("superscript") || has("subscript");
+  // An italic word in an italic caption stands upright.
+  const { italic: baseItalic, ...rest } = base;
+  return {
+    ...rest,
+    text,
+    ...((baseItalic ?? false) !== has("emphasis") && { italic: true as const }),
+    ...(has("strong") && { bold: true as const }),
+    ...(has("code") && { font: "mono" as const, size: round(base.size * 0.88) }),
+    ...(small && { size: round(base.size * 0.7), raised: round(base.size * (has("superscript") ? 0.33 : -0.15)) }),
+  };
+}
+
+const round = (value: number): number => Math.round(value * 10) / 10;

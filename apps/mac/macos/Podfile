@@ -1,0 +1,32 @@
+require File.join(File.dirname(`node --print "require.resolve('expo/package.json')"`), "scripts/autolinking")
+require File.join(File.dirname(`node --print "require.resolve('react-native-macos/package.json')"`), "scripts/react_native_pods")
+
+# React Native's build scripts expect a path relative to this folder.
+react_native = "../node_modules/react-native-macos"
+
+platform :macos, "14.0"
+prepare_react_native_project!
+
+target "FreeloaderTest" do
+  use_expo_modules!
+  use_react_native!(
+    :path => react_native,
+    :app_path => "#{Pod::Config.instance.installation_root}/..",
+    :privacy_file_aggregation_enabled => false, # only the App Store asks for that file
+  )
+
+  post_install do |installer|
+    react_native_post_install(installer, react_native, :mac_catalyst_enabled => false)
+    # One architecture, to save disk space and time.
+    installer.pods_project.build_configurations.each { |c| c.build_settings["ARCHS"] = "arm64" }
+
+    # Expo SDK 55 and react-native-macos both declare UIApplication as another name for
+    # NSApplication, which is an error. Expo leaves its own out if a macro of that name
+    # exists, so this makes one that stands for itself. Expo fixed it in SDK 58 (Platform.h).
+    installer.pods_project.targets.flat_map(&:build_configurations).each do |configuration|
+      settings = configuration.build_settings
+      settings["GCC_PREPROCESSOR_DEFINITIONS"] = [*(settings["GCC_PREPROCESSOR_DEFINITIONS"] || "$(inherited)"), "UIApplication=UIApplication"]
+      settings["OTHER_SWIFT_FLAGS"] = "#{settings["OTHER_SWIFT_FLAGS"] || "$(inherited)"} -Xcc -DUIApplication=UIApplication"
+    end
+  end
+end

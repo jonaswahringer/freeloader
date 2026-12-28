@@ -1,4 +1,4 @@
-import { captionType } from "../caption.ts";
+import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 
@@ -25,6 +25,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   const claim = (i: number, zone: Zone) => { if (zones[i] === TEXT) zones[i] = zone; };
 
   markNotes(column, metrics, claim);
+  markFigures(column, metrics, claim);
   markPanels(rows, graphics, width, metrics, claim);
   markCode(rows, zones, metrics, claim);
   markCaptions(rows, zones, metrics, claim);
@@ -103,6 +104,59 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
     // Panels use their index as id, so negative ids are free.
     if (loose[i - 1] || loose[i + 1] || (isApart(rows[i - 1], row) && isApart(row, rows[i + 1]))) claim(i, { type: "code", id: -1 - start });
   });
+}
+
+/**
+ * A caption under a drawing, in the size of the text, and the words inside the
+ * drawing. Text above the drawing stays, however short its last line is. The
+ * drawing's white background isn't a panel. A frame with nothing but text in it
+ * isn't a drawing, whatever its caption calls it.
+ */
+function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
+  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6;
+  rows.forEach((caption, i) => {
+    const above = rows[i - 1];
+    const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
+    if (!apart || caption.size < bodySize * 0.95 || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
+    const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
+    const shapes = shapesAbove(graphics, floor, caption.top, bodySize);
+    if (shapes.length === 0) return;
+    const top = Math.min(...shapes.map((g) => g.box.y0));
+    let first = i;
+    while (first > 0 && rows[first - 1]!.baseline > floor && rows[first - 1]!.baseline - rows[first - 1]!.size * 0.3 > top - bodySize * 0.5) first--;
+    const isText = isFrame(shapes.filter((g) => g.box.x1 > left && g.box.x0 < right)) && readsAsText(rows.slice(first, i));
+    if (!isText) for (let n = first; n < i; n++) claim(n, { type: "figure" });
+    // Under text, it is a caption like that of a listing.
+    const zone: Zone = { type: "caption", of: isText ? "listing" : "figure" };
+    claim(i, zone);
+    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2; n++) claim(n, zone);
+  });
+}
+
+/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
+function shapesAbove(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): PdfGraphic[] {
+  const above = graphics.filter(({ box }) => box.y0 > floor && box.y1 < caption + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
+  const shapes: PdfGraphic[] = [];
+  let top = caption - bodySize * 3;
+  for (const shape of above) if (shape.box.y1 > top - bodySize) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
+  return shapes;
+}
+
+/** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */
+function isFrame(shapes: readonly PdfGraphic[]): boolean {
+  const EDGE = 4;
+  const x0 = Math.min(...shapes.map((g) => g.box.x0)), x1 = Math.max(...shapes.map((g) => g.box.x1));
+  return shapes.length > 0 && shapes.every(({ kind, box }) => {
+    const [atLeft, atRight] = [box.x0 - x0 < EDGE, x1 - box.x1 < EDGE];
+    return kind !== "image" && ((atLeft && atRight) || ((atLeft || atRight) && box.x1 - box.x0 < EDGE));
+  });
+}
+
+/** Code, or lines of words that follow each other. The labels of a drawing are short, or stand here and there. */
+function readsAsText(rows: readonly Row[]): boolean {
+  if (rows.every((r) => r.mono || isLanguageTag(r))) return rows.some((r) => r.mono);
+  const ofWords = rows.filter((r) => (r.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 1).length;
+  return ofWords * 2 >= rows.length && rows.every((r, i) => i === 0 || r.baseline - rows[i - 1]!.baseline < r.size * 3);
 }
 
 function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {

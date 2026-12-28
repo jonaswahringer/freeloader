@@ -24,7 +24,7 @@ The app is signed to run locally ("Sign to Run Locally"), so no developer accoun
 
 ## TypeScript core
 
-`packages/` holds the parts of the next Freeloader: importers, the book format and the AI relay. The Swift app doesn't use them yet. See [packages/README.md](packages/README.md).
+`packages/` holds the parts of the next Freeloader: importers, the book format and the AI relay. The Swift app doesn't use them yet. `apps/mac` is a [test of the next Mac app](apps/mac/README.md). See [packages/README.md](packages/README.md).
 
 ## Chrome extension
 

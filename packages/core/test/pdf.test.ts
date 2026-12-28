@@ -91,3 +91,150 @@ test("the document is closed when a page cannot be read", async () => {
   await assert.rejects(importPdf(new Uint8Array(1), failing), /broken page/);
   assert.ok(closed);
 });
+
+test("a running head that changes with every section goes, by the page number beside it", async () => {
+  // At 11 % of the height, too far down to count as margin by itself.
+  const pages = Array.from({ length: 12 }, (_, i) => page([
+    line(`${i + 5}`, 66), line(`1.${i}. ON MATTER ${"ABCDEFGHIJKL"[i]}`, 66, { x: 200, italic: true }),
+    line(full(`Opening words of page ${i} `), 100), line(full("and more of them "), 114), line(full("without an end "), 128),
+  ]));
+  pages[3] = page([line("Chapter 4", 66, { size: 20, bold: true }), line(full("It opens here "), 100), line("8", 560, { x: 200 })]);
+  const book = await read(pages);
+  const texts = blocksOf(book).map(blockText).join("\n");
+  assert.ok(!/ON MATTER/.test(texts) && !/^\d+$/m.test(texts), texts);
+  assert.ok(book.chapters.some((c) => c.title === "Chapter 4"));
+});
+
+/** Pages that open and end with the given lines, and hold prose in between. */
+const pagesWith = (count: number, extra: (n: number) => { top?: PdfLine[]; bottom?: PdfLine[] }) => Array.from({ length: count }, (_, i) => {
+  const { top = [], bottom = [] } = extra(i + 1);
+  return page([...top, line(full(`Opening words of page ${"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i % 26]} `), 120), line("which end here.", 134), ...bottom]);
+});
+
+test("footnotes that count along with the pages stay, and the page numbers go", async () => {
+  const words = ["As the letters say.", "Told by a neighbour.", "The count is uncertain.", "Nobody else saw it.", "Lost since."];
+  const note = (n: number): PdfLine => ({ ...line(words[n - 1]!, 560, { size: 7, x: 56 }), runs: [line(String(n), 557, { size: 5 }).runs[0]!, line(` ${words[n - 1]}`, 560, { size: 7, x: 53 }).runs[0]!] });
+  for (const numbered of [true, false]) {
+    const pages = pagesWith(40, (n) => ({
+      top: numbered ? [line(String(n), 30, { x: n % 2 ? 340 : LEFT })] : [],
+      bottom: n >= 10 && n < 15 ? [note(n - 9)] : [],
+    }));
+    const blocks = blocksOf(await read(pages));
+    assert.deepEqual(blocks.filter((b) => b.kind === "footnote").map((b) => b.items[0]!.text), words);
+    assert.ok(!blocks.some((b) => /^\d+$/.test(blockText(b))));
+  }
+});
+
+test("numbered headings at the top of the pages stay, whether the pages are numbered or not", async () => {
+  const titles = ["Introduction", "Methods", "Results", "Discussion", "Outlook"];
+  const heading = (n: number) => line(`${n} ${titles[n - 1]}`, 60, { bold: true });
+  for (const number of [[], [line("#", 570, { x: 200 })]]) {
+    const pages = pagesWith(5, (n) => ({ top: [heading(n)], bottom: number.map(() => line(String(n), 570, { x: 200 })) }));
+    const book = await read(pages);
+    const texts = [...book.chapters.flatMap((c) => [c.title, ...c.sections.map((s) => s.title)]), ...blocksOf(book).map(blockText)];
+    for (const title of titles) assert.ok(texts.some((t) => t?.includes(title)), `${title} is missing`);
+    assert.ok(!texts.some((t) => /^\d+$/.test(t ?? "")));
+  }
+});
+
+test("a running head that is on one page only goes when it stands where the others do", async () => {
+  const heads = ["ON RIVERS", "ON RIVERS", "ON LAKES", "ON SEAS", "ON SEAS", "ON SEAS"];
+  const pages = pagesWith(6, (n) => ({ top: [line(`${n + 20} ${heads[n - 1]}`, 66)] }));
+  assert.ok(!/ON (?:RIVERS|LAKES|SEAS)/.test(blocksOf(await read(pages)).map(blockText).join("\n")));
+});
+
+test("a label and a title in the same size are one chapter", async () => {
+  const chapter = (n: number, title: string) => page([line(`Chapter ${n}`, 80, { size: 16, bold: true }), line(title, 130, { size: 16, bold: true }), line(full("Some text "), 200), line("ends.", 214)]);
+  const book = await read([chapter(1, "Introduction"), chapter(2, "Models")]);
+  assert.deepEqual(book.chapters.map((c) => c.title), ["Chapter 1: Introduction", "Chapter 2: Models"]);
+});
+
+test("accents and circles printed over a letter become one character, and others stay", async () => {
+  const over = (parts: readonly [string, number][], y: number): PdfLine => {
+    const runs = parts.map(([text, x]) => line(text, y, { x }).runs[0]!);
+    return { box: { x0: runs[0]!.x0, x1: runs.at(-1)!.x1, y0: y - 10, y1: y + 3 }, runs };
+  };
+  const pages = [page([
+    over([["Ren´", 50], ["e and L´", 65], ["aszl´", 100], ["o", 120]], 100),
+    over([["c", 50], ["\u20DD2015", 48]], 140),
+    line("a ~ b, `quoted` and ^caret", 180), line(full("Two lines that show "), 220), line("the distance.", 234), line("a = `x`", 270, { mono: true }),
+  ])];
+  assert.deepEqual(blocksOf(await read(pages)).map(blockText), ["René and László", "©2015", "a ~ b, `quoted` and ^caret", `${full("Two lines that show ")} the distance.`, "a = `x`"]);
+});
+
+test("each footnote stands with its own page, though every chapter counts from one", async () => {
+  const cited = (n: number) => {
+    const text = line(full(`Claim ${n} needs support`).slice(0, 58), 100);
+    const raised = line("1", 97, { size: 6, x: 340 }).runs[0]!;
+    const note = [line("1", 533, { size: 5 }).runs[0]!, line(`Support ${n}.`, 535, { size: 7, x: 58 }).runs[0]!];
+    return page([{ ...text, runs: [text.runs[0]!, raised] }, line(`The end of ${n}.`, 114), { ...line("1", 535, { size: 7 }), runs: note }]);
+  };
+  const notes = blocksOf(await read([cited(1), cited(2), cited(3)])).filter((b) => b.kind === "footnote");
+  assert.deepEqual(notes.map((b) => [b.page, blockText(b)]), [[1, "Support 1."], [2, "Support 2."], [3, "Support 3."]]);
+});
+
+test("a list follows directly on text, and may hold another list", async () => {
+  const pages = [page([
+    line(full("Running text comes first "), 86), line("and leads to a list:", 100),
+    line("1. The first entry is so long", 114, { x: 62 }), line("that it goes on.", 128, { x: 74 }), line("2. The second.", 142, { x: 62 }),
+    line(full("Text in between "), 170), line("ends here.", 184),
+    line("• Outer", 210, { x: 62 }), line("– Inner", 224, { x: 80 }), line("• Outer again", 238, { x: 62 }),
+  ])];
+  const lists = blocksOf(await read(pages)).filter((b) => /List$/.test(b.kind));
+  assert.deepEqual(lists.map((b) => [b.kind, b.items.map((i) => [i.depth ?? 0, i.text])]), [
+    ["numberedList", [[0, "The first entry is so long that it goes on."], [0, "The second."]]],
+    ["bulletList", [[0, "Outer"], [1, "Inner"], [0, "Outer again"]]],
+  ]);
+});
+
+test("a caption in the size of the text is one, and the words in the drawing above it go", async () => {
+  const drawing: PdfGraphic[] = [{ kind: "fill", box: { x0: 60, x1: 340, y0: 140, y1: 240 } }];
+  const pages = [page([
+    line(full("Figure 1.2 shows what comes "), 86), line("next.", 100), line("Colorful!", 125),
+    line("Some quantity", 160, { x: 70, bold: true, size: 9 }), line("Time", 236, { x: 300, bold: true, size: 9 }),
+    line("Figure 1.2: What was observed.", 260, { x: 100 }), line(full("The text goes on "), 300), line("after it.", 314),
+  ], drawing)];
+  assert.deepEqual(blocksOf(await read(pages)).map((b) => [b.kind, blockText(b).slice(0, 27).trim()]), [
+    ["paragraph", "Figure 1.2 shows what comes"], ["paragraph", "Colorful!"], ["caption", "What was observed."], ["paragraph", "The text goes on xxxxxxxxxx"],
+  ]);
+});
+
+test("code and text in a frame stay text when their caption calls them a figure", async () => {
+  const inFrame = async (lines: PdfLine[], graphics: PdfGraphic[]) => {
+    const blocks = blocksOf(await read([page([
+      line(full("Some words of prose before it "), 86), line("and their end.", 100), ...lines,
+      line("Figure 1.2: What it looks like.", 220, { x: 100 }), line(full("The text goes on "), 260), line("after it.", 274),
+    ], graphics)]));
+    assert.deepEqual([blocks.at(-2)!.kind, blocks.at(-2)!.label, blockText(blocks.at(-2)!)], ["caption", "Figure 1.2", "What it looks like."]);
+    return blocks.slice(1, -2).map((b) => [b.kind, blockText(b)]);
+  };
+  const box = { x0: LEFT, x1: RIGHT, y0: 130, y1: 200 };
+  const code = [line("while busy():", 150, { mono: true, x: 60 }), line("wait()", 162, { mono: true, x: 80 }), line("rest()", 186, { mono: true, x: 60 })];
+  const prose = [line("Take what you need and", 150, { x: 80 }), line("leave the rest here.", 164, { x: 80 })];
+  const edges = [{ ...box, y1: 131 }, { ...box, y0: 199 }, { ...box, x1: 51 }, { ...box, x0: 349 }];
+  const strips = Array.from({ length: 5 }, (_, i) => ({ ...box, y0: 130 + i * 14, y1: 144 + i * 14 }));
+  const fill = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "fill", box: b });
+  const stroke = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "stroke", box: b });
+
+  assert.deepEqual(await inFrame(code, [fill(box)]), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.deepEqual(await inFrame(code, edges.map(fill)), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.match((await inFrame(code, strips.map(fill))).flat().join("\n"), /while busy\(\):[^]*wait\(\)[^]*rest\(\)/);
+  assert.deepEqual(await inFrame(prose, [fill(box)]), [["box", "Take what you need and leave the rest here."]]);
+  assert.match((await inFrame(prose, [stroke(box)])).flat().join("\n"), /Take what you need and[^]*leave the rest here\./);
+  assert.match((await inFrame(prose.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 7 })) })), [stroke(box)])).flat().join("\n"), /Take what you need/);
+
+  // Single letters and numbers are labels, and so are words with anything else drawn beside them.
+  assert.deepEqual(await inFrame([line("x", 150, { x: 80 }), line("5", 164, { x: 120 })], [fill(box), stroke(box)]), []);
+  assert.deepEqual(await inFrame(prose, [fill(box), stroke({ x0: 90, x1: 200, y0: 170, y1: 190 })]), []);
+  assert.deepEqual(await inFrame(code, [fill(box), { kind: "image", box: { x0: 150, x1: 300, y0: 140, y1: 190 } }]), []);
+  assert.deepEqual(await inFrame(code, [{ kind: "image", box }]), []);
+});
+
+test("chapters without dots belong to the contents too", async () => {
+  const entry = (title: string, y: number, number: string) => [line(title, y, { bold: !title.includes("."), x: 60 }), line(number, y, { x: 340 })];
+  const dots = " . . . . . . . . . .";
+  const pages = [page([line("Contents", 60, { size: 15, bold: true }), ...entry("One", 100, "1"), ...entry(`1.1 Aa${dots}`, 114, "2"), ...entry(`1.2 Bb${dots}`, 128, "4"), ...entry("Two", 142, "5"), ...entry(`2.1 Cc${dots}`, 156, "6"), ...entry("2.2 So long that it has . . .", 170, "8")])];
+  const [list, ...rest] = blocksOf(await read(pages));
+  assert.equal(rest.length, 0);
+  assert.deepEqual(list!.items.map((i) => i.text), ["One", "1.1 Aa", "1.2 Bb", "Two", "2.1 Cc", "2.2 So long that it has"]);
+});

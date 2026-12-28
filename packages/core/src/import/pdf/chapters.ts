@@ -43,7 +43,7 @@ function joinLabels(flow: readonly Flow[]): Flow[] {
   const out: Flow[] = [];
   for (const f of flow) {
     const last = out[out.length - 1];
-    if (last && "heading" in f && "heading" in last && last.page === f.page && LABEL_ONLY.test(last.heading.text) && f.heading.size !== last.heading.size) {
+    if (last && "heading" in f && "heading" in last && last.page === f.page && LABEL_ONLY.test(last.heading.text) && !LABEL_ONLY.test(f.heading.text)) {
       out[out.length - 1] = { ...f, heading: { size: Math.max(f.heading.size, last.heading.size), text: `${last.heading.text.replace(/[.:]$/, "")}: ${f.heading.text}` } };
     } else out.push(f);
   }
@@ -55,14 +55,16 @@ export function buildChapters(source: readonly Flow[], opening: { title: string 
   const flow = joinLabels(source);
   const headings = flow.flatMap((f) => ("heading" in f ? [f.heading] : []));
   const top = chapterTier(headings);
-  const lower = [...new Set(headings.map((h) => h.size).filter((s) => top !== undefined && s < top))].sort((a, b) => b - a);
+  // Large type on the title pages says nothing about the levels inside a chapter.
+  const inside = headings.slice(Math.max(0, headings.findIndex((h) => h.size === top)));
+  const lower = [...new Set(inside.map((h) => h.size).filter((s) => top !== undefined && s < top))].sort((a, b) => b - a);
   const front: DraftChapter = { title: opening.title, role: "front", sections: [{ level: 0, blocks: [] }] };
   const chapters = [front];
   for (const f of flow) {
     const chapter = chapters[chapters.length - 1]!;
     if ("block" in f) chapter.sections[chapter.sections.length - 1]!.blocks.push(f.block);
     else if (top !== undefined && f.heading.size >= top) chapters.push({ title: f.heading.text, sections: [{ level: 0, blocks: [] }] });
-    else chapter.sections.push({ title: f.heading.text, level: Math.min(6, lower.indexOf(f.heading.size) + 1), blocks: [] });
+    else chapter.sections.push({ title: f.heading.text, level: Math.min(6, Math.max(0, lower.indexOf(f.heading.size)) + 1), blocks: [] });
   }
   const used = chapters.filter((c) => c !== front || c.sections.some((s) => s.blocks.length > 0));
   if (used.length === 1) used[0]!.role = "body";

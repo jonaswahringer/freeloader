@@ -9,6 +9,14 @@ export function captionType(text: string): "figure" | "table" | "listing" | unde
   return word === "table" || word === "listing" ? word : "figure";
 }
 
+/**
+ * Whether a line in the size of the text is a caption: "Figure 2.1: A map". A
+ * sentence can begin with "Figure 2.1 shows" as well.
+ */
+export function opensCaption(text: string): boolean {
+  return /^(?:figure|fig\.|plate|chart|diagram|map)\s+[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?[.:]\s/i.test(text);
+}
+
 /** Splits "Figure 2.1. A map" into its label "Figure 2.1" and the text "A map". */
 export function splitCaptionLabel(content: RichText): { label?: string; content: RichText } {
   const match = CAPTION.exec(content.text);
