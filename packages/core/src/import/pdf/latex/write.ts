@@ -115,6 +115,8 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
 function isGrown(bracket: Node, items: readonly Item[]): boolean {
   const height = heightOf(bracket) / bracket.size;
   if (height > 3.2) return true;
+  // A bar grows in finer steps in some fonts than in others, so a bar of the first size says its size.
+  if (bracket.kind === "bracket" && bracket.side === "either" && height < 1.5) return false;
   const axis = middleY(bracket);
   const nodes = items.flatMap(nodesOf);
   if (nodes.length === 0) return false;
