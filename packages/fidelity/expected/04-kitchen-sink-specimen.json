@@ -1,0 +1,113 @@
+{
+"source": "04-kitchen-sink-specimen.pdf",
+"title": "The Kitchen Sink",
+"author": "Freeloader Fixtures",
+"chapters": [
+{"page": 1, "role": "front", "title": "The Kitchen Sink", "sections": [
+  {"page": 1, "level": 0, "title": null, "blocks": [
+    {"page":1,"kind":"paragraph","items":["A specimen book of every element, labelled"]},
+    {"page":1,"kind":"paragraph","items":["FREELOADER FIXTURES"]},
+    {"page":1,"kind":"paragraph","items":["A Freeloader test fixture · generated from source, not scanned"]}
+  ]},
+  {"page": 2, "level": 1, "title": "Contents", "blocks": [
+    {"page":2,"kind":"bulletList","items":["Chapter One: Type Specimens","Chapter Two: Figures and Diagrams","Chapter Three: Code, Tables and Numbers","Chapter Four: Awkward Cases"]}
+  ]}
+]},
+{"page": 3, "title": "Chapter One: Type Specimens", "sections": [
+  {"page": 3, "level": 0, "title": null, "blocks": [
+    {"page":3,"kind":"quote","label":"the compositor, unsigned","items":["Every specimen book is an argument about what matters. This one argues for the paragraph."]},
+    {"page":3,"kind":"paragraph","items":["This is a body paragraph opening with a three-line drop cap. It is set in the field-guide theme: Charter at eleven point, justified, hyphenated, with a first-line indent on every paragraph after the first. Read a few lines and you have seen the book’s default voice – everything that follows is a departure from it, and every departure is labelled.<ref>1</ref>"]},
+    {"page":3,"kind":"footnote","items":[{"marker":"1","text":"Footnotes are numbered continuously through the document and are set at the foot of the column that referenced them, not gathered at the back."}]},
+    {"page":3,"kind":"paragraph","items":["The second paragraph carries the indent that marks a new paragraph rather than a new section. Inline, the markup runs to four kinds: <em>italic for emphasis and for titles</em>, <strong>bold for the word you would say louder</strong>, <strong><em>both together where a designer has lost an argument</em></strong>, and <code>monospace for identifiers</code> such as <code>ReadingPosition.wordOffset</code>. Superscripts and subscripts ride the same line: 10<sup>-6</sup> m, CO<sub>2</sub>, T<sub>max</sub>."]}
+  ]},
+  {"page": 3, "level": 1, "title": "A level-one section heading", "blocks": [
+    {"page":3,"kind":"paragraph","items":["A level-one heading is the largest tier below the chapter opener, and the paragraph immediately after it runs full out with no indent – the heading has already done the work the indent would do. Headings are the structure a reader navigates by, so they are set well clear of the body size and never left stranded alone at the foot of a column."]}
+  ]},
+  {"page": 3, "level": 2, "title": "A level-two sub-heading", "blocks": [
+    {"page":3,"kind":"paragraph","items":["Level two sits a step down: still bold, still clearly above the body size, but no longer announcing itself across the page. Sub-headings of this tier are where most technical prose actually lives."]}
+  ]},
+  {"page": 4, "level": 3, "title": "A level-three run-in heading", "blocks": [
+    {"page":4,"kind":"paragraph","items":["Level three is deliberately marginal – bold italic at barely more than body size. It is here because a heading tier that a font-size heuristic can only just detect is exactly the case worth having in a test file."]},
+    {"page":4,"kind":"quote","label":"Hilde Marchetti, *Notes on the Page*, 1974","items":["A block quotation is set at a smaller size, indented on both sides, with a rule down its left edge. It is not a paragraph that happens to be indented: it is someone else talking, and the page should say so before the reader has parsed a word of it."]},
+    {"page":4,"kind":"paragraph","items":["After a quotation the body resumes without ceremony. What follows is a bulleted list, then a numbered one; both keep their markers in the margin and hang their text off a common indent, so a run-on line does not slide back under the bullet."]},
+    {"page":4,"kind":"bulletList","items":[{"marker":"•","text":"A bullet item, short."},{"marker":"•","text":"A longer bullet item, long enough to wrap onto a second line and demonstrate that the hanging indent holds, which is the only interesting thing a list does typographically."},{"marker":"•","text":"A third item carrying <code>inline code</code> and a footnote.<ref>2</ref>"}]},
+    {"page":4,"kind":"footnote","items":[{"marker":"2","text":"List items can carry footnotes like any other body text."}]},
+    {"page":4,"kind":"numberedList","items":[{"marker":"1.","text":"Numbered items are for sequences: do this first."},{"marker":"2.","text":"Then this. The number sits in the margin at the same indent the bullet used."},{"marker":"3.","text":"Then stop, and check the result before continuing."}]},
+    {"page":4,"kind":"paragraph","items":["<strong>Definition list</strong> A term set bold, followed by its meaning on the same line, with subsequent lines indented under it."]},
+    {"page":4,"kind":"paragraph","items":["<strong>Hanging indent</strong> The shape that makes a definition scannable: the term protrudes, the meaning is set back."]},
+    {"page":4,"kind":"paragraph","items":["<strong>Folio</strong> The page number in the running head – top right on every page of this book, with the chapter to its left."]},
+    {"page":4,"kind":"verse","items":["Verse keeps its line breaks exactly as written,","    including the indented ones,","and never reflows to fill the measure.","    – which is the whole point of setting it as verse."]},
+    {"page":5,"kind":"paragraph","items":["An ornament breaks a chapter into parts without giving the part a name. Below it, the text carries on at the same level as before."]},
+    {"page":5,"kind":"box","label":"NOTE","items":["A callout is a card: tinted background, accent rule down its left edge, an uppercased label, and body text a shade smaller than the surrounding page. Manuals use them for warnings; field guides use them for the thing you would otherwise learn the hard way."]}
+  ]}
+]},
+{"page": 6, "title": "Chapter Two: Figures and Diagrams", "sections": [
+  {"page": 6, "level": 0, "title": null, "blocks": [
+    {"page":6,"kind":"paragraph","items":["Two kinds of picture appear in this book, and they behave differently under the hood. Diagrams are drawn as vectors straight onto the page, so their labels remain real, selectable text. Plates are raster images, generated pixel by pixel and embedded – which is what puts an actual image in the file for a reader to find."]},
+    {"page":6,"kind":"caption","label":"Plate 1","items":["A raster plate: procedural, seeded, and identical on every run. Captions sit centred beneath the image at caption size."]},
+    {"page":7,"kind":"caption","label":"Figure 2.1","items":["A flow diagram with one branch. Terminal steps are drawn as pills; the branch hangs off to the right on a dashed arrow."]},
+    {"page":7,"kind":"caption","label":"Figure 2.2","items":["A single-series bar chart. One colour, values on the caps, gridlines kept recessive behind the bars."]},
+    {"page":8,"kind":"caption","label":"Figure 2.3","items":["Two series, each named by a legend swatch and again at the end of its own line, so identity never rests on colour alone."]},
+    {"page":8,"kind":"caption","label":"Figure 2.4","items":["A scatter with a least-squares fit. Markers carry a surface ring so overlapping points stay countable."]},
+    {"page":9,"kind":"caption","label":"Figure 2.5","items":["A four-slice pie, labelled directly around the rim with percentages, separated by gaps in the surface colour rather than by strokes."]},
+    {"page":9,"kind":"caption","label":"Figure 2.6","items":["A heatmap on a single-hue ramp, light to dark, with a key beneath it. The level-three row is where every theme struggles."]},
+    {"page":10,"kind":"caption","label":"Figure 2.7","items":["A sequence diagram. Lifelines run dashed beneath each actor; a message to and from the same actor is drawn as a loop."]},
+    {"page":10,"kind":"caption","label":"Figure 2.8","items":["A state machine laid out on a circle, with the initial state ringed in the accent colour and a self-transition drawn as a small loop."]},
+    {"page":11,"kind":"caption","label":"Figure 2.9","items":["A layer diagram: rows of boxes shaded progressively darker with depth."]},
+    {"page":11,"kind":"caption","label":"Figure 2.10","items":["A vertical timeline: dates in the margin, events hanging off a spine."]},
+    {"page":12,"kind":"caption","label":"Figure 2.11","items":["Two overlapping sets, filled at low opacity so the intersection reads without a third colour."]},
+    {"page":12,"kind":"caption","label":"Plate 2","items":["A greyscale micrograph plate with a vector scale bar drawn over it, so the bar stays crisp at any zoom."]}
+  ]}
+]},
+{"page": 13, "title": "Chapter Three: Code, Tables and Numbers", "sections": [
+  {"page": 13, "level": 0, "title": null, "blocks": [
+    {"page":13,"kind":"paragraph","items":["Code is never reflowed. Lines are set verbatim in a monospaced face on a tinted panel, the language named quietly in the top right, and the whole listing shrinks a step at a time until its widest line fits the measure. A listing longer than the column breaks across pages rather than overflowing."]},
+    {"page":13,"kind":"caption","label":"Listing 3.1","items":["One line of a PDF, with the font facts the structurer needs."]},
+    {"page":13,"kind":"code","language":"swift","items":["struct ExtractedLine {","    var text: String","    var size: CGFloat","    var bold: Bool","    var mono: Bool","    var italic: Bool","    var page: Int","}"]},
+    {"page":13,"kind":"caption","label":"Listing 3.2","items":["Paragraph-break detection starts from the median line length."]},
+    {"page":13,"kind":"code","language":"python","items":["def median_line_length(lines, minimum=15):","    lengths = sorted(len(l.text) for l in lines if len(l.text) > minimum)","    if not lengths:","        return 60","    return lengths[len(lengths) // 2]"]},
+    {"page":13,"kind":"caption","label":"Listing 3.3","items":["Sections shorter than eighty words never raise a check-in."]},
+    {"page":13,"kind":"code","language":"sql","items":["SELECT chapter_id, COUNT(*) AS blocks, SUM(word_count) AS words","  FROM content_block"," WHERE kind IN ('paragraph', 'quote', 'code')"," GROUP BY chapter_id"," HAVING SUM(word_count) > 80"," ORDER BY words DESC;"]},
+    {"page":14,"kind":"paragraph","items":["Tables are drawn rather than typeset: measured columns, a rule under the header, hairlines between rows, and the header repeated whenever a table breaks onto a new column or page. Numeric columns align right, labels align left."]},
+    {"page":14,"kind":"caption","label":"Table 3.1","items":["Extraction timings for four real books, measured on an M-series laptop"]},
+    {"page":14,"kind":"table","items":[{"cells":["Title","Words","Pages","Extract (s)","Structure (s)"]},{"cells":["Tidewater","99,410","312","2.9","1.1"]},{"cells":["The Ferrite Runtime","144,880","408","4.1","1.8"]},{"cells":["Thermal Drift","51,220","144","1.6","0.7"]},{"cells":["Kitchen Sink","227,015","690","6.8","3.0"]}]},
+    {"page":14,"kind":"paragraph","items":["Display equations are centred on their own line and numbered at the right margin. They are set from the same inline markup as the prose, so subscripts and superscripts behave the way they do mid-sentence."]},
+    {"page":14,"kind":"equation","label":"(3.1)","items":["WPM<sub>effective</sub> = WPM<sub>nominal</sub> × (1 - δ<sub>difficulty</sub>) − p<sub>heading</sub>"]},
+    {"page":14,"kind":"equation","label":"(3.2)","items":["t<sub>retry</sub> = t<sub>0</sub> × 2<sup>n</sup> + U(0, 250 ms)"]},
+    {"page":14,"kind":"box","label":"WARNING","items":["The second equation is the one people get wrong: the jitter term is added <em>after</em> the exponential, not multiplied into it. Multiplying gives you a thundering herd with extra steps."]},
+    {"page":14,"kind":"caption","label":"Table 3.2","items":["Content block kinds and what produces them"]},
+    {"page":14,"kind":"table","items":[{"cells":["Kind","Detected from","Reflowed"]},{"cells":["paragraph","default","yes"]},{"cells":["bulletList","leading marker glyph","per item"]},{"cells":["numberedList","leading ordinal","per item"]},{"cells":["box","font offset or label word","yes"]},{"cells":["quote","indent plus italic run","yes"]},{"cells":["code","monospaced run","no"]},{"cells":["caption","not yet detected","-"]},{"cells":["table","not yet detected","-"]}]}
+  ]}
+]},
+{"page": 16, "title": "Chapter Four: Awkward Cases", "sections": [
+  {"page": 16, "level": 0, "title": null, "blocks": [
+    {"page":16,"kind":"paragraph","items":["The last chapter is the one that breaks things. Everything here is deliberate: long words that force hyphenation, footnotes stacked densely enough to eat the foot of the column, a table with more columns than it should have, and a code listing with lines too long for the measure."]}
+  ]},
+  {"page": 16, "level": 1, "title": "Hyphenation and long words", "blocks": [
+    {"page":16,"kind":"paragraph","items":["Justified setting with hyphenation turned on will break words across lines, which is precisely the case a text extractor has to repair: counterrevolutionary, electroencephalographically, deinstitutionalisation, and the perennial antidisestablishmentarianism all sit in this paragraph specifically so that at least one of them lands at a line ending and comes out of the file with a hyphen in the middle of it.<ref>3</ref>"]},
+    {"page":16,"kind":"footnote","items":[{"marker":"3","text":"A reader that does not rejoin hyphenated words will show the seam, and a word-frequency table built from the text will count both halves as words."}]}
+  ]},
+  {"page": 16, "level": 2, "title": "Characters beyond the alphabet", "blocks": [
+    {"page":16,"kind":"paragraph","items":["Text is not only ASCII: Grüße aus Köln, naïve façade, Æthelred, Ångström, œuvre, piñata. Mathematics brings its own: α β γ Δ λ σ μ ω, ∑ ∫ √ ∂, and the comparisons ≤ ≥ ≠ ≈. Typography adds the quotation marks, the dashes – en and em — and the ellipsis…"]},
+    {"page":16,"kind":"paragraph","items":["Footnote density is its own layout problem.<ref>4</ref> Each marker pulls its note down to the foot of the column,<ref>5</ref> which shrinks the space the paragraph itself has to fit into,<ref>6</ref> and so the fit has to be found by iteration rather than in one pass.<ref>7</ref>"]},
+    {"page":16,"kind":"footnote","items":[{"marker":"4","text":"The first of four in this paragraph."},{"marker":"5","text":"The second. Notes are measured before the paragraph is placed, so the text above them never overruns."},{"marker":"6","text":"The third, deliberately a long one: the renderer fits the text, discovers which notes that fitted text has dragged onto the page, re-measures the space left over, and fits again – up to four times, which is more than any real page needs."},{"marker":"7","text":"And the fourth."}]}
+  ]},
+  {"page": 17, "level": 1, "title": "Wide tables and long code lines", "blocks": [
+    {"page":17,"kind":"caption","label":"Table 4.1","items":["Seven columns on a narrow measure: every column shrinks to fit"]},
+    {"page":17,"kind":"table","items":[{"cells":["Run","Pages","Words","Figures","Notes","Time (s)","KB"]},{"cells":["1","18","4,812","8","15","2.9","612"]},{"cells":["2","22","5,140","11","18","3.4","744"]},{"cells":["3","17","4,003","6","12","2.6","498"]},{"cells":["4","31","7,225","14","24","4.8","1,020"]}]},
+    {"page":17,"kind":"caption","label":"Listing 4.1","items":["Lines past the measure shrink the whole listing a step at a time."]},
+    {"page":17,"kind":"code","language":"swift","items":["let restored = ReadingPosition(chapterIndex: chapter, sectionIndex: section, wordOffset: offset, updatedAt: .now)","if let existing = try context.fetch(FetchDescriptor<ReadingPosition>(predicate: #Predicate { $0.book?.id == book.id })).first {","    existing.apply(restored)   // one long line, deliberately past the measure","}"]},
+    {"page":17,"kind":"caption","label":"Listing 4.2","items":["Indentation is never trimmed."]},
+    {"page":17,"kind":"code","language":"rust","items":["fn main() {","    let mut depth = 0;","    loop {","        if depth > 6 {","            break;","        } else {","            for _ in 0..depth {","                print!(\"  \");            // deep indentation, preserved verbatim","            }","            println!(\"level {}\", depth);","            depth += 1;","        }","    }","}"]}
+  ]},
+  {"page": 17, "level": 2, "title": "A heading with almost nothing after it", "blocks": [
+    {"page":17,"kind":"paragraph","items":["One line."]}
+  ]},
+  {"page": 18, "level": 1, "title": "After a hard page break", "blocks": [
+    {"page":18,"kind":"paragraph","items":["The block before this one asked for a page break, so the chapter continues on a fresh page with its running head intact – chapter on the left, folio on the right, on every page but the title page, the contents, and the page a chapter opens on.<ref>8</ref>"]},
+    {"page":18,"kind":"footnote","items":[{"marker":"8","text":"Omitting the head on chapter openings is a convention, and a useful one to test: a reader that strips furniture by looking for repeated lines has to cope with the pages that lack it."}]},
+    {"page":18,"kind":"quote","label":"a maintainer, after the fact","items":["A test file is not finished when it contains one of everything. It is finished when it contains the thing that broke last time."]}
+  ]}
+]}
+]
+}

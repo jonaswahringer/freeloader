@@ -22,6 +22,10 @@ cp -R build/local/Build/Products/Release/Freeloader.app /Applications/
 
 The app is signed to run locally ("Sign to Run Locally"), so no developer account is needed. Launch it from `/Applications` or with `open /Applications/Freeloader.app`.
 
+## TypeScript core
+
+`packages/` holds the parts of the next Freeloader: importers, the book format and the AI relay. The Swift app doesn't use them yet. See [packages/README.md](packages/README.md).
+
 ## Chrome extension
 
 `ChromeExtension/` contains the unpacked **Freeloader Reader** extension. It adds a clean reader view, a toolbar handoff, and **Open in Freeloader** to Chrome's right-click menu. See [ChromeExtension/README.md](ChromeExtension/README.md) for installation and current web-page support.

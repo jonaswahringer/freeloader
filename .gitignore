@@ -9,3 +9,6 @@ DerivedData/
 # Xcode user state
 xcuserdata/
 *.xcuserstate
+
+# JavaScript
+node_modules/

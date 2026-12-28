@@ -1,0 +1,74 @@
+import type { Element, Entry } from "./elements.ts";
+import type { Metrics } from "./layout.ts";
+import { endsParagraph, opensWithTerm } from "./read-column.ts";
+import { pieceText } from "./text.ts";
+
+/** Printed wherever there was room, so text can run on past them. */
+const FLOATS = new Set<Element["kind"]>(["caption", "table", "code"]);
+
+/** Joins what a page or column break, or a figure in between, has cut in two. */
+export function stitch(elements: readonly Element[], metrics: Metrics): Element[] {
+  const indents = elements.filter((e) => e.kind === "paragraph" && e.opens).length > elements.filter((e) => e.kind === "paragraph").length * 0.2;
+  const out: Element[] = [];
+  for (const element of elements) {
+    let at = out.length - 1;
+    // Figures, tables and listings float: look for the text before them.
+    if (element.kind === "paragraph") while (at >= 0 && FLOATS.has(out[at]!.kind)) at--;
+    const before = out[at];
+    if (before && joins(before, element, at < out.length - 1, metrics, indents)) merge(before, element);
+    else out.push(element);
+  }
+  return out;
+}
+
+function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, indents: boolean): boolean {
+  const newColumn = a.last.page !== b.first.page || a.last.column !== b.first.column;
+  if (b.kind === "paragraph") {
+    if (a.kind === "bulletList" || a.kind === "numberedList") return newColumn && !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
+    if (a.kind !== "paragraph" || (!newColumn && !overFloat)) return false;
+    if (b.continues) return true;
+    if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
+    if (Math.abs(b.indent - Math.max(0, a.entries[0]!.lines.length > 1 ? a.textIndent : 0)) > metrics.bodySize * 0.4 && !b.first.besideDropCap) return false;
+    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
+    if (endsParagraph(a.last, b.first, a.right, !metrics.justified || opensWithTerm(a.first)) || (finished && opensWithTerm(b.first))) return false;
+    // Without indents nothing but the text says whether a full line was the last.
+    return !finished || (indents && newColumn);
+  }
+  if (!(newColumn || a.resumed) || overFloat || a.kind !== b.kind) return false;
+  switch (b.kind) {
+    case "bulletList": return true;
+    case "numberedList": return Number.parseInt(b.entries[0]!.marker ?? "", 10) === Number.parseInt(a.entries[a.entries.length - 1]!.marker ?? "", 10) + 1;
+    case "code": return b.language === undefined;
+    case "table": return sameRow(a.entries[0], b.entries[0]) || (b.headerRows === 0 && a.entries[0]!.cells!.length === b.entries[0]!.cells!.length);
+    case "box": case "quote": return b.label === undefined || a.label === undefined;
+    case "verse": case "contents": return true;
+    default: return false;
+  }
+}
+
+function merge(a: Element, b: Element): void {
+  const entries = b.entries.map((e) => ({ ...e, lines: [...e.lines] }));
+  const last = a.entries[a.entries.length - 1]!;
+  if (b.kind === "table") {
+    // The header is printed again at the top of the next page.
+    if (sameRow(a.entries[0], entries[0])) entries.splice(0, b.headerRows || 1);
+  } else if (b.kind === "paragraph" || ((b.kind === "quote" || b.kind === "box") && !/[.!?]["”’)]?$/.test(textOf(a)))) {
+    last.lines.push(...(entries.shift()?.lines ?? []));
+  }
+  if (a.kind !== b.kind) a.resumed = true;
+  a.entries.push(...entries);
+  a.label ??= b.label;
+  a.last = b.last;
+  a.right = b.right;
+  a.textIndent = b.textIndent;
+}
+
+function textOf(e: Element): string {
+  const line = e.entries[e.entries.length - 1]?.lines.at(-1);
+  return line ? pieceText(line).trimEnd() : "";
+}
+
+function sameRow(a: Entry | undefined, b: Entry | undefined): boolean {
+  const text = (e: Entry | undefined) => e?.cells?.map((c) => c.map(pieceText).join(" ").trim()).join("\t");
+  return text(a) !== undefined && text(a) === text(b);
+}
