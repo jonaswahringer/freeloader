@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockText, resolveAnchor, type Book } from "@freeloader/core";
-import { chapterPieces, firstPlace, pageAt, positionAt, positionOf, restorePlace, turnPage, type Page, type Place } from "../src/index.ts";
+import { chapterPieces, firstPlace, pageAt, positionAt, positionOf, restorePlace, settlePlace, turnPage, type Page, type Place } from "../src/index.ts";
 import { layOut, markdownBook, words } from "./helpers.ts";
 
 const BOOK = markdownBook(
@@ -60,6 +60,18 @@ test("a new text size opens on the page with the same words, and going back retu
     const stored = positionOf(BOOK, place, large.pieces, large.pages);
     assert.equal(pageOf({ place: restorePlace(BOOK, stored), pages }), pageOf({ place, pages }));
   }
+});
+
+test("turning back into a chapter stays with the words of that page at a larger text size", () => {
+  const small = layOut(BOOK, 0, ...SMALL);
+  const back = turnPage({ chapter: 1, at: { piece: 0, offset: 0 } }, layOut(BOOK, 1, ...SMALL).pages, "back", BOOK.chapters.length)!;
+  const place = settlePlace(back, small.pages);
+  assert.ok(place.at !== "end");
+  assert.equal(pageAt(small.pages, place.at), small.pages.length - 1);
+  const { piece, offset } = place.at;
+  const large = layOut(BOOK, 0, ...LARGE).pages;
+  assert.ok(large[pageAt(large, place.at)]!.slices.some((s) => s.piece === piece && s.start <= offset && offset < s.end), "its first word is still shown");
+  assert.equal(settlePlace(place, large), place);
 });
 
 test("a stored offset counts from the start of the block, across list entries", () => {
