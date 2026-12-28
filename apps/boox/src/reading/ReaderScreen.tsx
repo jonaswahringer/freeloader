@@ -1,4 +1,4 @@
-import { firstPlace, pageAt, positionOf, restorePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
+import { CHAPTER_START, pageAt, positionOf, restorePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { usePageKeys } from "../../modules/page-keys/index.ts";
@@ -16,10 +16,7 @@ interface Props extends LibraryBook {
 }
 
 export function ReaderScreen({ book, pictures, library, onClose }: Props) {
-  const [place, setPlace] = useState<Place>(() => {
-    const saved = library.position(book.id);
-    return saved ? restorePlace(book, saved) : firstPlace(book);
-  });
+  const [place, setPlace] = useState<Place>(() => restorePlace(book, library.position(book.id)));
   const [textSize, setTextSize] = useState(() => library.textSize ?? DEFAULT_TEXT_SIZE);
   const [area, setArea] = useState<PageArea | null>(null);
   const [panel, setPanel] = useState<"none" | "menu" | "contents">("none");
@@ -60,7 +57,7 @@ export function ReaderScreen({ book, pictures, library, onClose }: Props) {
         current={place.chapter}
         onClose={() => setPanel("none")}
         onPick={(chapter) => {
-          setPlace({ chapter, at: { piece: 0, offset: 0 } });
+          setPlace({ chapter, at: CHAPTER_START });
           setPanel("none");
         }}
       />

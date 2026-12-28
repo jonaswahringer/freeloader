@@ -55,21 +55,21 @@ function title(role: PieceRole, text: string): Piece {
 function blockPieces(block: Block): Piece[] {
   if (block.picture === undefined) return textPieces(block);
   const text = block.items.map((item) => item.text).join(" ");
+  const isEquation = block.kind === "equation";
+  const hasCaption = !isEquation && Boolean(text || block.label);
   const picture: Piece = {
-    role: block.kind === "equation" ? "equation" : "picture",
+    role: isEquation ? "equation" : "picture",
     text: "",
     spans: [],
-    source: { blockId: block.id, offset: 0 },
     picture: { id: block.picture, description: text },
     depth: 0,
     startsBlock: true,
-    keepWithNext: false,
+    keepWithNext: hasCaption,
+    // Like a title, it leaves the address in the book to the text below it.
+    ...(hasCaption ? {} : { source: { blockId: block.id, offset: 0 } }),
+    ...(isEquation && block.label ? { number: block.label } : {}),
   };
-  if (block.kind === "equation") return [{ ...picture, ...(block.label ? { number: block.label } : {}) }];
-  if (!text && !block.label) return [picture];
-  // Like a title, it leaves the address in the book to the text below it.
-  const { source: _source, ...above } = picture;
-  return [{ ...above, keepWithNext: true }, ...textPieces(block)];
+  return hasCaption ? [picture, ...textPieces(block)] : [picture];
 }
 
 function textPieces(block: Block): Piece[] {

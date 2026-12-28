@@ -1,25 +1,23 @@
 import type { Line, MeasuredPiece, Piece } from "@freeloader/reader";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import type { StoredPictures } from "../library/picture-store.ts";
 import { pictureBox } from "./PictureView.tsx";
 import { PieceView } from "./PieceView.tsx";
 import { pieceStyle } from "./typography.ts";
-import type { PageArea } from "./useChapterLayout.tsx";
+import type { PageSetting } from "./useChapterLayout.tsx";
 
 /** Few enough that a tap is answered between two batches. */
 const BATCH = 60;
 
 interface Props {
   pieces: readonly Piece[];
-  textSize: number;
-  area: PageArea;
-  pictures: StoredPictures;
+  setting: PageSetting;
   onMeasured: (measured: MeasuredPiece[]) => void;
 }
 
 /** Sets a chapter outside the screen, batch by batch, and reports where its lines break. */
-export function ChapterMeasurer({ pieces, textSize, area, pictures, onMeasured }: Props) {
+export function ChapterMeasurer({ pieces, setting, onMeasured }: Props) {
+  const { textSize, area } = setting;
   const [first, setFirst] = useState(0);
   const measured = useRef<MeasuredPiece[]>([]);
   const waiting = useRef(new Set<number>());
@@ -41,7 +39,7 @@ export function ChapterMeasurer({ pieces, textSize, area, pictures, onMeasured }
         const style = pieceStyle(piece, textSize);
         const end = piece.text.length;
         // A picture's size is known, so only its room is set here, and nothing is loaded.
-        const picture = piece.picture && pictureBox(piece, style, pictures, textSize, area);
+        const picture = piece.picture && pictureBox(piece, style, setting);
         if (picture) {
           return <View key={index} collapsable={false} style={{ height: picture.height }} onLayout={() => report(index, [{ end, height: picture.height }], style.spaceBefore)} />;
         }

@@ -79,7 +79,8 @@ In the app every imported book, from PDF, Markdown and HTML, is identical to the
 
 ### React Native alone, for the text
 
-The app can draw the chapter with React Native's own text too: View › Draw Text with React Native.
+The test app could also draw the chapter with React Native's own text, to compare. The native
+view won, so the other one was removed.
 
 | | Native text view | React Native's text |
 | --- | --- | --- |

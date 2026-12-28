@@ -53,7 +53,8 @@ function PageCheck({ jobs }: { jobs: Job[] }) {
 
   const { path, textSize, chapter, pictures } = job;
   const pieces = chapterPieces(chapter);
-  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} textSize={textSize} area={area} pictures={pictures} onMeasured={setMeasured} />;
+  const setting = { textSize, area, pictures };
+  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} setting={setting} onMeasured={setMeasured} />;
 
   const pages = paginate(pieces, measured, HEIGHT);
   if (left.current === 0) left.current = pages.length;
@@ -73,7 +74,7 @@ function PageCheck({ jobs }: { jobs: Job[] }) {
     <View key={index} style={{ width }}>
       {pages.map((_, i) => (
         <View key={i} style={{ position: "absolute", width }} collapsable={false} onLayout={(e) => check(i, e.nativeEvent.layout.height)}>
-          <PageView layout={{ chapter: index, textSize, area, pictures, pieces, pages }} at={{ piece: pages[i]!.slices[0]!.piece, offset: pages[i]!.slices[0]!.start }} />
+          <PageView layout={{ setting, pieces, pages }} at={{ piece: pages[i]!.slices[0]!.piece, offset: pages[i]!.slices[0]!.start }} />
         </View>
       ))}
     </View>

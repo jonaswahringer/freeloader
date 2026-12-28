@@ -6,7 +6,6 @@ const STATE: WindowState = {
   book: { chapter: 1, chapterCount: 3 },
   textSize: { value: 17, smallest: 11, largest: 32, standard: 17 },
   sidebar: true,
-  reactText: false,
 };
 const enabled = (state: WindowState) => commandsFor(state).filter((c) => c.enabled && c.id !== "-").map((c) => c.id);
 

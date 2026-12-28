@@ -39,6 +39,14 @@ test("a book, its pictures, its place and the settings are there after a restart
   assert.deepEqual([again.openBook, again.textSize], [book.id, 21]);
 });
 
+test("a picture that is only ink is still known as that, so that an app can colour it", async () => {
+  const book = illustrated();
+  const [id, picture] = Object.entries(book.pictures!)[0]!;
+  const library = new Library();
+  await library.add({ ...book, pictures: { ...book.pictures, [id]: { ...picture, ink: true } } });
+  assert.deepEqual(Object.entries(library.load(book.id).pictures).map(([key, { ink }]) => [key === id, ink]), [[true, true], [false, undefined]]);
+});
+
 test("a book added again keeps its place and drops the pictures it no longer has", async () => {
   const library = new Library();
   const book = illustrated();

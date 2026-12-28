@@ -6,6 +6,8 @@ export type InlineStyle = "strong" | "emphasis" | "code" | "superscript" | "subs
 export interface Segment {
   text: string;
   styles: readonly InlineStyle[];
+  /** Where a link out of the book leads. A book can come from anyone, so check it before opening it. */
+  href?: string;
 }
 
 /** The characters from `start` to `end`, cut where the style changes. */
@@ -19,7 +21,9 @@ export function segments(piece: Pick<Piece, "text" | "spans">, start: number, en
   const edges = [...cuts].sort((a, b) => a - b);
   return edges.slice(0, -1).map((from, i) => {
     const to = edges[i + 1]!;
-    const styles = spans.filter((s) => s.start <= from && s.end >= to).map((s): InlineStyle => (s.type === "noteRef" ? "superscript" : s.type));
-    return { text: piece.text.slice(from, to), styles: [...new Set(styles)] };
+    const own = spans.filter((s) => s.start <= from && s.end >= to);
+    const styles = own.map((s): InlineStyle => (s.type === "noteRef" ? "superscript" : s.type));
+    const href = own.find((s) => s.type === "link")?.href;
+    return { text: piece.text.slice(from, to), styles: [...new Set(styles)], ...(href === undefined ? {} : { href }) };
   });
 }

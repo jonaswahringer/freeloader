@@ -10,6 +10,12 @@ test("text is cut where its style changes", () => {
   assert.deepEqual(shape(0, paragraph!.text.length), ["plain ", "bold |strong", "both|strong|emphasis", " ", "code|code", " end"]);
 });
 
+test("a link brings its address, also when it is styled or cut by a page", () => {
+  const [, linked] = chapterPieces(markdownBook("# T\n\nSee [the *best* page](https://x.org/a) or [this](#t).").chapters[0]!);
+  const seen = segments(linked!, 6, linked!.text.length).filter((s) => s.styles.includes("link")).map((s) => [s.text, s.href]);
+  assert.deepEqual(seen, [["e ", "https://x.org/a"], ["best", "https://x.org/a"], [" page", "https://x.org/a"], ["this", undefined]]);
+});
+
 test("a page break inside a style keeps the style on both pages", () => {
   assert.deepEqual(shape(0, 8), ["plain ", "bo|strong"]);
   assert.deepEqual(shape(8, 13), ["ld |strong", "bo|strong|emphasis"]);

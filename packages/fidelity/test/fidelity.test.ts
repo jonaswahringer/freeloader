@@ -4,15 +4,19 @@ import { compare } from "../src/compare.ts";
 import { canonical, type Outline } from "../src/expected.ts";
 import { scoreAll } from "../src/score.ts";
 
-test("the test PDFs come out exactly as reviewed", async () => {
-  const results = await scoreAll();
+/** Every page of every PDF is read, which takes a while on a busy computer. */
+const SLOW = { timeout: 60_000 };
+let scored: ReturnType<typeof scoreAll> | undefined;
+
+test("the test PDFs come out exactly as reviewed", SLOW, async () => {
+  const results = await (scored ??= scoreAll());
   assert.equal(results.length, 4);
   for (const r of results) assert.deepEqual(r.mismatches, [], r.source);
 });
 
-test("importing a PDF twice gives the same block ids", async () => {
-  const ids = async () => (await scoreAll()).map((r) => r.book.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks.map((b) => b.id))));
-  assert.deepEqual(await ids(), await ids());
+test("importing a PDF twice gives the same block ids", SLOW, async () => {
+  const ids = (results: Awaited<ReturnType<typeof scoreAll>>) => results.map((r) => r.book.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks.map((b) => b.id))));
+  assert.deepEqual(ids(await (scored ??= scoreAll())), ids(await scoreAll()));
 });
 
 test("the scorer notices what a reader would", () => {

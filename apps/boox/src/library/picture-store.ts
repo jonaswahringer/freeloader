@@ -2,11 +2,8 @@ import type { Picture } from "@freeloader/core";
 import { Directory, File } from "expo-file-system";
 
 /** What the reader needs to place a picture and to load it. */
-export interface StoredPicture {
+export interface StoredPicture extends Pick<Picture, "width" | "height" | "ink"> {
   uri: string;
-  /** In multiples of the text size. */
-  width: number;
-  height: number;
 }
 export type StoredPictures = Readonly<Record<string, StoredPicture>>;
 
@@ -33,9 +30,9 @@ export class PictureStore {
     const index: PictureIndex = {};
     const folder = this.#folder(bookId);
     if (Object.keys(pictures).length > 0) folder.create({ intermediates: true, idempotent: true });
-    for (const [id, { type, data, width, height }] of Object.entries(pictures)) {
+    for (const [id, { type, data, ...about }] of Object.entries(pictures)) {
       const file = new File(folder, `${id}.${EXTENSIONS[type]}`);
-      index[id] = { file: file.name, width, height };
+      index[id] = { file: file.name, ...about };
       if (file.exists) continue;
       // So that a kill halfway leaves no broken picture under a good name.
       const draft = new File(folder, `${id}.tmp`);
@@ -56,7 +53,7 @@ export class PictureStore {
 
   locate(bookId: string, index: PictureIndex): StoredPictures {
     const folder = this.#folder(bookId);
-    return Object.fromEntries(Object.entries(index).map(([id, { file, width, height }]) => [id, { uri: new File(folder, file).uri, width, height }]));
+    return Object.fromEntries(Object.entries(index).map(([id, { file, ...about }]) => [id, { uri: new File(folder, file).uri, ...about }]));
   }
 
   #folder(bookId: string): Directory {

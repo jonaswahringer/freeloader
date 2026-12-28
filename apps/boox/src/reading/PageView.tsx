@@ -13,12 +13,12 @@ export function PageView({ layout, at }: { layout: ChapterLayout; at: Place["at"
       {page.slices.map((slice) => {
         const piece = layout.pieces[slice.piece]!;
         // The space or line feed a line ends with would start another line here.
-        const style = pieceStyle(piece, layout.textSize);
+        const style = pieceStyle(piece, layout.setting.textSize);
         const end = slice.end > slice.start && /\s/.test(piece.text[slice.end - 1]!) ? slice.end - 1 : slice.end;
         return (
           <View key={slice.piece} style={{ marginTop: slice.spaceBefore }}>
             {piece.picture
-              ? <PictureView piece={piece} style={style} pictures={layout.pictures} textSize={layout.textSize} area={layout.area} />
+              ? <PictureView piece={piece} style={style} setting={layout.setting} />
               : <PieceView piece={piece} style={style} start={slice.start} end={end} />}
           </View>
         );
