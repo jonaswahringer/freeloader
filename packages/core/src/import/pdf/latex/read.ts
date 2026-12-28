@@ -224,8 +224,11 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && gap(n) < 0.55);
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
-  const found = withRowsBeyond(centredOn(middleX(operator), list, seeds, isIntegral(operator) ? 0.35 : 0.1) ?? (isIntegral(operator) ? [] : hangingTogether(seeds, list)), list);
-  return found;
+  if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator), list, seeds, 0.35) ?? [], list);
+  // A limit with indices of its own is higher than what stands right under the sum.
+  const around = list.filter((n) => n.box.x1 > operator.box.x0 - 1.5 && n.box.x0 < operator.box.x1 + 1.5);
+  const row = centredOn(middleX(operator), list, seeds, 0.1) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), 0.1);
+  return withRowsBeyond(row ?? hangingTogether(seeds, list), list);
 }
 
 /** The signs that touch these, and those that touch them. */
@@ -335,8 +338,8 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   const size = largest(nodes);
   const main = nodes.filter((n) => n.size > size * 0.85);
   const rows: { y: number; nodes: Node[] }[] = [];
-  // Brackets and fractions can be a little off, so letters set the rows.
-  const isSure = (n: Node) => n.kind === "sign" || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
+  // Brackets and fractions can be a little off, and primes are raised, so letters set the rows.
+  const isSure = (n: Node) => (n.kind === "sign" && n.latex !== "\\prime") || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
   // There is no type smaller than the smallest, so there an index is as large as its letter.
   const reach = (n: Node) => (isSure(n) && size > 0.6 ? 0.3 : 0.6);
   for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || a.y - b.y)) {
@@ -361,7 +364,7 @@ function runsOf(small: readonly Node[]): Node[][] {
   for (const n of byX(small)) {
     const run = runs.find((r) => {
       const last = r.at(-1)!;
-      return Math.abs(last.y - n.y) < 0.03 && Math.abs(last.size - n.size) < 0.05 && n.box.x0 - last.box.x1 < 0.12;
+      return Math.abs(last.y - n.y) < 0.03 && Math.abs(last.size - n.size) < 0.05 && n.box.x0 - last.box.x1 < 0.2;
     });
     if (run) run.push(n);
     else runs.push([n]);
@@ -377,7 +380,9 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
   const size = largest(nodes);
   const y = baseline(nodes);
   const sorted = byX(nodes);
-  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < (n.kind === "sign" || n.kind === "word" ? 0.12 : 0.6);
+  // In the smallest type an index is as large as its letter, and stands only a hair off the line.
+  const reach = (n: Node) => (n.kind === "sign" || n.kind === "word" ? (size > 0.6 ? 0.12 : 0.05) : 0.6);
+  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < reach(n);
   const items: Item[] = [];
   let end = sorted[0]!.box.x0;
   for (let i = 0; i < sorted.length; ) {
