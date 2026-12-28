@@ -1,12 +1,13 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
-import { byX, coverOf, hasPiece, heightOf, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, heightOf, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
  * Finds what a formula is made of from where its signs stand, by the rules TeX sets formulas
  * with. From the inside out: the shortest line first, so that a fraction inside a fraction is
- * one thing by the time its outer line is looked at. Returns undefined when some ink is left over.
+ * one thing by the time its outer line is looked at. Returns undefined when some
+ * ink is left over, or what was read makes no sense.
  */
 export function readFormula({ nodes, rules, bars }: Ink): Line | undefined {
   const reader = new Reader(bars);
@@ -19,7 +20,7 @@ export function readFormula({ nodes, rules, bars }: Ink): Line | undefined {
     else reader.leftRules.push(rule);
   }
   const line = reader.readLine(list);
-  return hasPiece(line) || reader.isInkLeft ? undefined : line;
+  return reader.isInkLeft || isSenseless(line) ? undefined : line;
 }
 
 /** A brace that lies is drawn as four tips, with lines between them. */

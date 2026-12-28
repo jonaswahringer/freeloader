@@ -48,10 +48,19 @@ export interface Item {
   readonly gap: number;
 }
 
-/** Whether something in the line is a piece that found no place. */
-export function hasPiece({ items }: Line): boolean {
-  return items.some(({ node, lower, upper }) => node?.kind === "piece" || [lower, upper, ...(node ? linesIn(node) : [])].some((line) => line !== undefined && hasPiece(line)));
+/** Whether the line makes no sense as mathematics: then something was read wrong, or a part of the formula is missing. */
+export function isSenseless({ items }: Line): boolean {
+  return items.some((item, i) => {
+    const { node, lower, upper } = item;
+    // A piece found no place, a sum has two lower ends, or an index stands at nothing.
+    if (node?.kind === "piece" || (node?.kind === "operator" && ((node.under && lower) || (node.over && upper)))) return true;
+    if (!node && !isPrime(upper) && (i === items.length - 1 || item.gap === 0 && i > 0)) return true;
+    return [lower, upper, ...(node ? linesIn(node) : [])].some((line) => line !== undefined && isSenseless(line));
+  });
 }
+
+/** A prime of the smallest type is written as an index of an index. */
+const isPrime = (line: Line | undefined): boolean => line?.items.length === 1 && line.items[0]!.node?.kind === "sign" && line.items[0]!.node.latex === "\\prime";
 
 function linesIn(node: Node): (Line | undefined)[] {
   switch (node.kind) {
