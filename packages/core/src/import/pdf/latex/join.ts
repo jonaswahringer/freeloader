@@ -58,6 +58,16 @@ function joinArrows(nodes: readonly Node[]): Node[] {
       if (b && list.includes(a)) list = [...without(list, [a, b]), { ...b, kind: "sign", latex, box: coverOf([a, b]) }];
     }
   }
+  // "≳" is often set by hand: a sign over a tilde.
+  for (const tilde of list.filter((n) => isSign(n, "\\sim"))) {
+    const upper = list.find((n) => (isSign(n, ">") || isSign(n, "<")) && Math.abs(middleX(n) - middleX(tilde)) < 0.08 && n.box.y1 > tilde.box.y0 - 0.25 && middleY(n) < tilde.box.y0);
+    if (upper) list = [...without(list, [tilde, upper]), { ...tilde, kind: "sign", latex: isSign(upper, ">") ? "\\gtrsim" : "\\lesssim", box: coverOf([tilde, upper]), y: middleY({ ...tilde, box: coverOf([tilde, upper]) }) + 0.25 * tilde.size }];
+  }
+  // "ℏ" is an h with a line through it.
+  for (const line of list.filter((n) => isPiece(n, "¯"))) {
+    const h = list.find((n) => isSign(n, "h") && Math.abs(middleX(n) - middleX(line)) < 0.15 * n.size && line.box.y0 > n.box.y0 && line.box.y1 < middleY(n));
+    if (h) list = [...without(list, [line, h]), { ...h, kind: "sign", latex: "\\hbar" }];
+  }
   // "≅" is a tilde over an equals sign.
   for (const tilde of list.filter((n) => isSign(n, "\\sim"))) {
     const equal = list.find((n) => isSign(n, "=") && Math.abs(middleX(n) - middleX(tilde)) < 0.08 && n.box.y0 > tilde.box.y0 && n.box.y0 - tilde.box.y1 < 0.2);

@@ -48,6 +48,23 @@ export interface Item {
   readonly gap: number;
 }
 
+/** Whether something in the line is a piece that found no place. */
+export function hasPiece({ items }: Line): boolean {
+  return items.some(({ node, lower, upper }) => node?.kind === "piece" || [lower, upper, ...(node ? linesIn(node) : [])].some((line) => line !== undefined && hasPiece(line)));
+}
+
+function linesIn(node: Node): (Line | undefined)[] {
+  switch (node.kind) {
+    case "operator": return [node.under, node.over];
+    case "fraction": return [node.top, node.bottom];
+    case "root": return [node.body, node.index];
+    case "covered": return [node.body, node.label];
+    case "group": return [node.body];
+    case "table": return node.rows.flat();
+    case "sign": case "word": case "bracket": case "piece": return [];
+  }
+}
+
 export const middleX = ({ box }: Placed): number => (box.x0 + box.x1) / 2;
 export const middleY = ({ box }: Placed): number => (box.y0 + box.y1) / 2;
 export const heightOf = ({ box }: Placed): number => box.y1 - box.y0;

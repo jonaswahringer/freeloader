@@ -32,7 +32,7 @@ export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: Printed
     if (char === undefined) return undefined;
     const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : sign.size / em };
     if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
-    else nodes.push(toNode(char, placed, faceOf(sign.font)));
+    else nodes.push(...spell(char, placed).map(([letter, place]) => toNode(letter, place, faceOf(sign.font))));
   }
   const rules: Box[] = [], bars: Box[] = [];
   for (const shape of shapes.map(scale)) {
@@ -74,6 +74,15 @@ export function faceOf(font: string): Face {
   if (isBold) return isItalic ? "bold italic" : "bold";
   if (/^(?:CMSS|LMSans|SFSS)|helvet|sans/i.test(font)) return "sans";
   return isItalic ? "italic" : "upright";
+}
+
+/** The letters of a ligature, such as "ﬃ", share its box. */
+function spell(char: string, placed: Placed): [string, Placed][] {
+  if (!/^[ﬀ-ﬄ]$/.test(char)) return [[char, placed]];
+  const letters = [...char.normalize("NFKD")];
+  const { x0, x1 } = placed.box;
+  const at = (i: number) => x0 + ((x1 - x0) * i) / letters.length;
+  return letters.map((letter, i) => [letter, { ...placed, box: { ...placed.box, x0: at(i), x1: at(i + 1) } }]);
 }
 
 const PIECES = new Set(["\u0338", "\ue010", "\ue011", "\ue012", "√", "│", "┌", "⏞", "⏟"]);

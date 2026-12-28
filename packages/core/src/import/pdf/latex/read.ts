@@ -1,24 +1,30 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
-import { byX, coverOf, heightOf, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hasPiece, heightOf, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
  * Finds what a formula is made of from where its signs stand, by the rules TeX sets formulas
  * with. From the inside out: the shortest line first, so that a fraction inside a fraction is
- * one thing by the time its outer line is looked at.
+ * one thing by the time its outer line is looked at. Returns undefined when some ink is left over.
  */
-export function readFormula({ nodes, rules, bars }: Ink): Line {
+export function readFormula({ nodes, rules, bars }: Ink): Line | undefined {
   const reader = new Reader(bars);
   let list = joinSigns(fitBrackets(nodes), (own) => reader.readLine(own));
-  const waiting = [...rules].sort((a, b) => width(a) - width(b));
+  const waiting = rules.filter((rule) => !isArmOfBrace(rule, nodes)).sort((a, b) => width(a) - width(b));
   while (waiting.length > 0) {
     const rule = waiting.shift()!;
     const found = reader.readRule(rule, list, waiting);
     if (found) list = [...without(list, found.from), found.node];
     else reader.leftRules.push(rule);
   }
-  return reader.readLine(list);
+  const line = reader.readLine(list);
+  return hasPiece(line) || reader.isInkLeft ? undefined : line;
+}
+
+/** A brace that lies is drawn as four tips, with lines between them. */
+function isArmOfBrace(rule: Box, nodes: readonly Node[]): boolean {
+  return nodes.some((n) => n.kind === "piece" && /[⏞⏟]/.test(n.piece) && rule.y0 > n.box.y0 - 0.1 && rule.y1 < n.box.y1 + 0.1 && rule.x0 < n.box.x1 + 0.1 && rule.x1 > n.box.x0 - 0.1);
 }
 
 const width = (box: Box): number => box.x1 - box.x0;
@@ -32,9 +38,15 @@ class Reader {
   /** Lines that are no part of a sign or a fraction. They can stand between the rows of a table. */
   readonly leftRules: Box[] = [];
   readonly #bars: readonly Box[];
+  /** The lines that were found to be part of a table. */
+  readonly #inTables = new Set<Box>();
 
   constructor(bars: readonly Box[]) {
     this.#bars = bars;
+  }
+
+  get isInkLeft(): boolean {
+    return [...this.leftRules, ...this.#bars].some((line) => !this.#inTables.has(line));
   }
 
   /** Everything between two brackets, over a fraction line, in an index: any part of a formula is read with this. */
@@ -123,10 +135,12 @@ class Reader {
     const isIn = (n: Node, { x0, x1 }: { x0: number; x1: number }) => middleX(n) >= x0 && middleX(n) <= x1;
     const area = coverOf(rows.flat());
     const isInside = (b: Box) => b.x0 > left - 0.2 && b.x1 < right + 0.2 && b.y0 > area.y0 - 0.5 && b.y1 < area.y1 + 0.5;
+    const [bars, rules] = [this.#bars.filter(isInside), this.leftRules.filter(isInside)];
+    for (const line of [...bars, ...rules]) this.#inTables.add(line);
     return {
       rows: rows.map((row) => columns.map((column) => this.readLine(row.filter((n) => isIn(n, column))))),
-      bars: this.#bars.filter(isInside).map((b) => columns.filter((c) => c.x0 < b.x0).length),
-      rules: this.leftRules.filter(isInside).map((r) => rows.filter((row) => baseline(row) < r.y0).length),
+      bars: bars.map((b) => columns.filter((c) => c.x0 < b.x0).length),
+      rules: rules.map((r) => rows.filter((row) => baseline(row) < r.y0).length),
     };
   }
 }
