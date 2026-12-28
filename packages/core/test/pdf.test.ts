@@ -199,6 +199,37 @@ test("a caption in the size of the text is one, and the words in the drawing abo
   ]);
 });
 
+test("code and text in a frame stay text when their caption calls them a figure", async () => {
+  const inFrame = async (lines: PdfLine[], graphics: PdfGraphic[]) => {
+    const blocks = blocksOf(await read([page([
+      line(full("Some words of prose before it "), 86), line("and their end.", 100), ...lines,
+      line("Figure 1.2: What it looks like.", 220, { x: 100 }), line(full("The text goes on "), 260), line("after it.", 274),
+    ], graphics)]));
+    assert.deepEqual([blocks.at(-2)!.kind, blocks.at(-2)!.label, blockText(blocks.at(-2)!)], ["caption", "Figure 1.2", "What it looks like."]);
+    return blocks.slice(1, -2).map((b) => [b.kind, blockText(b)]);
+  };
+  const box = { x0: LEFT, x1: RIGHT, y0: 130, y1: 200 };
+  const code = [line("while busy():", 150, { mono: true, x: 60 }), line("wait()", 162, { mono: true, x: 80 }), line("rest()", 186, { mono: true, x: 60 })];
+  const prose = [line("Take what you need and", 150, { x: 80 }), line("leave the rest here.", 164, { x: 80 })];
+  const edges = [{ ...box, y1: 131 }, { ...box, y0: 199 }, { ...box, x1: 51 }, { ...box, x0: 349 }];
+  const strips = Array.from({ length: 5 }, (_, i) => ({ ...box, y0: 130 + i * 14, y1: 144 + i * 14 }));
+  const fill = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "fill", box: b });
+  const stroke = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "stroke", box: b });
+
+  assert.deepEqual(await inFrame(code, [fill(box)]), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.deepEqual(await inFrame(code, edges.map(fill)), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.match((await inFrame(code, strips.map(fill))).flat().join("\n"), /while busy\(\):[^]*wait\(\)[^]*rest\(\)/);
+  assert.deepEqual(await inFrame(prose, [fill(box)]), [["box", "Take what you need and leave the rest here."]]);
+  assert.match((await inFrame(prose, [stroke(box)])).flat().join("\n"), /Take what you need and[^]*leave the rest here\./);
+  assert.match((await inFrame(prose.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 7 })) })), [stroke(box)])).flat().join("\n"), /Take what you need/);
+
+  // Single letters and numbers are labels, and so are words with anything else drawn beside them.
+  assert.deepEqual(await inFrame([line("x", 150, { x: 80 }), line("5", 164, { x: 120 })], [fill(box), stroke(box)]), []);
+  assert.deepEqual(await inFrame(prose, [fill(box), stroke({ x0: 90, x1: 200, y0: 170, y1: 190 })]), []);
+  assert.deepEqual(await inFrame(code, [fill(box), { kind: "image", box: { x0: 150, x1: 300, y0: 140, y1: 190 } }]), []);
+  assert.deepEqual(await inFrame(code, [{ kind: "image", box }]), []);
+});
+
 test("chapters without dots belong to the contents too", async () => {
   const entry = (title: string, y: number, number: string) => [line(title, y, { bold: !title.includes("."), x: 60 }), line(number, y, { x: 340 })];
   const dots = " . . . . . . . . . .";
