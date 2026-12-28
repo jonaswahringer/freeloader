@@ -6,7 +6,8 @@ import type { Cell, Column, Metrics, Row } from "./layout.ts";
 export type Zone =
   | { type: "text" }
   | { type: "note" }
-  | { type: "figure" }
+  /** Words in a drawing. They are lost when the drawing isn't found. */
+  | { type: "figure"; lost?: true }
   | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
   /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
   | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
@@ -181,13 +182,17 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
       if (zones[next]?.type === "code" && rows[next]!.top - rows[next - 1]!.bottom < bodySize * 2) of = "listing";
     }
     if (!of) continue;
-    claim(i, { type: "caption", of });
-    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, { type: "caption", of });
+    // One object for all its rows, which tells it from a caption right below it.
+    const zone: Zone = { type: "caption", of };
+    claim(i, zone);
+    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
 }
 
 function continuesCaption(a: Row, b: Row): boolean {
-  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && captionType(b.text) === undefined;
+  // "The same as in" can go on with "Figure 2 but larger" on the next line.
+  const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
+  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
 }
 
 /** Rows between horizontal rules of equal length. `band` counts the rules above a row. */

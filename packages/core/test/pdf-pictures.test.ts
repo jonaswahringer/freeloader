@@ -119,3 +119,23 @@ test("a caption without a drawing is kept and reported, and pages without either
   assert.equal(book.pictures, undefined);
   assert.equal(book.diagnostics.find((d) => d.code === "figure.missing")?.count, 1);
 });
+
+test("two captions below each other don't share a drawing", async () => {
+  const { book, blocks } = await read([{
+    lines: [prose(60), prose(72), text("Figure 1. The first.", 100, 200, { size: 8 }), text("Figure 2. The second.", 100, 210, { size: 8 }), prose(240), prose(252)],
+    shapes: [box(120, 90, 280, 180)],
+  }]);
+  assert.deepEqual(kinds(blocks).slice(1, 3), [["caption", "Figure 1", true], ["caption", "Figure 2", false]]);
+  assert.equal(book.diagnostics.find((d) => d.code === "figure.missing")?.count, 1);
+});
+
+test("a caption goes on with a line that opens with another figure's number", async () => {
+  const { blocks } = await read([{ lines: [prose(100), prose(112), text("Figure 9. The same as in", 100, 140, { size: 8 }), text("Figure 2 but larger.", 100, 150, { size: 8 }), prose(180)] }]);
+  assert.deepEqual(blocks.filter((b) => b.kind === "caption").map(blockText), ["The same as in Figure 2 but larger."]);
+});
+
+test("words in a drawing that isn't found are reported as lost, not as part of the picture", async () => {
+  const { book } = await read([{ lines: [prose(100), prose(112), text("axis", 150, 180, { size: 6 }), text("Figure 9. Lost.", 100, 200, { size: 8 }), prose(240)] }]);
+  const count = (code: string) => book.diagnostics.find((d) => d.code === code)?.count;
+  assert.deepEqual([count("figure.labels"), count("figure.text-lost")], [undefined, 1]);
+});

@@ -220,53 +220,38 @@ class Reader {
       items = [];
     };
     const walk = (list: Element, depth: number) => {
+      const place = depth > 0 ? { depth } : {};
       let number = wholeNumber(attribute(list, "start")) ?? 1;
-      const entry = (nodes: readonly Node[], printed: string | undefined) => {
-        let marker = printed;
-        const place = depth > 0 ? { depth } : {};
-        const add = (content: RichText) => {
-          items.push({ content, marker, ...place });
-          marker = undefined;
-        };
-        let line = EMPTY;
-        const endLine = () => {
-          const content = collapseWhitespace(line);
-          line = EMPTY;
-          if (content.text) add(content);
-        };
-        const read = (node: Node): void => {
-          if (!isElement(node)) { line = concat(line, this.#inline(node)); return; }
-          if (isIgnored(node)) return;
-          if (node.tagName === "ul" || node.tagName === "ol") { endLine(); walk(node, depth + 1); }
-          else if (node.tagName === "pre" || node.tagName === "table") { endLine(); close(); this.#name(node); this.#block(node); }
-          else if (BLOCKS.has(node.tagName) || find(node, (e) => BLOCKS.has(e.tagName))) { endLine(); this.#name(node); childrenOf(node).forEach(read); endLine(); }
-          else line = concat(line, this.#inline(node));
-        };
-        nodes.forEach(read);
-        endLine();
+      let marker: string | undefined;
+      let line: RichText[] = [];
+      const endLine = () => {
+        const content = collapseWhitespace(concat(...line));
+        line = [];
+        if (!content.text) return;
+        items.push({ content, marker, ...place });
+        marker = undefined;
       };
-      const visit = (nodes: readonly Node[]) => {
-        // What stands between the entries, against the rules. It goes on from the entry before.
-        let loose: Node[] = [];
-        const endLoose = () => entry(loose.splice(0), undefined);
-        for (const child of nodes) {
-          const tag = isElement(child) ? child.tagName : undefined;
-          if (!isElement(child) || (tag !== "li" && tag !== "ul" && tag !== "ol" && !find(child, (e) => e.tagName === "li"))) {
-            loose.push(child);
-            continue;
+      // Text between the entries, against the rules, goes on from the entry before.
+      const read = (node: Node): void => {
+        if (!isElement(node)) { line.push(this.#inline(node)); return; }
+        if (isIgnored(node)) return;
+        const tag = node.tagName;
+        if (tag === "ul" || tag === "ol") { endLine(); walk(node, depth + 1); }
+        else if (tag === "pre" || tag === "table") { endLine(); close(); this.#name(node); this.#block(node); }
+        else if (BLOCKS.has(tag) || find(node, (e) => BLOCKS.has(e.tagName))) {
+          endLine();
+          this.#name(node);
+          if (tag === "li") {
+            number = wholeNumber(attribute(node, "value")) ?? number;
+            marker = list.tagName === "ol" ? `${number++}.` : "•";
           }
-          endLoose();
-          if (isIgnored(child)) continue;
-          // Old pages nest a list directly in the list instead of in an item.
-          if (tag === "ul" || tag === "ol") { walk(child, depth + 1); continue; }
-          this.#name(child);
-          if (tag !== "li") { visit(childrenOf(child)); continue; }
-          number = wholeNumber(attribute(child, "value")) ?? number;
-          entry(childrenOf(child), list.tagName === "ol" ? `${number++}.` : "•");
-        }
-        endLoose();
+          childrenOf(node).forEach(read);
+          endLine();
+          if (tag === "li") marker = undefined;
+        } else line.push(this.#inline(node));
       };
-      visit(childrenOf(list));
+      childrenOf(list).forEach(read);
+      endLine();
     };
     walk(root, 0);
     close();

@@ -140,3 +140,9 @@ test("a damaged image is left out or has a size, and never stops an import", () 
     if (picture) assert.ok(pictureSchema.safeParse(picture).success, JSON.stringify(picture));
   }
 });
+
+test("an image in a footnote follows the note, and its text is no part of it", () => {
+  assert.deepEqual(seen(markdown("Text[^1] and more[^2].\n\n[^1]: Note ![A map](map.png)\n[^2]: ![](map.png)\n\n    Below it.")).slice(1), [
+    "footnote: Note / Below it.", "caption: A map [png 20x10]", "caption:  [png 20x10]",
+  ]);
+});

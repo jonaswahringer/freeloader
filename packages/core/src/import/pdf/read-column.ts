@@ -9,6 +9,8 @@ export interface ColumnContent {
   elements: Element[];
   notes: Element[];
   figureLabels: number;
+  /** Lines in figures whose drawing was not found. */
+  lostLabels: number;
   ornaments: number;
 }
 
@@ -29,7 +31,7 @@ class Reader {
   readonly #column: Column;
   readonly #m: Metrics;
   readonly #zones: readonly Zone[];
-  readonly #out: ColumnContent = { elements: [], notes: [], figureLabels: 0, ornaments: 0 };
+  readonly #out: ColumnContent = { elements: [], notes: [], figureLabels: 0, lostLabels: 0, ornaments: 0 };
   #at = 0;
 
   constructor(column: Column, zones: readonly Zone[], metrics: Metrics) {
@@ -66,9 +68,9 @@ class Reader {
     const same = (z: Zone) => z.type === zone.type && "id" in z && "id" in zone && z.id === zone.id;
     switch (zone.type) {
       case "note": this.#at++; return;
-      case "figure": this.#at++; this.#out.figureLabels++; return;
+      case "figure": this.#at++; this.#out[zone.lost ? "lostLabels" : "figureLabels"]++; return;
       case "caption": {
-        const rows = this.#take((_, z, last) => z === zone || (z.type === "caption" && last !== undefined && z.of === zone.of && this.#isNear(last, this.#row()!)));
+        const rows = this.#take((_, z) => z === zone);
         this.#push("caption", rows, [{ lines: rows.map(linesOf) }], { picture: zone.picture });
         return;
       }
