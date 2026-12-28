@@ -3,15 +3,15 @@
   "private": true,
   "type": "module",
   "workspaces": ["packages/*", "apps/*"],
-  "engines": { "node": ">=22.18" },
+  "packageManager": "bun@1.4.2",
   "scripts": {
-    "check": "npm run typecheck && npm test && npm run score",
-    "typecheck": "tsc -p packages/core && tsc -p packages/pdf-mupdf && tsc -p packages/relay && tsc -p packages/fidelity && tsc -p packages/reader && tsc -p apps/boox && tsc -p apps/mac && tsc -p apps/mac/device-check",
-    "test": "node --test \"packages/*/test/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
-    "schema": "node packages/core/scripts/write-schema.ts",
-    "score": "node packages/fidelity/src/cli.ts",
-    "convert": "node packages/pdf-mupdf/src/convert.ts",
-    "relay": "node packages/relay/src/main.ts"
+    "check": "bun run typecheck && bun run test && bun run score",
+    "typecheck": "bun --bun tsc -p packages/core && bun --bun tsc -p packages/pdf-mupdf && bun --bun tsc -p packages/relay && bun --bun tsc -p packages/fidelity && bun --bun tsc -p packages/reader && bun --bun tsc -p apps/boox && bun --bun tsc -p apps/mac && bun --bun tsc -p apps/mac/device-check",
+    "test": "bun test",
+    "schema": "bun packages/core/scripts/write-schema.ts",
+    "score": "bun packages/fidelity/src/cli.ts",
+    "convert": "bun packages/pdf-mupdf/src/convert.ts",
+    "relay": "bun packages/relay/src/main.ts"
   },
   "devDependencies": { "@types/node": "^22.0.0", "typescript": "^7.1.0" }
 }

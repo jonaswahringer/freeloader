@@ -1,6 +1,6 @@
 # Redesign: one TypeScript app for Mac and Boox
 
-*Draft 1, 2026-11-17. Builds on decisions D-1 to D-8 in [system-map.md §7](system-map.md#7-decisions). Facts marked **Researched** come from web sources checked on 2026-11-17 and are linked. Everything else is a proposal for us to challenge.*
+*Draft 1, 2026-11-17; brought up to date with what is built on 25 December 2026. Builds on decisions D-1 to D-8 in [system-map.md §7](system-map.md#7-decisions). Facts marked **Researched** come from web sources checked on 2026-11-17 and are linked. Everything else is a proposal for us to challenge.*
 
 ## 1. The proposal in one picture
 
@@ -14,18 +14,18 @@ flowchart TB
     end
 
     subgraph PDF["PDF engine port (one interface, a backend per platform)"]
-        MJ[mupdf.js WASM<br/>Node on the Mac mini]
-        MC[MuPDF C via native module<br/>Mac, likely, not built]
-        MK[MuPDF Java via Expo module<br/>Boox]
+        MJ[mupdf.js, WASM<br/>Bun on the computer · built]
+        MC[MuPDF's C library in a native module<br/>Mac test app · built]
+        MK[MuPDF for Android in a native module<br/>Boox · built]
     end
 
     subgraph Apps
-        MAC[Mac app<br/>react-native-macos]
-        BOOX[Boox app<br/>Expo / React Native, Android]
+        MAC[Mac app<br/>react-native-macos · test app built]
+        BOOX[Boox app<br/>Expo / React Native, Android · built]
     end
 
     subgraph Mini["Mac mini (always on, tailnet)"]
-        RL[AI relay<br/>Node service]
+        RL[AI relay<br/>Bun service · built]
         CLI[claude -p stream-json<br/>owner's subscription]
         KEY[API key fallback]
     end
@@ -37,7 +37,9 @@ flowchart TB
     RL -.->|if subscription path fails| KEY
 ```
 
-**In words:** one TypeScript core does import, the book model, analysis and prompt building. Both apps embed it. Native code is kept small: a thin MuPDF wrapper on Android, most likely one on the Mac, and Swift parts where the Mac app needs them to feel native. Every AI call goes to one small relay on the Mac mini, which runs the `claude` CLI on your subscription and streams the answer back.
+**In words:** one TypeScript core does import, the book model, analysis and prompt building. Both apps embed it. Native code is kept small: a thin MuPDF wrapper per platform, and Swift parts where the Mac app needs them to feel native. Every AI call will go to one small relay on the Mac mini, which runs the `claude` CLI on your subscription and streams the answer back. The apps have no AI features yet.
+
+**Where the JavaScript runs:** Bun on the computer, for scripts, tests and the relay. Hermes in both apps. The core uses the functions of neither, so it runs in both: in Hermes it made the same books as on the computer, 10 of 10 test files on the Boox's emulator and 10 of 10 in the Mac app. More on [Bun and Node](../../packages/README.md#where-bun-runs-and-where-not).
 
 ## 2. Core language: TypeScript or Go
 
@@ -46,8 +48,8 @@ You know both. Research and the shape of the app point to TypeScript.
 | | TypeScript core | Go core |
 |---|---|---|
 | Runs inside the RN app | Yes, natively in Hermes | Only through `gomobile bind` → Kotlin/Swift wrapper → Expo module |
-| Runs on the Mac and the Mac mini | Yes in Node; in the Mac app through Hermes, not tested yet | Yes |
-| PDF via MuPDF | Official mupdf.js (WASM) in Node; MuPDF Java on Android; on the Mac most likely MuPDF C in a native module | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://github.com/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
+| Runs on the Mac and the Mac mini | Yes: in Bun, and in the Mac app through Hermes | Yes |
+| PDF via MuPDF | mupdf.js (WASM) in Bun; MuPDF for Android on the Boox; MuPDF's C library in a native module on the Mac | `go-fitz` has **no per-character API** and no iOS build; you'd write cgo against MuPDF's C API and cross-compile per Android ABI (Researched: [go-fitz](https://github.com/gen2brain/go-fitz), [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile)) |
 | Passing data to the UI | Plain objects, no bridge | JSON or `[]byte` serialised twice: Go → native → JS |
 | Markdown / HTML parsing | remark/unified, parse5: mature, and their trees map to our block types | goldmark, x/net/html: good, smaller |
 | Debugging | One stack, one debugger | Two stacks across an FFI |
@@ -59,7 +61,7 @@ You know both. Research and the shape of the app point to TypeScript.
 
 | Engine | Per-char boxes | Bold / italic / mono | Runs on Boox | Runs on Mac | Verdict |
 |---|---|---|---|---|---|
-| **MuPDF** | Yes (`StructuredText.walk → onChar`, quads) | Yes (`Font.isBold/isItalic/isMono`) | Official Java/JNI binding | C from Swift (likely); mupdf.js (WASM) runs in Node, untested in Hermes | **Pick** |
+| **MuPDF** | Yes (`StructuredText.walk → onChar`, quads) | Yes (`Font.isBold/isItalic/isMono`) | Official Java/JNI binding | C library in a native module. mupdf.js runs in Bun, not in the app: Hermes has no WebAssembly | **Pick** |
 | pdf.js | Runs, not characters | No real flags; generic font family guess | Only inside a WebView | Yes | Weaker than what we have today |
 | PDFium | Yes | Yes | Prebuilt binaries | Prebuilt binaries | Same native-glue cost as MuPDF, with no JS build |
 | PDFKit (today) | Yes | Needs our own font-dictionary scan | No | Yes | Being replaced (D-6) |
@@ -67,6 +69,29 @@ You know both. Research and the shape of the app point to TypeScript.
 Researched: [MuPDF Java StructuredText and Font](https://github.com/ArtifexSoftware/mupdf/tree/master/platform/java/src/com/artifex/mupdf/fitz), [mupdf.js FAQ](https://mupdfjs.readthedocs.io/en/latest/faq/index.html), [stext options](https://mupdf.readthedocs.io/en/1.28.0/reference/common/stext-options.html).
 
 **The port.** The core asks for one thing: *"give me this page as lines, each with a box, a size and style flags"*. Each platform answers with the engine it has. Grouping characters into lines happens on the native side, so a 500-page book doesn't send millions of character boxes across.
+
+**One library, two ways to reach it.** It is MuPDF everywhere. On the computer it is reached through mupdf.js. That can't run in the apps, because Hermes has no WebAssembly ([tested with the one in React Native 0.83](mac-test.md#why-mupdfjs-doesnt-run-in-the-app)), so each app has a native module. All of them only report what is on a page, and [`PageBuilder`](../../packages/pdf-mupdf/src/page-builder.ts) makes the core's lines from it.
+
+### Proposal: one native module instead of two
+
+> **A proposal, not tested and not built.** Today each app has its own module.
+
+One C++ module around MuPDF's C library could serve both the Mac and the Boox. C++ is the language React Native's own modules can share between platforms.
+
+| | [Boox module](../../apps/boox/modules/mupdf) today | [Mac module](../../apps/mac/modules/pdf-engine) today | One C++ module |
+|---|---|---|---|
+| Reaches MuPDF through | Its Java library, from Kotlin | Its C library, from C and Swift | Its C library, from C++ |
+| MuPDF comes as | Ready-made package, 1.28.5 | Built from source, 1.28.6, about a minute | Built from source, for the Mac and for Android |
+| Same version as mupdf.js, 1.28.6 | Not quite | Yes | Yes, on both |
+| Row of numbers for a page | Its own codes, read by its `index.ts` | Its own codes, read by `read-page.ts` | One format, one reader, one set of tests |
+| Opens | A file on storage, so a large PDF is never in memory as a whole | All bytes at once | A file on storage, on both |
+| Hashes the file | Natively | In JavaScript, about 0.9 s of 1.2 s for a 2.5 MB PDF | Natively, on both |
+| Own code | 199 lines of Kotlin, 66 of TypeScript | 251 lines of C and Swift, 75 of TypeScript | Not known |
+
+- **For it:** the two modules do the same job twice, and every new thing read from a PDF, such as pictures, has to be added twice.
+- **Against it:** the Boox build would need MuPDF compiled with Android's NDK, instead of a ready-made package. Android's file links still need a little Kotlin. The apps are five React Native versions apart, and both would have to accept the same module.
+- **Smaller first step:** give both modules the same row of numbers and one shared reader in TypeScript, and let the Mac open files from storage with a native hash. That brings most of the gain without a new build.
+- **To test first:** does one C++ module build and load in React Native 0.83 on the Mac and 0.88 on Android, and do the four test PDFs still match in full on both?
 
 **What carries over from today.** Everything after "lines with boxes" in [import-pipeline.md §2](import-pipeline.md#2-pdf-the-stages) is plain logic: furniture, footnotes, columns, headings, chapters, blockify, reflow. It gets ported to TypeScript and fixed along the way (P-01 to P-04). The font-dictionary scan (`PDFFontScan`, 514 lines) disappears, because MuPDF reports the flags directly.
 
@@ -78,7 +103,7 @@ Researched: [MuPDF Java StructuredText and Font](https://github.com/ArtifexSoftw
 
 On Android, Expo is the mainstream choice. On the Mac, the picture is weaker:
 
-- **Versions:** `react-native-macos` is at `0.83`, several React Native versions behind Android. One repo may have to hold two versions.
+- **Versions:** `react-native-macos` is at `0.83`, several React Native versions behind Android. One repo holds both versions; Bun installs them side by side.
 - **Expo modules** on macOS are "experimental"; roughly a third of the SDK modules support it.
 - **Finder open, files and menus** work, with some Swift in the app delegate.
 - **Shared with the Boox:** UI and core.
@@ -87,7 +112,7 @@ Researched: [react-native-macos + Expo](https://microsoft.github.io/react-native
 
 **Tested on 25 December 2026: go, with conditions.** PDF import works with MuPDF's C library in a native module behind the same engine port; mupdf.js can't run in Hermes. The reading text needs a native text view. See [mac-test.md](mac-test.md).
 
-**Next: a first test, not started.** What it has to prove, including what "feels native" means, is in [open-decisions.md](open-decisions.md).
+What the test had to prove, including what "feels native" means, is in [open-decisions.md](open-decisions.md).
 
 ## 5. AI transport
 
@@ -176,7 +201,9 @@ Device note: current Boox models run Android 13–15 with Google Play. RAM range
 
 ## 9. Migration path
 
-> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The reading part of step 4 is built in [`apps/boox`](../../apps/boox/README.md), without Define or notes. The Mac shell is decided (react-native-macos), but its first test has not started; see [open-decisions.md](open-decisions.md).
+> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The reading part of step 4 is built in [`apps/boox`](../../apps/boox/README.md), without Define or notes; it converts PDFs on the device. The first test of step 5 is done in [`apps/mac`](../../apps/mac/README.md): [go, with conditions](mac-test.md).
+>
+> **The Swift app will be retired** once the new apps can import its library (step 6). Until then it stays as it is.
 
 Build the new app next to the Swift one; keep reading in the Swift app until the new one is better.
 
@@ -192,7 +219,7 @@ flowchart LR
 
 1. **Golden fixtures first.** Record what each test PDF *should* produce, reviewed by hand rather than copied from today's output, because today's output has known errors (P-01). Each later step is scored against them.
 2. **Core** with Markdown and HTML first. They're simpler and have mature TypeScript parsers.
-3. **PDF on mupdf.js** in Node on the Mac mini, where it's fastest to iterate.
+3. **PDF on mupdf.js** on the Mac mini, where it's fastest to iterate.
 4. **Relay**, usable by the Swift app too. It can replace today's in-app CLI spawning early and fix F-02 and streaming before the new app exists.
 5. **Boox reader** and **6. Mac app** in either order.
 6. **Migration** of the existing library: re-import from source where possible; carry over positions, notes and threads with anchor mapping.
@@ -203,6 +230,6 @@ Step 4 is the cheapest real win: it improves the app you use today.
 
 1. **Mac shell:** answered on 25 December 2026. A native feel is a requirement; react-native-macos it is (see §4).
 2. **Relay first?** Should step 4 come before steps 1–3, so the Swift app gets streaming and real cancel now?
-3. **Where does import run?** D-5 says on each device. Parsing a large PDF in Hermes on a 4 GB Boox may be slow. Is it acceptable for the Boox to hand big imports to the mini, with an on-device fallback?
-4. **New repo or monorepo here?** The Swift app and the TypeScript app could share this repo during migration, or the new app could start clean.
-5. **Which Boox?** RAM matters for on-device parsing; 6 GB models are safer than 4 GB.
+3. **Where does import run?** Answered on 25 December 2026: on each device, PDFs included. If the Boox is too slow for a book, the computer can convert it by hand ([how](../../apps/boox/INSTALL.md#if-converting-on-the-boox-is-too-slow)). Still open: how long a large PDF takes on the real device.
+4. **New repo or monorepo here?** Answered: the new apps live here, next to the Swift app.
+5. **Which Boox?** Answered: the [Go 7](boox-go-7.md), with 4 GB.

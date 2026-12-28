@@ -2,6 +2,8 @@
 
 *Draft 1, 2026-11-17. Built from the code at `86bc88f`. Not yet checked in the running app.*
 
+> **This is the Swift app,** which is in use and will be retired once the new apps can import its library. The new ones are in [architecture.md](architecture.md) and [redesign.md](redesign.md).
+
 Freeloader is a macOS-first SwiftUI reader. It turns PDFs, Markdown and static HTML sites into structured books, then reads them back with a paced, bionic cursor. Claude, run through the local `claude` CLI, adds study notes, Define/Explain answers and comprehension check-ins. Everything is stored locally.
 
 ## 1. The parts
@@ -187,7 +189,7 @@ Settled in the pairing session on 2026-11-17.
 
 ## 8. Open questions
 
-1. **AI on the Boox** and **the core's language** are proposed in [redesign.md](redesign.md): a TypeScript core, and a relay on the Mac mini with an API-key fallback. Owner input so far: React Native / Expo, TypeScript or Go, and the relay or plugin as candidate transports.
+1. **AI on the Boox** and **the core's language** are proposed in [redesign.md](redesign.md): a TypeScript core, and a relay on the Mac mini with an API-key fallback. The core and the relay are built; the apps don't use the relay yet. Owner input so far: React Native / Expo, TypeScript or Go, and the relay or plugin as candidate transports.
 2. **On-demand AI on previews.** D-2 rules out automatic AI work. Should Define/Explain still work inside a preview when you ask for it?
 3. **Wiki visibility.** "No wiki UI" was an earlier decision. Should the reader at least see when a book's notes are ready, and be able to retry?
 4. **Focus stream.** It quietly drops selection, notes, Define and search highlights. Is that acceptable while playback is parked, or does focus stream need those features?

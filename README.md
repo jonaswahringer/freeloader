@@ -24,7 +24,12 @@ The app is signed to run locally ("Sign to Run Locally"), so no developer accoun
 
 ## TypeScript core
 
-`packages/` holds the parts of the next Freeloader: importers, the book format and the AI relay. The Swift app doesn't use them yet. `apps/mac` is a [test of the next Mac app](apps/mac/README.md). See [packages/README.md](packages/README.md).
+`packages/` holds the parts of the next Freeloader: importers, the book format and the AI relay. They run on [Bun](https://bun.sh). The Swift app doesn't use them. It will be retired once the new apps can import its library.
+
+- `apps/boox`: the [reader for the Boox](apps/boox/README.md)
+- `apps/mac`: a [test of the next Mac app](apps/mac/README.md)
+- Commands: [packages/README.md](packages/README.md)
+- How it fits together: [the architecture in three pictures](docs/system/architecture.md)
 
 ## Chrome extension
 

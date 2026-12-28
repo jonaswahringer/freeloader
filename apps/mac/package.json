@@ -7,10 +7,11 @@
   "scripts": {
     "app": "scripts/build.sh && open \"out/Freeloader Test.app\"",
     "build": "scripts/build.sh",
-    "check-import": "node device-check/check-import.ts",
-    "typecheck": "tsc && tsc -p device-check"
+    "check-import": "bun device-check/check-import.ts",
+    "typecheck": "bun --bun tsc && bun --bun tsc -p device-check"
   },
   "dependencies": {
+    "@babel/runtime": "^7.25.0",
     "@freeloader/core": "*",
     "@freeloader/pdf-mupdf": "*",
     "@freeloader/reader": "*",
@@ -22,6 +23,7 @@
     "react-native-macos": "0.83.2"
   },
   "devDependencies": {
+    "@freeloader/relay": "*",
     "@babel/plugin-transform-export-namespace-from": "^7.0.0",
     "@react-native-community/cli": "20.0.0",
     "@react-native-community/cli-platform-ios": "20.0.0",

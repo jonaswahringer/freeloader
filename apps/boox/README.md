@@ -11,7 +11,7 @@ goes back to the same words after a restart or a change of text size. There are 
 
 ```
 packages/core      book format and import
-packages/reader    what goes on which page, and where the reader is   ← tested in Node
+packages/reader    what goes on which page, and where the reader is   ← tested on the computer
 apps/boox/src      draws pages, stores books                          ← React Native
 apps/boox/modules  page-keys: passes on the device's buttons          ← Kotlin
                    mupdf: reads PDFs for the core
@@ -23,9 +23,9 @@ apps/boox/modules  page-keys: passes on the device's buttons          ← Kotlin
 3. `paginate` fills pages with those lines. `PageView` draws one page.
 4. The next and previous chapters are laid out ahead.
 
-**PDFs** are read by MuPDF for Android, the same library as on the computer. It only reports
-what is on a page; the core turns that into a book, so both give the same result. A PDF stays on storage while it is read, so even a large
-one never has to fit in memory. Keep the
+**PDFs** are read on the device by MuPDF for Android, the same library as on the computer. It only
+reports what is on a page; the core turns that into a book, so both give the same result. A PDF
+stays on storage while it is read, so even a large one never has to fit in memory. Keep the
 versions in `modules/mupdf/android/build.gradle` and `packages/pdf-mupdf` in step.
 
 **The position** is a block and an offset in its text, never a page number. It is saved
@@ -33,26 +33,29 @@ in SQLite on every turn.
 
 ## Build the APK
 
-Needs Node 22.18, JDK 17 and an Android SDK with platform 37.0, build tools 37.0.0,
+Needs Bun 1.4.2, Node 22.18 ([only for Gradle](../../packages/README.md#where-bun-runs-and-where-not)), JDK 17 and an Android SDK with platform 37.0, build tools 37.0.0,
 NDK 27.1.12297006 and CMake 3.22.1. Gradle downloads the rest, about 3 GB.
 
 ```sh
-npm ci                                     # in the repository's root
+bun install                                # in the repository's root
 export JAVA_HOME=… ANDROID_HOME=…
-npm run apk -w @freeloader/boox            # writes apps/boox/out/freeloader.apk
+bun run --cwd apps/boox apk                # writes apps/boox/out/freeloader.apk
 ```
 
 The first build creates a signing key in `~/.config/freeloader/android`. **Keep that folder:**
 Android installs an update only if it has the same key. `FREELOADER_KEYS` names another folder.
 
+The JavaScript part can be checked without Android tools, from `apps/boox`:
+`bun --bun expo export --platform android --output-dir out/bundle`.
+
 ## Check on a device or emulator
 
-`npm run device-cases -w @freeloader/boox` writes ten test books. Then start one of these
+`bun run --cwd apps/boox device-cases` writes ten test books. Then start one of these
 in place of `index.ts`; each shows its result and logs it.
 
 | Entry | Question | Emulator, 25 December 2026 |
 | --- | --- | --- |
-| `device-check/hermes.tsx` | Does the core make the same books in Hermes as in Node, byte for byte, PDFs included? | 10 of 10 the same |
+| `device-check/hermes.tsx` | Does the core make the same books in Hermes as on the computer, byte for byte, PDFs included? | 10 of 10 the same |
 | `device-check/pages.tsx` | Is every page as high as planned, at three text sizes, so that no line is cut off? | 833 of 833 |
 
 ## Not built

@@ -6,7 +6,7 @@ import { openDocument } from "../src/document/open-document.ts";
 
 /**
  * In place of the app: imports every file in Documents/in, the way the app does,
- * and writes the books to Documents/out. `check-import.ts` compares them with Node's.
+ * and writes the books to Documents/out. `check-import.ts` compares them with the computer's.
  */
 async function check(): Promise<void> {
   const out = new Directory(Paths.document, "out");

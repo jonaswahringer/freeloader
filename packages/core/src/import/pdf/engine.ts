@@ -1,6 +1,6 @@
 /**
  * What the PDF importer needs from a PDF engine. An adapter per platform
- * implements it: mupdf.js in Node and Electron, MuPDF for Android on the Boox.
+ * implements it: mupdf.js on the computer, native MuPDF in the Boox and Mac apps.
  * All decisions about structure are made in the core, so an adapter only
  * reports what is on the page.
  *

@@ -29,7 +29,7 @@ const make = (text = SOURCE) => valid(importMarkdownFile(file("book.md", text)))
 
 test("the committed JSON Schema matches the code", () => {
   const committed = JSON.parse(readFileSync(new URL("../schema/book-v1.schema.json", import.meta.url), "utf8"));
-  assert.deepEqual(committed, JSON.parse(JSON.stringify(bookJsonSchema())), "run: npm run schema");
+  assert.deepEqual(committed, JSON.parse(JSON.stringify(bookJsonSchema())), "run: bun run schema");
 });
 
 test("importing the same source again gives the same book, byte for byte", () => {

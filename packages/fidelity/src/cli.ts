@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { scoreAll } from "./score.ts";
 
 /**
- * `npm run score` imports the test PDFs and lists every difference from the
+ * `bun run score` imports the test PDFs and lists every difference from the
  * reviewed expected output. `--write` also saves the list as RESULTS.md, and
  * `--books <folder>` saves the imported books.
  */
@@ -18,7 +18,7 @@ for (const r of results) {
 console.log(lines.join("\n"));
 
 if (args.includes("--write")) {
-  const head = "# PDF import against the reviewed expected output\n\nWritten by `npm run score -- --write`. One part is a chapter, a heading or a block.\nIt counts as right only if kind, label, text and every inline style match.\n\n";
+  const head = "# PDF import against the reviewed expected output\n\nWritten by `bun run score --write`. One part is a chapter, a heading or a block.\nIt counts as right only if kind, label, text and every inline style match.\n\n";
   writeFileSync(new URL("../RESULTS.md", import.meta.url), `${head}${lines.join("\n")}\n`);
 }
 const folder = args[args.indexOf("--books") + 1];

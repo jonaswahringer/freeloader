@@ -6,24 +6,44 @@ is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
-| [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Node, no browser |
-| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Node. The Boox has [its own](../apps/boox/modules/mupdf), and so does [the Mac app](../apps/mac/modules/pdf-engine) |
+| [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
+| [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Bun. The apps reach the same library through native modules: [Boox](../apps/boox/modules/mupdf), [Mac](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
-| [`relay`](relay) | Answers AI questions through `claude -p` | Node, on the machine with the Claude login |
-| [`fidelity`](fidelity) | Scores PDF import against reviewed output | Node, for development |
+| [`relay`](relay) | Answers AI questions through `claude -p` | Bun, on the machine with the Claude login |
+| [`fidelity`](fidelity) | Scores PDF import against reviewed output | Bun, for development |
 
 ## Use
 
-Needs Node 22.18 or later. There is no build step: Node runs the TypeScript files.
+Needs [Bun](https://bun.sh) 1.4.2 or later. There is no build step: Bun runs the TypeScript files.
+Run these in the repository's root:
 
 ```sh
-npm install
-npm run check    # types, tests and score
-npm run score    # each test PDF, with every mismatch
-npm run relay    # http://127.0.0.1:4817
-npm run convert -- book.pdf   # writes book.json next to it
-npm run schema   # after a change to the book format
+bun install
+bun run check    # types, tests and score
+bun run score    # each test PDF, with every mismatch
+bun run relay    # http://127.0.0.1:4817
+bun run convert ~/book.pdf    # writes book.json next to it
+bun run schema   # after a change to the book format
 ```
+
+### Where Bun runs, and where not
+
+Bun installs the packages, and runs the scripts, the tests and the relay. **The apps don't
+contain Bun:** they run on Hermes, React Native's JavaScript engine. So shared code uses
+neither Bun's own functions nor Node's.
+
+`bunfig.toml` gives every package its own dependencies, so that the Mac app and the Boox app can
+use different versions of React, React Native and Expo.
+
+**Node is still needed to build the apps**, version 22.18 or later. Nothing else needs it.
+
+| Step | Why | Checked |
+| --- | --- | --- |
+| `pod install` for the Mac app | Expo's script calls `node` by name. Bun can stand in for it, but under that name it drops the first argument after `--eval`, and Expo's search for native modules fails | Failed with Bun 1.4.2, works with Node |
+| Gradle for the Boox app | The build files Expo makes call `node` by name, one of them in the same way | Read in the files, not run: no Android tools here |
+
+`import … from "node:fs"` in the code is no use of Node: Bun has these modules too. The tests
+import `node:test`, which `bun test` runs.
 
 ## Import a book
 

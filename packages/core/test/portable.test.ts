@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 /**
- * The type checker already rejects Node and DOM names in the core, because its
- * tsconfig has neither. This covers what types can't: imports by name.
+ * The type checker already rejects Node, Bun and DOM names in the core, because its
+ * tsconfig has none of them. This covers what types can't: imports by name.
  */
 test("the core imports nothing that is tied to a platform", () => {
   const root = new URL("../src/", import.meta.url);

@@ -5,7 +5,7 @@ import recorded from "./cases.json";
 
 declare function atob(text: string): string;
 
-/** The files `write-cases.ts` recorded, and the SHA-256 of the book Node makes of each. */
+/** The files `write-cases.ts` recorded, and the SHA-256 of the book the computer makes of each. */
 export const cases = recorded.map(({ path, base64, expected }) => ({
   path,
   expected,

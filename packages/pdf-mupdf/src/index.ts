@@ -3,7 +3,7 @@ import * as mupdf from "mupdf";
 import { PageBuilder } from "./page-builder.ts";
 
 /**
- * The PDF engine port on top of mupdf.js, for Node and Electron.
+ * The PDF engine port on top of mupdf.js, for the computer.
  * MuPDF is under the AGPL: see docs/system/open-decisions.md.
  */
 export const mupdfEngine: PdfEngine = {

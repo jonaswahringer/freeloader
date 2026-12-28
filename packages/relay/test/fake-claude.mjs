@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // Stands in for `claude -p`. The prompt says how to behave, and every call
 // leaves a line in calls.log next to where it runs.
 import { spawn } from "node:child_process";

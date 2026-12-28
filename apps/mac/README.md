@@ -6,10 +6,11 @@ them in native windows. The answer, with measurements: [docs/system/mac-test.md]
 
 ## Build and start it
 
-Needs an Apple silicon Mac with Xcode, CocoaPods and Node 22.18, and about 6 GB of free disk space.
+Needs an Apple silicon Mac with Xcode, CocoaPods, Bun 1.4.2 and Node 22.18
+([only for CocoaPods](../../packages/README.md#where-bun-runs-and-where-not)), and about 6 GB of free disk space.
 
 ```sh
-npm ci && npm run app -w @freeloader/mac    # in the repository's root
+bun install && bun run --cwd apps/mac app    # in the repository's root
 ```
 
 The first time takes about 5 minutes and downloads MuPDF (70 MB); later builds take
@@ -20,7 +21,7 @@ It is signed for this Mac only and isn't installed anywhere.
 ## How it is put together
 
 ```
-packages/core, reader   import, book format, reading position          ← tested in Node
+packages/core, reader   import, book format, reading position          ← tested on the computer
 apps/mac/src            what a window shows, and the menus' content    ← React Native
 apps/mac/modules        what React Native can't do on the Mac          ← Swift and C
 ```
@@ -39,14 +40,15 @@ Each is used through its `index.ts` only. What the text looks like is decided in
 ## Check it
 
 ```sh
-npm test                                       # in the root: the logic, in Node
-npm run check-import -w @freeloader/mac        # the built app's imports against Node's, and the relay
+bun run test                                   # in the root: the logic
+bun run --cwd apps/mac check-import            # the built app's imports against the computer's, and the relay
 printf 'wait 2\nmenus\nquit\n' | apps/mac/device-check/drive.sh    # drives the built app
 ```
 
 ## Good to know
 
 - Expo stays at SDK 55 and React Native at 0.83 here, because react-native-macos needs exactly
-  that. The Boox app is ahead; `metro.config.js` keeps the two apart.
+  that. The Boox app is ahead. Bun installs both side by side, and `metro.config.js` covers the few
+  names that would still lead to the wrong one.
 - `expo` has to load before `expo-file-system`. Otherwise paths are cut off after their first part.
 - `expo-constants` is left out in `package.json`: it can hold up the start for half a minute.
