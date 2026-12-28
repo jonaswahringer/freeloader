@@ -1,27 +1,27 @@
 import type { Box, PrintedFormula } from "@freeloader/core";
+import { forbiddenCommand } from "./commands.ts";
 import { readPrinted, type Printed } from "./printed.ts";
 import { BIG_OPERATOR, DELIMITER, NOT, middleX, middleY, type Sign } from "./sign.ts";
-import { typeset, type Typeset, type TypesetSign } from "./typeset.ts";
+import { drawsSign, typeset, type Typeset, type TypesetSign } from "./typeset.ts";
 
 /**
  * Decides whether LaTeX says what is printed, by typesetting it again: the same signs in the
  * same styles, each at its height and in its size, in the same order, with the same lines.
  * Returns what is wrong, or undefined when the LaTeX is proven. Distances from left to right
  * aren't compared, as every font has its own widths, nor are those between the rows of a table.
+ * So it doesn't notice when two columns of a matrix became one, when dots that fall became dots
+ * that lie, or whether a script letter is \mathcal or \mathscr.
  */
 export function faultIn(latex: string, formula: PrintedFormula): string | undefined {
-  const banned = BANNED.exec(latex);
-  if (banned) return `not structure: ${banned[0]}`;
-  if (/\\begin\{array\}\{\|?[lcr]\|?\}(?:(?!\\end\{array\})[^])*\\hline/.test(latex)) return "a fraction written as a table";
+  const forbidden = forbiddenCommand(latex, drawsSign);
+  if (forbidden) return `not structure: ${forbidden}`;
   const printed = readPrinted(formula);
   if (printed.unknown) return printed.unknown;
   const set = typeset(latex);
   if (!set) return "not valid LaTeX";
+  if (set.fake) return `not structure: ${set.fake}`;
   return compare(printed, set);
 }
-
-/** Commands that put a sign somewhere without saying what it means there. With them any place could be copied. */
-const BANNED = /\\(?:raise|lower|raisebox|moveleft|moveright|kern|mkern|hskip|mskip|hspace|vspace|mspace|rlap|llap|clap|math[rlc]lap|smash|v?phantom|hphantom|Space|rule|Rule|strut|mathstrut|char|unicode|class|style|cssId|href|color|bbox|scriptstyle|scriptscriptstyle|tiny|scriptsize|small|large|Large|LARGE|huge|Huge|above|overwithdelims|abovewithdelims|atopwithdelims|genfrac|vcenter|hbox|vbox|mbox|def|newcommand|let|require|hfill|hfil|skew|sideset|\\\s*\[)(?![A-Za-z])/;
 
 /**
  * How far a sign may stand above or below its place next to its neighbours, in em. A raised sign
@@ -243,7 +243,7 @@ function fits(a: Sign, b: Sign, shift: number): boolean {
   if (isLoose(b)) {
     const [ha, hb] = [a.box.y1 - a.box.y0, b.box.y1 - b.box.y0];
     // The place of a bracket is as rough as its height, which fonts have in steps.
-    return Math.abs(middleY(a) - middleY(b) - shift) < Math.max(0.3, 0.15 * hb) && ha < hb * 1.9 + 0.3 && hb < ha * 1.9 + 0.3;
+    return Math.abs(middleY(a) - middleY(b) - shift) < Math.max(a.size < 0.85 && b.size < 0.85 ? DRIFT : 0.3, 0.15 * hb) && ha < hb * 1.9 + 0.3 && hb < ha * 1.9 + 0.3;
   }
   if (ACCENT.test(b.char)) return Math.abs(middleY(a) - middleY(b) - shift) < 0.45;
   return Math.abs(a.y - b.y - shift) < DRIFT && isClose(a.size, b.size);
@@ -286,6 +286,30 @@ function orderFault(pairs: readonly Pair[], printedBars: readonly Box[], setBars
       if (isStacked(op.a, small.a) && small.b.box.x0 > op.b.box.x1 + 0.02) return `${keyOf(small.b)} beside ${op.b.char} and not over or under it`;
       if (isStacked(op.b, small.b) && small.a.box.x0 > op.a.box.x1 + 0.1) return `${keyOf(small.b)} over or under ${op.b.char} and not beside it`;
     }
+  }
+  return accentFault(pairs) ?? gapFault(pairs, all);
+}
+
+/** An accent of one letter has to stand over the same letter. */
+function accentFault(pairs: readonly Pair[]): string | undefined {
+  const letterUnder = (accent: Sign, side: "a" | "b") => {
+    const under = pairs.filter((p) => p[side] !== accent && !ACCENT.test(p.b.char) && middleY(p[side]) > middleY(accent) && p[side].box.y0 - accent.box.y1 < 0.5);
+    return under.sort((p, q) => Math.abs(middleX(p[side]) - middleX(accent)) - Math.abs(middleX(q[side]) - middleX(accent)))[0];
+  };
+  for (const { a, b } of pairs) {
+    if (!ACCENT.test(b.char) || a.box.x1 - a.box.x0 > 0.6 * a.size) continue;
+    const [printed, set] = [letterUnder(a, "a"), letterUnder(b, "b")];
+    if (printed && set && keyOf(printed.b) !== keyOf(set.b)) return `${b.char} over ${keyOf(set.b)} and not over ${keyOf(printed.b)}`;
+  }
+  return undefined;
+}
+
+/** A wide gap keeps things apart that aren't one. */
+function gapFault(pairs: readonly Pair[], all: readonly Pair[]): string | undefined {
+  for (const p of pairs) {
+    const after = pairs.filter((q) => q !== p && q.a.box.x0 >= p.a.box.x1 - 0.02 && sideBySide(p.a, q.a)).sort((q, r) => q.a.box.x0 - r.a.box.x0)[0];
+    if (!after || after.a.box.x0 - p.a.box.x1 < 1.05 || after.b.box.x0 - p.b.box.x1 > 0.25) continue;
+    if (!all.some((r) => r.a.box.x1 > p.a.box.x1 + 0.02 && r.a.box.x0 < after.a.box.x0 - 0.02 && r !== p)) return `lost gap: ${keyOf(p.b)}, ${keyOf(after.b)}`;
   }
   return undefined;
 }

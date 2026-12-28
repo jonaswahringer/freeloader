@@ -5,16 +5,10 @@ import { faultIn } from "./judge.ts";
 
 export type Reader = (formula: PrintedFormula) => string | undefined;
 
-/** The formulas a paper has. They are written down once, so that finding fewer, or in smaller bits, can't raise the score. */
+/** The formulas a paper has. They are written down whole and once, so that finding fewer of them, smaller ones or other signs can't raise the score. */
 export interface Paper {
   file: string;
-  formulas: Case[];
-}
-
-export interface Case {
-  page: number;
-  /** Where its signs stand, as x and y in tenths of a point. */
-  signs: [number, number][];
+  formulas: PrintedFormula[];
 }
 
 export interface Verdict {
@@ -30,27 +24,36 @@ export async function findFormulas(path: string): Promise<PrintedFormula[]> {
   return found;
 }
 
-export function toCase({ page, signs }: PrintedFormula): Case {
-  return { page, signs: signs.map((s) => [Math.round(s.x * 10), Math.round(s.baseline * 10)]) };
+/** Lengths to a thousandth of a point. */
+export function toCase(formula: PrintedFormula): PrintedFormula {
+  return JSON.parse(JSON.stringify(formula, (_, value: unknown) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value))) as PrintedFormula;
 }
 
-/** Reads all formulas of a paper, and gives each written-down one the verdict of the formula that holds nearly all its signs. */
+/** Where its signs stand, in tenths of a point. */
+const placesOf = ({ signs }: PrintedFormula): string[] => signs.map((s) => `${Math.round(s.x * 10)} ${Math.round(s.baseline * 10)}`);
+
+/**
+ * Has the reader read each written-down formula as the importer finds it today, which is the one
+ * that holds nearly all its signs. What it says is compared with what was written down.
+ */
 export async function scorePaper(paper: Paper, folder: string, read: Reader): Promise<Verdict[]> {
-  const found = (await findFormulas(`${folder}/${paper.file}`)).map((formula) => ({ formula, places: new Set(toCase(formula).signs.map(String)), verdict: undefined as Verdict | undefined }));
-  return paper.formulas.map(({ page, signs }): Verdict => {
-    const holds = (places: ReadonlySet<string>) => signs.filter((s) => places.has(String(s))).length;
-    const best = found.filter((f) => f.formula.page === page).map((f) => ({ f, share: holds(f.places) / signs.length })).sort((a, b) => b.share - a.share)[0];
-    if (!best || best.share < 0.9) return { page, latex: undefined, fault: "not found whole" };
-    return (best.f.verdict ??= judge(best.f.formula, read));
+  const found = (await findFormulas(`${folder}/${paper.file}`)).map((formula) => ({ formula, places: new Set(placesOf(toCase(formula))) }));
+  return paper.formulas.map((printed): Verdict => {
+    const own = placesOf(printed);
+    const shareIn = (places: ReadonlySet<string>) => own.filter((s) => places.has(s)).length / own.length;
+    const best = found.filter((f) => f.formula.page === printed.page).map(({ formula, places }) => ({ formula, share: shareIn(places) })).sort((a, b) => b.share - a.share)[0];
+    if (!best || best.share < 0.9) return { page: printed.page, latex: undefined, fault: "not found whole" };
+    return judge(printed, best.formula, read);
   });
 }
 
-function judge(formula: PrintedFormula, read: Reader): Verdict {
+function judge(printed: PrintedFormula, found: PrintedFormula, read: Reader): Verdict {
   let latex: string | undefined;
   try {
-    latex = read(formula);
+    // A copy, so that the reader can't change what the next one gets.
+    latex = read(structuredClone(found));
   } catch (error) {
-    return { page: formula.page, latex, fault: `crash: ${(error as Error).message}` };
+    return { page: printed.page, latex, fault: `crash: ${(error as Error).message}` };
   }
-  return { page: formula.page, latex, fault: latex === undefined ? "not read" : faultIn(latex, formula) };
+  return { page: printed.page, latex, fault: latex === undefined ? "not read" : faultIn(latex, printed) };
 }

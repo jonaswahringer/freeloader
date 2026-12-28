@@ -24,6 +24,8 @@ export interface Typeset {
   readonly rules: readonly (Box & { readonly rows: readonly TableRow[] })[];
   /** Lines between the columns of a table. */
   readonly bars: readonly Box[];
+  /** What only looks like a formula: an index of nothing, a table for a fraction. */
+  readonly fake?: string;
 }
 
 const adaptor: LiteAdaptor = liteAdaptor();
@@ -35,11 +37,26 @@ const document = mathjax.document("", {
 
 /** Typesets LaTeX with MathJax and gives each sign's place, or undefined when it isn't valid LaTeX. */
 export function typeset(latex: string): Typeset | undefined {
-  const root = svgOf(latex);
-  if (/data-mjx-error|"merror"/.test(adaptor.outerHTML(root))) return undefined;
+  let root: LiteElement;
+  try {
+    root = svgOf(latex);
+    // A character no font has becomes plain text.
+    if (/data-mjx-error|"merror"|<text/.test(adaptor.outerHTML(root))) return undefined;
+  } catch {
+    return undefined;
+  }
   const page = new Page();
   page.visit(root, [0.001, 0, 0, 0.001, 0, 0], []);
   return page.done();
+}
+
+const drawing = new Map<string, boolean>();
+
+/** Whether a command is a sign by itself, such as `\\alpha`. */
+export function drawsSign(command: string): boolean {
+  let draws = drawing.get(command);
+  if (draws === undefined) drawing.set(command, (draws = (typeset(command)?.signs.length ?? 0) > 0));
+  return draws;
 }
 
 function svgOf(latex: string): LiteElement {
@@ -85,12 +102,23 @@ const BRACE_LINE = "E154";
 /** A letter this wide is a line: an overline is a stretched dash. */
 const DASHES = new Set(["2013", "2014", "2015", "AF", "332", "2C9", "305"]);
 
+const WITH_SCRIPTS = /^(?:msub|msup|msubsup|mover|munder|munderover)$/;
+const kindOf = (node: LiteElement): string => String(adaptor.getAttribute(node, "data-mml-node"));
+const hasInk = (node: LiteElement): boolean => /<(?:path|rect|line)/.test(adaptor.outerHTML(node));
+
+interface Drawn {
+  readonly child: LiteElement;
+  readonly signs: readonly Sign[];
+  readonly isEmpty: boolean;
+}
+
 class Page {
   readonly #signs: TypesetSign[] = [];
   readonly #tips: { box: Box; tip: string; rows: readonly TableRow[] }[] = [];
   readonly #rules: Typeset["rules"][number][] = [];
   readonly #bars: Box[] = [];
   #tables = 0;
+  #fake: string | undefined;
 
   visit(node: LiteElement, outer: Matrix, rows: readonly TableRow[]): void {
     const get = (name: string): string | undefined => adaptor.getAttribute(node, name) as string | undefined;
@@ -102,7 +130,12 @@ class Page {
     }
     switch (node.kind) {
       case "path": this.#letter(get("data-c") ?? "", get("d") ?? "", matrix, rows, node); return;
-      case "rect": if (!get("data-frame") && !get("data-background")) this.#line(boxOf([[number("x"), number("y")], [number("x") + number("width"), number("y") + number("height")]], matrix), rows); return;
+      case "rect": {
+        const box = boxOf([[number("x"), number("y")], [number("x") + number("width"), number("y") + number("height")]], matrix);
+        if (get("data-frame")) for (const side of [{ y1: box.y0 }, { y0: box.y1 }, { x1: box.x0 }, { x0: box.x1 }]) this.#line({ ...box, ...side }, rows);
+        else if (!get("data-background")) this.#line(box, rows);
+        return;
+      }
       case "line": this.#line(boxOf([[number("x1"), number("y1")], [number("x2"), number("y2")]], matrix), rows); return;
       case "svg": {
         // Only the root has no place of its own. The others are windows that show a part of a stretched letter.
@@ -114,10 +147,34 @@ class Page {
     const kind = get("data-mml-node");
     const table = kind === "mtable" ? this.#tables++ : 0;
     let row = 0;
-    for (const child of childrenOf(node)) {
-      const isRow = kind === "mtable" && /^(?:mtr|mlabeledtr)$/.test(String(adaptor.getAttribute(child, "data-mml-node")));
+    const children = childrenOf(node);
+    if (kind === "mtable" && children.some((c) => c.kind === "line") && children.every((c) => childrenOf(c).length < 2)) this.#fake ??= "a fraction written as a table";
+    const drawn = children.map((child) => {
+      const isRow = kind === "mtable" && /^(?:mtr|mlabeledtr)$/.test(kindOf(child));
+      const [signs, marks] = [this.#signs.length, this.#marks];
       this.visit(child, matrix, isRow ? [...rows, { table, row: row++ }] : rows);
-    }
+      return { child, signs: this.#signs.slice(signs), isEmpty: this.#marks === marks };
+    });
+    if (WITH_SCRIPTS.test(kind ?? "")) this.#checkScripts(node, drawn, Math.abs(outer[0]) * 1000);
+  }
+
+  /** How much is drawn so far. */
+  get #marks(): number {
+    return this.#signs.length + this.#tips.length + this.#rules.length;
+  }
+
+  /** Raised and lowered things need something they stand at, and their size says that they do. */
+  #checkScripts(node: LiteElement, [base, ...scripts]: readonly Drawn[], size: number): void {
+    const signs = scripts.flatMap((s) => s.signs);
+    if (scripts.some((s) => kindOf(s.child) !== "mo" && s.signs.some((sign) => sign.size > 0.95 * size))) this.#fake ??= "a script in full size";
+    if (!base?.isEmpty || (signs.length > 0 && signs.every((s) => s.char === "'"))) return;
+    if (/^(?:mover|munder|munderover)$/.test(kindOf(node))) { this.#fake ??= "an accent of nothing"; return; }
+    // Something can also stand at the left of a letter, where nothing else could have it.
+    const siblings = childrenOf(adaptor.parent(node) as LiteElement);
+    const at = siblings.indexOf(node);
+    const before = this.#signs.at(-1 - signs.length);
+    const isFree = !siblings.slice(0, at).some(hasInk) || (before !== undefined && /^[^\p{L}\p{N})\]}⟩|‖'!]$/u.test(before.char));
+    if (!isFree || !siblings.slice(at + 1).some(hasInk)) this.#fake ??= "an index of nothing";
   }
 
   #letter(code: string, path: string, matrix: Matrix, rows: readonly TableRow[], node: LiteElement): void {
@@ -150,7 +207,7 @@ class Page {
       const box = own.map((t) => t.box).reduce(cover);
       signs.push({ char: own[0]!.tip === "down left" ? "⏞" : "⏟", style: "", x: box.x0, y: box.y1, size: 1, box, rows: own[0]!.rows });
     }
-    return { signs, rules: this.#rules, bars: this.#bars };
+    return { signs, rules: this.#rules, bars: this.#bars, ...(this.#fake === undefined ? {} : { fake: this.#fake }) };
   }
 }
 
