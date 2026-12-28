@@ -37,8 +37,9 @@ export function useChapterLayout(book: Book, chapter: number, textSize: number, 
         pieces={pieces}
         textSize={textSize}
         width={area.width}
-        onMeasured={(measured) => {
-          const layout = { chapter: wanted, textSize, pieces, pages: paginate(pieces, measured, area.height) };
+        pageHeight={area.height}
+        onMeasured={(measured, setPieces) => {
+          const layout = { chapter: wanted, textSize, pieces: setPieces, pages: paginate(setPieces, measured, area.height) };
           setDone((old) => new Map([...old].filter(([key]) => key.startsWith(`${settings}/`))).set(keyOf(wanted), layout));
         }}
       />
