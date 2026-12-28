@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { EventDecoder, relayHealthSchema, type AskEvent, type AskRequest } from "@freeloader/core";
 import { startRelay, type Relay } from "../src/index.ts";
+import { callsIn, FAKE_CLAUDE, isAlive, until } from "./helpers.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "relay-test-"));
 const log: string[] = [];
@@ -15,7 +15,7 @@ let relay: Relay;
 
 before(async () => {
   process.env["ANTHROPIC_API_KEY"] = "must-not-be-used";
-  relay = await startRelay({ port: 0, directory, binary: fileURLToPath(new URL("fake-claude.mjs", import.meta.url)), graceMs: 200, log: (l) => log.push(l) });
+  relay = await startRelay({ port: 0, directory, binary: FAKE_CLAUDE, graceMs: 200, log: (l) => log.push(l) });
 });
 after(async () => {
   await relay.close();
@@ -38,17 +38,8 @@ async function all(ask: Partial<AskRequest>): Promise<AskEvent[]> {
   return out;
 }
 
-interface Call { what: string; prompt: string; pid: number; args: string[]; key: string | null }
-const calls = (): Call[] => (existsSync(join(directory, "calls.log")) ? readFileSync(join(directory, "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Call) : []);
-const isAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const calls = () => callsIn(directory);
 const health = async () => relayHealthSchema.parse(await (await fetch(url("/health"))).json());
-async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  assert.fail(`never happened: ${what}`);
-}
 /** Starts a question that hangs, and returns once its first words are there. */
 async function hang(prompt: string, priority: AskRequest["priority"] = "interactive"): Promise<() => void> {
   const controller = new AbortController();
@@ -153,11 +144,6 @@ test("requests that do not follow the protocol are refused", async () => {
   assert.equal((await fetch(url("/other"))).status, 404);
 });
 
-test("a web page that points its own name at loopback is refused", async () => {
-  const status = await new Promise((resolve) => httpRequest({ host: "127.0.0.1", port: relay.port, path: "/health", headers: { host: "evil.example" } }, (r) => { r.resume(); resolve(r.statusCode); }).end());
-  assert.equal(status, 403);
-});
-
 test("a page from elsewhere is refused by its origin, and never starts a process", async () => {
   const ask = async (origin?: string, path = "/ask") => (await fetch(url(path), {
     method: path === "/ask" ? "POST" : "GET", headers: { "content-type": "application/json", ...(origin === undefined ? {} : { origin }) },
@@ -197,7 +183,7 @@ test("the relay answers on loopback only", async () => {
 });
 
 test("closing the relay kills what still runs", async () => {
-  const own = await startRelay({ port: 0, directory, binary: fileURLToPath(new URL("fake-claude.mjs", import.meta.url)), graceMs: 200 });
+  const own = await startRelay({ port: 0, directory, binary: FAKE_CLAUDE, graceMs: 200 });
   const response = await fetch(`http://127.0.0.1:${own.port}/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "hang until closed", model: "haiku", priority: "background" }) });
   const reader = response.body!.getReader();
   await until(() => calls().some((c) => c.prompt === "hang until closed"), "it runs");

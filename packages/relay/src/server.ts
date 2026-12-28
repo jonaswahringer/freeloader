@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { addAbortSignal } from "node:stream";
 import { askRequestSchema, encodeEvent, type AskEvent, type RelayHealth } from "@freeloader/core";
 import { askClaude, AskFailure, findClaude, type ClaudeOptions } from "./claude.ts";
 import { QueueFull, Slots } from "./slots.ts";
@@ -70,13 +71,11 @@ function isOwnOrigin(origin: string | undefined, hosts: ReadonlySet<string>): bo
 }
 
 async function answer(request: IncomingMessage, response: ServerResponse, signal: AbortSignal, slots: Slots, options: RelayOptions): Promise<void> {
-  const body = await Promise.race([readBody(request).catch(() => undefined), aborted(signal)]);
-  if (signal.aborted) {
-    // Bun keeps a connection open that still waits for a body, also when the server closes.
-    request.destroy();
-    response.destroy();
-    return;
-  }
+  // Nobody waits for the rest of a question whose sender is slow or gone.
+  addAbortSignal(signal, request);
+  const body = await readBody(request).catch(() => undefined);
+  // Bun keeps a connection open that still waits for a body, also when the server closes.
+  if (signal.aborted) return void response.destroy();
   if (body === undefined) return reply(response, 413, { type: "error", code: "invalid", message: "The question is too long." } satisfies AskEvent);
   const parsed = askRequestSchema.safeParse(body);
   if (!parsed.success) {
@@ -113,11 +112,6 @@ async function answer(request: IncomingMessage, response: ServerResponse, signal
 function reply(response: ServerResponse, status: number, body: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(body));
-}
-
-/** So that nobody waits for the rest of a question whose sender is slow or gone. */
-function aborted(signal: AbortSignal): Promise<undefined> {
-  return new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
 }
 
 /** Undefined when it is not JSON; throws when it is too long. */

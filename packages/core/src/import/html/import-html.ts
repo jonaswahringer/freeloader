@@ -6,7 +6,7 @@ import { imageFinder, type ReadFile } from "../image/find-image.ts";
 import { firstTitle, headingCount, outlineBook, outlineChapter } from "../text/outline.ts";
 import { anchorKey, decodeText, fileName, stem, type SourceFile } from "../text/source.ts";
 import { IMPORTER_VERSION } from "../version.ts";
-import { attribute, find, parseDocument, rawText, readTokens } from "./blocks.ts";
+import { attribute, find, findAll, parseDocument, rawText, readTokens } from "./blocks.ts";
 
 /** One page. `path` is its URL or its path in the book folder; links are resolved against it. */
 export interface HtmlPage extends SourceFile {
@@ -69,11 +69,9 @@ export function importHtml(pages: readonly HtmlPage[], options: HtmlOptions = {}
   });
 }
 
-function soleArticle(document: Parameters<typeof find>[0]) {
-  const first = find(document, (e) => e.tagName === "article");
-  let count = 0;
-  find(document, (e) => { if (e.tagName === "article") count++; return false; });
-  return count === 1 ? first : undefined;
+function soleArticle(document: Parameters<typeof findAll>[0]) {
+  const articles = findAll(document, "article");
+  return articles.length === 1 ? articles[0] : undefined;
 }
 
 function squash(text: string | undefined): string | undefined {

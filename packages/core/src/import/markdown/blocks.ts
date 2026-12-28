@@ -4,7 +4,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { DraftBlock, DraftItem } from "../../format/draft.ts";
 import { collapseWhitespace, concat, EMPTY, mark, plain, slice, type RichText } from "../../format/rich-text.ts";
-import { splitCaptionLabel } from "../caption.ts";
+import { captionBlock } from "../caption.ts";
 import { fragmentTokens, imageBlock, linkMark, markInside } from "../html/blocks.ts";
 import { isIcon, type FindImage } from "../image/find-image.ts";
 import type { Token } from "../text/outline.ts";
@@ -95,8 +95,7 @@ class Reader {
     if (!content.text) return images;
     const visible = node.children.filter((c) => !(c.type === "text" && !c.value.trim()));
     if (visible.length > 0 && visible.every((c) => c.type === "image" || c.type === "imageReference")) {
-      const caption = splitCaptionLabel(content);
-      return [{ kind: "caption", label: caption.label, items: [{ content: caption.content }] }, ...images];
+      return [captionBlock(content), ...images];
     }
     return [{ kind: "paragraph", items: [{ content }] }, ...images];
   }

@@ -1,25 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockText, importPdf, type PdfDocument, type PdfEngine, type PdfGraphic, type PdfLine, type PdfPage } from "../src/index.ts";
-import { blocksOf, spansOf, valid } from "./helpers.ts";
+import { blocksOf, line, PAGE, spansOf, valid } from "./helpers.ts";
 
 /**
  * Pages made by hand, through an engine that is not MuPDF. They pin the known
  * defects one by one, and show that the core needs nothing but the port.
  */
-interface Style { size?: number; bold?: boolean; italic?: boolean; mono?: boolean; x?: number }
-const WIDTH = 400, LEFT = 50, RIGHT = 350;
-
-function line(text: string, y: number, style: Style = {}): PdfLine {
-  const { size = 10, bold = false, italic = false, mono = false, x = LEFT } = style;
-  const starts = Array.from({ length: text.length }, (_, i) => x + i * size * 0.5);
-  const x1 = x + text.length * size * 0.5;
-  return { box: { x0: x, x1, y0: y - size, y1: y + size * 0.3 }, runs: [{ text, starts, x0: x, x1, baseline: y, size, bold, italic, mono }] };
-}
-
 /** Lines of prose, all but the last as long as the column. */
-const full = (text: string) => text.padEnd((RIGHT - LEFT) / 5, "x");
-const page = (lines: PdfLine[], graphics: PdfGraphic[] = []): PdfPage => ({ width: WIDTH, height: 600, lines, graphics });
+const full = (text: string) => text.padEnd((PAGE.right - PAGE.left) / 5, "x");
+const page = (lines: PdfLine[], graphics: PdfGraphic[] = []): PdfPage => ({ width: PAGE.width, height: PAGE.height, lines, graphics });
 
 function engine(pages: PdfPage[], about: Partial<PdfDocument> = {}): PdfEngine {
   return { open: async () => ({ pageCount: pages.length, page: async (i) => pages[i]!, drawing: async () => "<svg/>", close: () => {}, ...about }) };
@@ -64,7 +54,7 @@ test("P-09: a hyphen at a line end is judged by the words of the book itself", a
 test("a paragraph goes on over a page break, past the note it cites", async () => {
   const cite = line(full("A claim that needs support").slice(0, 58), 500);
   const raised = { ...line("1", 497, { size: 6, x: 340 }).runs[0]! };
-  const rule: PdfGraphic = { kind: "stroke", box: { x0: LEFT, x1: 120, y0: 520, y1: 521 } };
+  const rule: PdfGraphic = { kind: "stroke", box: { x0: PAGE.left, x1: 120, y0: 520, y1: 521 } };
   const note: PdfLine = { ...line("The support.", 535, { size: 7, x: 58 }), runs: [line("1", 533, { size: 5 }).runs[0]!, line("The support.", 535, { size: 7, x: 58 }).runs[0]!] };
   const pages = [
     page([line(full("Many words of text come first here "), 486), { ...cite, runs: [cite.runs[0]!, raised] }, note], [rule]),
@@ -78,7 +68,7 @@ test("a paragraph goes on over a page break, past the note it cites", async () =
 });
 
 test("a scanned PDF is refused, and a book without headings is one chapter", async () => {
-  const scan = page([], [{ kind: "image", box: { x0: 0, y0: 0, x1: WIDTH, y1: 600 } }]);
+  const scan = page([], [{ kind: "image", box: { x0: 0, y0: 0, x1: PAGE.width, y1: 600 } }]);
   await assert.rejects(read([scan, scan]), { name: "ImportError", code: "no-text" });
   const book = await read([page([line("Only text, and enough of it.", 100)])], { title: "Named", author: "Someone" });
   assert.deepEqual([book.title, book.author, book.chapters.map((c) => c.role)], ["Named", "Someone", ["body"]]);
@@ -178,9 +168,9 @@ test("code letters without any width don't push the next ones out without end", 
 
 /** The background of a listing as LaTeX paints it: a strip for each line, which touch. */
 const strips = (from: number, count: number): PdfGraphic[] =>
-  Array.from({ length: count }, (_, i) => ({ kind: "fill", box: { x0: LEFT, x1: RIGHT, y0: from + i * 12, y1: from + (i + 1) * 12 } }));
+  Array.from({ length: count }, (_, i) => ({ kind: "fill", box: { x0: PAGE.left, x1: PAGE.right, y0: from + i * 12, y1: from + (i + 1) * 12 } }));
 /** On line `n` of such a background, `indent` points from its edge. */
-const code = (text: string, from: number, n: number, indent = 0) => line(text, from + n * 12 + 9, { mono: true, x: LEFT + indent });
+const code = (text: string, from: number, n: number, indent = 0) => line(text, from + n * 12 + 9, { mono: true, x: PAGE.left + indent });
 
 test("a listing with a background painted line by line is one listing, with its indents and empty lines", async () => {
   // Indents are set tighter than letters: 4 spaces take 18 points, and 4 letters 20.

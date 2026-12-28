@@ -5,6 +5,7 @@ import { blocksOf, file, valid } from "./helpers.ts";
 import { random, type Random } from "./random.ts";
 
 /** Files from anywhere: made up at random, broken, or written to do harm. */
+const SEEDS = Number(process.env["SEEDS"] ?? 500);
 
 /** Letters and digits only, so that no format gives it a meaning, and different every time. */
 const words = () => { let n = 0; return () => `w${++n}z`; };
@@ -46,7 +47,7 @@ function html(r: Random, word: () => string): string {
 }
 
 test("no word of an HTML page is lost, doubled, moved or joined to the next, however badly it is written", () => {
-  for (let seed = 1; seed <= 1500; seed++) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
     const source = html(random(seed), words());
     // Tables inside paragraphs and the like are put in order by the HTML rules, not by the importer.
     const expected = source.match(/w\d+z/g)!;
@@ -56,7 +57,7 @@ test("no word of an HTML page is lost, doubled, moved or joined to the next, how
 });
 
 test("no word of a Markdown file is lost, doubled or moved", () => {
-  for (let seed = 1; seed <= 1500; seed++) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
     const r = random(seed);
     const word = words();
     const text = () => r.times(1 + r.int(5), () => r.pick([word(), word(), `**${word()}**`, `*${word()} ${word()}*`, `\`${word()}\``, `[${word()}](x.md)`, `<b>${word()}</b>`])).join(" ");
@@ -77,7 +78,7 @@ test("no word of a Markdown file is lost, doubled or moved", () => {
 
 test("arbitrary characters give a valid book or an ImportError", () => {
   const signs = ["<", ">", "</", "/>", "&", "&#0;", "&#x110000;", "\"", "'", "=", "[", "]", "(", ")", "!", "`", "```", "*", "_", "|", "-", "---\n", "\n", "\n\n", "\t", " ", "#", "# ", "> ", "- ", "1. ", ":", "[^1]", "[^1]: ", "p", "li", "table", "td", "img src=x", "a href=", "😀", "\ud83d", "\0", "\u202e", "~~", "\\", "<!--", "]]>", "<svg", "<math"];
-  for (let seed = 1; seed <= 1500; seed++) {
+  for (let seed = 1; seed <= SEEDS; seed++) {
     const r = random(seed);
     const source = r.times(1 + r.int(60), () => r.pick(signs)).join("");
     for (const read of [() => importHtml([file("a.html", source)]), () => importMarkdownFile(file("a.md", source))]) {

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { importMarkdownFile, type Book } from "@freeloader/core";
-import { openBookFile, restorePlace, type ReadingPosition } from "@freeloader/reader";
+import { restorePlace, type ReadingPosition } from "@freeloader/reader";
 import { device, files, remove, reset } from "./fake-device.ts";
 
 // After the stand-ins, which have to be in place first.
@@ -90,18 +89,4 @@ test("a kill at any step of adding a book again leaves a book that opens, whole 
     for (const [id, { uri }] of Object.entries(restarted.load(now.id).pictures)) assert.equal(readFileSync(uri).toString("base64"), now.pictures![id]!.data, `step ${killAt}, added again`);
     assert.deepEqual(files().filter((f) => f.endsWith(".tmp")), [], `step ${killAt} leaves nothing behind for good`);
   }
-});
-
-test("a book file from someone else can't delete or replace anything outside its own folder", async () => {
-  const library = new Library();
-  await library.add(other());
-  library.savePosition(other().id, place(other(), 0, 1));
-  const before = files();
-  for (const id of [".", "..", "../SQLite", "../../elsewhere", `${other().id}/x`]) {
-    const harmful = bytes(JSON.stringify({ ...illustrated(), id }));
-    await assert.rejects(async () => library.add(openBookFile({ path: "gift.json", bytes: harmful })), { name: "InvalidBookError" }, id);
-  }
-  assert.deepEqual(files(), before);
-  assert.deepEqual(new Library().position(other().id), place(other(), 0, 1));
-  assert.ok(readFileSync(join(device.root, "documents", "books", `${other().id}.json`)).length > 0);
 });

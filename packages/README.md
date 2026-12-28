@@ -32,8 +32,8 @@ bun run schema   # after a change to the book format
 `bun test --coverage` shows what the tests reach.
 
 Some tests make up books, pages and damaged files at random. They use fixed seeds, so every
-run is the same, and a failure names its seed. `DAMAGED_PDFS=200 bun test packages/pdf-mupdf`
-searches longer than usual. The relay's tests use a made-up `claude` and no network.
+run is the same, and a failure names its seed. `SEEDS=5000 bun test packages/core` and
+`DAMAGED_PDFS=200 bun test packages/pdf-mupdf` search longer than usual. The relay's tests use a made-up `claude` and no network.
 
 ### Where Bun runs, and where not
 

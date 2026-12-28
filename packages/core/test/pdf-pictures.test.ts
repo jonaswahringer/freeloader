@@ -1,20 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine, type PdfRun } from "../src/index.ts";
-import { blocksOf, valid } from "./helpers.ts";
+import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine } from "../src/index.ts";
+import { blocksOf, line, PAGE, valid, type Style } from "./helpers.ts";
 
 /** Pages whose drawing is made here too: each letter is a box as high as the letter, or a stated one. */
-const WIDTH = 400, LEFT = 50, RIGHT = 350;
-interface Style { size?: number; italic?: boolean }
 interface Shape { svg: string; graphic?: PdfGraphic }
 
-function text(words: string, x: number, y: number, { size = 10, italic = false }: Style = {}): PdfLine {
-  const starts = Array.from({ length: words.length }, (_, i) => x + i * size * 0.5);
-  const run: PdfRun = { text: words, starts, x0: x, x1: x + words.length * size * 0.5, baseline: y, size, bold: false, italic, mono: false };
-  return { box: { x0: x, x1: run.x1, y0: y - size, y1: y + size * 0.3 }, runs: [run] };
-}
+const text = (words: string, x: number, y: number, style: Style = {}) => line(words, y, { ...style, x });
 const math = (words: string, x: number, y: number, size = 10) => text(words, x, y, { size, italic: true });
-const prose = (y: number, words = "Words that fill the line from one side to the other") => text(words.padEnd((RIGHT - LEFT) / 5, "x"), LEFT, y);
+const prose = (y: number, words = "Words that fill the line from one side to the other") => text(words.padEnd((PAGE.right - PAGE.left) / 5, "x"), PAGE.left, y);
 const rule = (x0: number, x1: number, y: number): Shape => ({ svg: `<path transform="matrix(1,0,0,1,0,${y})" stroke-width=".5" fill="none" stroke="#000000" d="M${x0} 0H${x1}"/>` });
 const box = (x0: number, y0: number, x1: number, y1: number, fill = "#ff0000"): Shape => ({ svg: `<path fill="${fill}" d="M${x0} ${y0}H${x1}V${y1}H${x0}Z"/>`, graphic: { kind: "fill", box: { x0, y0, x1, y1 } } });
 
@@ -30,7 +24,7 @@ async function read(pages: { lines: PdfLine[]; shapes?: Shape[] }[]): Promise<{ 
   const book = valid(await importPdf(new Uint8Array([1]), {
     open: async () => ({
       pageCount: pages.length, close: () => {},
-      page: async (i) => ({ width: WIDTH, height: 600, lines: pages[i]!.lines, graphics: (pages[i]!.shapes ?? []).flatMap((s) => s.graphic ?? []) }),
+      page: async (i) => ({ width: PAGE.width, height: PAGE.height, lines: pages[i]!.lines, graphics: (pages[i]!.shapes ?? []).flatMap((s) => s.graphic ?? []) }),
       drawing: async (i) => { drawn.push(i); return draw(pages[i]!.lines, pages[i]!.shapes ?? []); },
     }),
   }));
@@ -71,7 +65,7 @@ test("a formula as wide as the page has its number on the line below", async () 
 });
 
 test("a formula without a number is one too, but signs in a sentence and the end of a paragraph are not", async () => {
-  const { blocks } = await read([{ lines: [prose(100), math("= 9 < 10", LEFT, 113), math("a = b", 150, 140), prose(170)] }]);
+  const { blocks } = await read([{ lines: [prose(100), math("= 9 < 10", PAGE.left, 113), math("a = b", 150, 140), prose(170)] }]);
   assert.deepEqual(kinds(blocks), [["paragraph", undefined, false], ["equation", undefined, true], ["paragraph", undefined, false]]);
   assert.match(blockText(blocks[0]!), /= 9 < 10$/);
 });
@@ -82,12 +76,12 @@ test("the lower half of a fraction is not a list, though it reads b.", async () 
 });
 
 test("a figure is what is drawn above its caption: with its labels, without the frame, the text and the running head", async () => {
-  const page = (n: number) => [text(`${n} THE BOOK`, LEFT, 40, { size: 8 })];
+  const page = (n: number) => [text(`${n} THE BOOK`, PAGE.left, 40, { size: 8 })];
   const { book, blocks } = await read([
     { lines: [...page(1), prose(100)] }, { lines: [...page(2), prose(100)] },
     {
       lines: [...page(3), text("axis", 150, 180, { size: 6 }), text("Figure 1.2: What was seen.", 100, 210), prose(250), prose(262)],
-      shapes: [rule(LEFT, RIGHT, 60), box(120, 80, 280, 170)],
+      shapes: [rule(PAGE.left, PAGE.right, 60), box(120, 80, 280, 170)],
     },
   ]);
   const caption = blocks.find((b) => b.kind === "caption")!;
