@@ -346,12 +346,27 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   }
   if (rows.length < 2) return [[...nodes]];
   const lines = rows.map((r) => ({ main: [...r.nodes], all: [...r.nodes] }));
-  for (const n of nodes.filter((n) => !main.includes(n))) {
+  for (const index of runsOf(nodes.filter((n) => !main.includes(n)))) {
+    const n = index[0]!;
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.3) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
     const best = lines.map((line) => ({ line, cost: Math.min(...line.main.map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!;
-    best.line.all.push(n);
+    best.line.all.push(...index);
   }
   return lines.map((l) => l.all).sort((a, b) => baseline(a) - baseline(b));
+}
+
+/** Small signs on one line that all but touch are one index, and it stands at the letter before its first sign. */
+function runsOf(small: readonly Node[]): Node[][] {
+  const runs: Node[][] = [];
+  for (const n of byX(small)) {
+    const run = runs.find((r) => {
+      const last = r.at(-1)!;
+      return Math.abs(last.y - n.y) < 0.03 && Math.abs(last.size - n.size) < 0.05 && n.box.x0 - last.box.x1 < 0.12;
+    });
+    if (run) run.push(n);
+    else runs.push([n]);
+  }
+  return runs;
 }
 
 // MARK: One line
