@@ -1,6 +1,6 @@
 import { isTall } from "./join.ts";
 import { RELATIONS } from "./names.ts";
-import { heightOf, type Face, type Item, type Line, type Node } from "./node.ts";
+import { coverOf, heightOf, middleY, type Face, type Item, type Line, type Node } from "./node.ts";
 
 /** The sizes TeX sets a formula in: on its own line, in a line of text, in an index, and in an index of that. */
 type Style = "display" | "text" | "script" | "smallest";
@@ -18,21 +18,27 @@ function writeRows(rows: readonly Line[]): string {
   const at = rows.map((row) => row.items.find((item) => isRelation(item)));
   const places = at.flatMap((item) => (item?.node ? [item.node.box.x0] : []));
   const isAligned = places.length > 1 && Math.max(...places) - Math.min(...places) < 0.15;
-  const lines = rows.map((row, i) => (isAligned ? writeLine(row, "display", at[i] ?? row.items[0]) : writeLine(row, "display")));
+  const lines = rows.map((row, i) => (isAligned ? writeLine(row, "display", at[i] ?? row.items[0]) : writeLine(row, "display"))).map(startRow);
   const name = isAligned ? "aligned" : "gathered";
   return `\\begin{${name}} ${lines.join(" \\\\ ")} \\end{${name}}`;
 }
+
+/** After a new line, a square bracket would say how far down it is. */
+const startRow = (row: string): string => (row.startsWith("[") ? `{} ${row}` : row);
 
 const isRelation = ({ node }: Item): boolean => node?.kind === "sign" && RELATIONS.has(node.latex);
 
 function writeLine({ items }: Line, style: Style, mark?: Item): string {
   const partners = pairBrackets(items);
   const parts = items.map((item, i) => {
-    const space = i === 0 || item.gap < 0.9 ? "" : item.gap < 1.9 ? "\\quad " : "\\qquad ";
+    const space = i === 0 ? "" : item.gap < 0.9 ? (isSpaced(items[i - 1]!, item) ? "\\ " : "") : item.gap < 1.9 ? "\\quad " : "\\qquad ";
     return `${space}${item === mark ? "& " : ""}${writeItem(item, style, partners.get(i))}`;
   });
   return joinWords(parts);
 }
+
+/** TeX sets no space of its own beside a word such as "where". */
+const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && n.face === undefined);
 
 /** A command that ends in a letter needs a space before the next letter. Elsewhere one space keeps the parts apart. */
 const joinWords = (parts: readonly string[]): string => parts.filter((p) => p !== "").join(" ");
@@ -83,11 +89,25 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
     const other = last === undefined ? undefined : items[last]!.node!;
     const closes = other?.kind === "bracket" && Math.abs(heightOf(other) - heightOf(node)) < 0.3 && (node.side === "close" || (node.side === "either" && other.latex === node.latex));
     if (closes) {
-      partners.set(open.pop()!, "left").set(i, "right");
+      const at = open.pop()!;
+      if (isGrown(node, items.slice(at + 1, i))) partners.set(at, "left").set(i, "right");
     } else if (node.side !== "close") open.push(i);
   });
   return partners;
 }
+
+/** Whether a bracket is as tall as TeX makes it for what it holds. A taller one was asked for by its size. */
+function isGrown(bracket: Node, items: readonly Item[]): boolean {
+  const height = heightOf(bracket) / bracket.size;
+  if (height > 3.2) return true;
+  const axis = middleY(bracket);
+  const nodes = items.flatMap(nodesOf);
+  if (nodes.length === 0) return false;
+  const box = coverOf(nodes);
+  return height < (2 * Math.max(axis - box.y0, box.y1 - axis)) / bracket.size + 0.75;
+}
+
+const nodesOf = ({ node, lower, upper }: Item): Node[] => [...(node ? [node] : []), ...[lower, upper].flatMap((line) => line?.items.flatMap(nodesOf) ?? [])];
 
 function sizeCommand(height: number): string {
   if (height < 1.5) return "\\big";
@@ -114,7 +134,7 @@ function writeFraction({ top, bottom }: Node & { kind: "fraction" }, style: Styl
 const MATRICES: Record<string, string> = { "( )": "pmatrix", "[ ]": "bmatrix", "\\{ \\}": "Bmatrix", "| |": "vmatrix", "\\| \\|": "Vmatrix", "\\{ ": "cases" };
 
 function writeTable({ rows, open, close, bars, rules }: Node & { kind: "table" }): string {
-  const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${row.map((cell) => writeLine(cell, "text")).join(" & ")}`).join(" \\\\ ");
+  const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${startRow(row.map((cell) => writeLine(cell, "text")).join(" & "))}`).join(" \\\\ ");
   if (open === undefined) return `\\substack{${lines}}`;
   const matrix = MATRICES[`${open} ${close ?? ""}`];
   if (matrix && bars.length === 0 && rules.length === 0 && (matrix !== "cases" || rows[0]!.length < 3)) return `\\begin{${matrix}} ${lines} \\end{${matrix}}`;

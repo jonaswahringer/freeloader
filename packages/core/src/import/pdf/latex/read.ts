@@ -1,5 +1,5 @@
 import type { Box } from "../engine.ts";
-import { isTall, joinBraces, joinSigns } from "./join.ts";
+import { fitBrackets, isTall, joinBraces, joinSigns } from "./join.ts";
 import { byX, coverOf, heightOf, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
@@ -10,7 +10,7 @@ import type { Ink } from "./signs.ts";
  */
 export function readFormula({ nodes, rules, bars }: Ink): Line {
   const reader = new Reader(bars);
-  let list = joinSigns(nodes, (own) => reader.readLine(own));
+  let list = joinSigns(fitBrackets(nodes), (own) => reader.readLine(own));
   const waiting = [...rules].sort((a, b) => width(a) - width(b));
   while (waiting.length > 0) {
     const rule = waiting.shift()!;
@@ -56,7 +56,7 @@ class Reader {
 
   #readRoot(rule: Box, nodes: readonly Node[]): Found | undefined {
     const isRoot = (n: Node) => n.kind === "piece" && /[√│┌]/.test(n.piece);
-    const hook = nodes.filter((n) => isRoot(n) && Math.abs(n.box.x1 - rule.x0) < 0.15 && n.box.y0 < rule.y1 + 0.1 && n.box.y1 > rule.y1 + 0.2)[0];
+    const hook = nodes.filter((n) => isRoot(n) && Math.abs(n.box.x1 - rule.x0) < 0.15 && Math.abs(n.box.y0 - rule.y0) < 0.12 && n.box.y1 > rule.y1 + 0.2)[0];
     if (!hook) return undefined;
     // A tall one is put together from pieces.
     const pieces = [hook];
@@ -83,7 +83,7 @@ class Reader {
 
   #readCovered(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
     for (const [side, command] of [["under", "\\overline"], ["over", "\\underline"]] as const) {
-      const body = halfOf(rule, nodes, walls, side);
+      const body = closestTo(rule, nodes, walls, side);
       if (body.length === 0) continue;
       const box = coverOf(body);
       if (Math.abs(box.x0 - rule.x0) > 0.25 || Math.abs(box.x1 - rule.x1) > 0.25) continue;
@@ -149,11 +149,20 @@ export function baseline(nodes: readonly Node[]): number {
 
 // MARK: Halves of a fraction
 
-/**
- * What stands on one side of a line and belongs to it: from the closest sign on, all that
- * hangs together, up to the next longer line. Signs of another row go on past the line's end.
- */
+/** What stands on one side of a fraction line. Signs of another row go on past the line's end. */
 function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
+  const own = closestTo(rule, nodes, walls, side);
+  if (own.length === 0) return [];
+  const y = (rule.y0 + rule.y1) / 2;
+  const line = baseline(own);
+  const isAtNext = (n: Node) => walls.some((w) => Math.abs(w.y0 - rule.y0) < 0.1 && middleX(n) > w.x0 && middleX(n) < w.x1);
+  const goesOn = nodes.some((n) => !own.includes(n) && !isAtNext(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && n.size > largest(own) * 0.85 && (side === "over" ? middleY(n) < y : middleY(n) > y)
+    && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
+  return goesOn ? [] : own;
+}
+
+/** From the closest sign on, all that hangs together over or under a line, up to the next longer line. */
+function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
   const y = (rule.y0 + rule.y1) / 2;
   const distance = ({ box }: { box: Box }) => (side === "over" ? y - box.y1 : box.y0 - y);
   const wall = Math.min(Infinity, ...walls.filter((w) => w.x0 < rule.x1 - 0.1 && w.x1 > rule.x0 + 0.1).map((box) => distance({ box })).filter((d) => d > 0.05));
@@ -169,10 +178,7 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
       if (!own.includes(n) && n.box.y0 < area.y1 + slack && n.box.y1 > area.y0 - slack) own.push(n);
     }
   }
-  const line = baseline(own);
-  const goesOn = nodes.some((n) => !own.includes(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && n.size > largest(own) * 0.85 && isOnSide(n)
-    && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
-  return goesOn ? [] : own;
+  return own;
 }
 
 // MARK: Under and over sums
@@ -195,7 +201,11 @@ function joinLimits(nodes: readonly Node[], readLine: (own: readonly Node[]) => 
         const beside = Math.max(b.x0 - a.x1, a.x0 - b.x1), above = Math.max(b.y0 - a.y1, a.y0 - b.y1);
         if (!found.includes(n) && gap(n) > -0.12 && ((beside < 0.17 && above < 0) || (beside < 0 && above < 0.25))) found.push(n);
       }
-      return found;
+      if (found.length === 0) return found;
+      const off = Math.abs(centreOf(found) - middleX(operator));
+      // The limits of an integral stand at its right, unless they are centred on it.
+      if (isIntegral) return off > 0.35 ? [] : found;
+      return off < 0.1 ? found : (centredOn(operator, small, seeds) ?? found);
     });
     const [under, over] = own as [Node[], Node[]];
     if (under.length + over.length === 0) continue;
@@ -203,6 +213,30 @@ function joinLimits(nodes: readonly Node[], readLine: (own: readonly Node[]) => 
     list = [...without(list, from), { ...operator, box: coverOf(from), ...(under.length > 0 ? { under: readLine(under) } : {}), ...(over.length > 0 ? { over: readLine(over) } : {}) }];
   }
   return list;
+}
+
+const centreOf = (nodes: readonly Node[]): number => middleX({ box: coverOf(nodes), y: 0, size: 0 });
+
+/**
+ * The run of small signs around the first ones that is centred on the operator. Next to it can
+ * stand the limits of the next sum, so it ends where the spaces are widest.
+ */
+function centredOn(operator: Node, small: readonly Node[], seeds: readonly Node[]): Node[] | undefined {
+  const band = coverOf(seeds);
+  const list = byX(small.filter((n) => middleY(n) > band.y0 - 0.15 && middleY(n) < band.y1 + 0.15));
+  const places = seeds.map((n) => list.indexOf(n));
+  const spaceBefore = (i: number) => (i <= 0 || i >= list.length ? Infinity : list[i]!.box.x0 - Math.max(...list.slice(0, i).map((n) => n.box.x1)));
+  let best: { run: Node[]; space: number } | undefined;
+  for (let from = Math.min(...places); from >= 0; from--) {
+    for (let to = Math.max(...places) + 1; to <= list.length; to++) {
+      const run = list.slice(from, to);
+      const space = Math.min(0.5, spaceBefore(from), spaceBefore(to));
+      if (Math.abs(centreOf(run) - middleX(operator)) < 0.1 && space > (best?.space ?? -Infinity)) best = { run, space };
+      if (spaceBefore(to) > 0.5) break;
+    }
+    if (spaceBefore(from) > 0.5) break;
+  }
+  return best?.run;
 }
 
 // MARK: Rows
@@ -215,9 +249,11 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   const rows: { y: number; nodes: Node[] }[] = [];
   // Brackets and fractions can be a little off, so letters set the rows.
   const isSure = (n: Node) => n.kind === "sign" || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
+  // There is no type smaller than the smallest, so there an index is as large as its letter.
+  const reach = (n: Node) => (isSure(n) && size > 0.6 ? 0.3 : 0.6);
   for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || a.y - b.y)) {
     const row = rows.map((r) => ({ r, off: Math.abs(r.y - n.y) })).sort((a, b) => a.off - b.off)[0];
-    if (row && row.off < (isSure(n) ? 0.3 : 0.6) * size) row.r.nodes.push(n);
+    if (row && row.off < reach(n) * size) row.r.nodes.push(n);
     else rows.push({ y: n.y, nodes: [n] });
   }
   if (rows.length < 2) return [[...nodes]];
@@ -258,8 +294,9 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     // Closer to the next sign than to the last one, it belongs in front of that.
     const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
     const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.1 : middleY(n) < y - 0.25));
-    const { raised, lowered } = splitScripts(small, isRaised);
-    const scripts = { ...(lowered.length > 0 ? { lower: readLine(lowered) } : {}), ...(raised.length > 0 ? { upper: readLine(raised) } : {}) };
+    const { raised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
+    const readScript = (own: readonly Node[]) => ofIndexSize(readLine(own), size);
+    const scripts = { ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) };
     if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...scripts });
     else items[items.length - 1] = { ...before, ...scripts };
     end = Math.max(end, box.x1);
@@ -267,8 +304,11 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
   return { items, size };
 }
 
-/** The smallest signs go where the index goes that they stand at. */
-function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean): { raised: Node[]; lowered: Node[] } {
+/** An index of nothing but an index of its own, as in x^{{}'}, has only signs of the smallest size. */
+const ofIndexSize = (line: Line, size: number): Line => (line.size < 0.6 * size ? { size: 0.7 * size, items: [{ gap: 0, upper: line }] } : line);
+
+/** The smallest signs go where the index goes that they stand at. Above `top` nothing belongs to a lowered one. */
+function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean, top: number): { raised: Node[]; lowered: Node[] } {
   const size = largest(small);
   const raised: Node[] = [], lowered: Node[] = [];
   const direct = small.filter((n) => n.size > size * 0.85);
@@ -276,7 +316,7 @@ function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean): {
   for (const n of small.filter((s) => !direct.includes(s))) {
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.2) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
     const base = direct.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-    (raised.includes(base) ? raised : lowered).push(n);
+    (raised.includes(base) || n.y < top ? raised : lowered).push(n);
   }
   return { raised, lowered };
 }

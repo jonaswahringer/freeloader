@@ -1,5 +1,5 @@
 import { ACCENTS, FUNCTIONS } from "./names.ts";
-import { byX, coverOf, heightOf, middleX, middleY, without, type Line, type Node } from "./node.ts";
+import { byX, coverOf, heightOf, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
 
 type ReadLine = (nodes: readonly Node[]) => Line;
 
@@ -10,6 +10,29 @@ export function joinSigns(nodes: readonly Node[], readLine: ReadLine): Node[] {
 
 const isPiece = (node: Node, piece: string): boolean => node.kind === "piece" && node.piece === piece;
 const isSign = (node: Node, latex: string): boolean => node.kind === "sign" && node.latex === latex;
+
+// MARK: Brackets in an index
+
+/** Brackets that grow come in the sizes of the text, also in an index. What they hold says which line they are on. */
+export function fitBrackets(nodes: readonly Node[]): Node[] {
+  const list = [...nodes];
+  for (const open of nodes) {
+    if (open.kind !== "bracket" || open.side === "close") continue;
+    const at = list.indexOf(open);
+    const close = byX(list.filter((n) => n.kind === "bracket" && n.box.x0 > open.box.x1 && (open.side === "open" ? n.side === "close" : n.latex === open.latex) && Math.abs(middleY(n) - middleY(open)) < 0.02 && Math.abs(heightOf(n) - heightOf(open)) < 0.05))[0];
+    if (!close || at < 0) continue;
+    const inside = list.filter((n) => middleX(n) > open.box.x0 && middleX(n) < close.box.x1 && n !== open && n !== close && middleY(n) > open.box.y0 && middleY(n) < open.box.y1);
+    if (inside.length === 0) continue;
+    const main = inside.reduce((a, b) => (b.size > a.size ? b : a));
+    if (main.size > 0.85 * open.size) continue;
+    const y = mostAgreed(inside.filter((n) => n.size > main.size * 0.85).map((n) => n.y), 0.02);
+    // An index beside a bracket is above or below its middle.
+    if (Math.abs(y - 0.25 * main.size - middleY(open)) > 0.2 * open.size) continue;
+    list[at] = { ...open, y, size: main.size };
+    list[list.indexOf(close)] = { ...close, y, size: main.size };
+  }
+  return list;
+}
 
 // MARK: Arrows and strokes
 
@@ -107,7 +130,9 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const [x0, x1] = [accent.box.x0 - 0.12, accent.box.x1 + 0.12];
     const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < 0.35 && n.size > accent.size * 0.6);
     const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.56 * accent.size;
-    const inside = isWide ? under.filter((n) => middleX(n) > x0 && middleX(n) < x1) : [];
+    const covered = isWide ? under.filter((n) => middleX(n) > x0 && middleX(n) < x1) : [];
+    // An index that goes on past the accent is not under it.
+    const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !under.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.
     const closest = under.filter((n) => n.box.x0 < middleX(accent) + 0.1 && n.box.x1 > middleX(accent) - 0.3).sort((a, b) => Math.abs(middleX(a) + 0.05 - middleX(accent)) - Math.abs(middleX(b) + 0.05 - middleX(accent)))[0];
     const body = inside.length > 1 ? inside : closest ? [closest] : [];
