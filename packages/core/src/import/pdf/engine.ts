@@ -25,7 +25,24 @@ export interface PdfDocument {
    * for pages that have some.
    */
   drawing(index: number): Promise<string>;
+  /**
+   * What the fonts call the letters of a page, in any order. Only formulas are read with this.
+   * An adapter that can't tell leaves it out, and formulas are then pictures and nothing else.
+   */
+  signs?(index: number): Promise<readonly PdfSign[]>;
   close(): void;
+}
+
+/** A letter as its font knows it, at the point on the baseline it is set at. */
+export interface PdfSign {
+  readonly x: number;
+  readonly baseline: number;
+  /** The character, as far as the engine knows it. Two letters can be set at one point, such as the parts of "≠". */
+  readonly text: string;
+  /** Without the prefix of a font that was cut down to the letters used. */
+  readonly font: string;
+  /** Such as "alpha" or "parenleftbigg". See `glyphNames`. */
+  readonly name?: string | undefined;
 }
 
 export interface PdfPage {

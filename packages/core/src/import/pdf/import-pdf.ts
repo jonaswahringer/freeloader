@@ -8,9 +8,10 @@ import { IMPORTER_VERSION } from "../version.ts";
 import { buildChapters, tierOf, type Flow } from "./chapters.ts";
 import type { Element, TextLine } from "./elements.ts";
 import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
+import type { PrintedFormula } from "./latex/printed.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
 import { linkNotes, takeCited } from "./notes.ts";
-import { cutPictures } from "./pictures.ts";
+import { cutPictures, type PictureWatch } from "./pictures.ts";
 import { readColumn } from "./read-column.ts";
 import { stitch } from "./stitch.ts";
 import { Hyphenation, joinLines, pieceText, toRichText, type RichOptions } from "./text.ts";
@@ -21,6 +22,8 @@ export interface PdfOptions {
   name?: string;
   /** Called after each step, for a progress bar. A page is read first, and later its pictures. */
   onProgress?: (done: number, total: number) => void;
+  /** Called with the ink of each formula that has a line of its own, if the engine knows the letters by name. */
+  onFormula?: (formula: PrintedFormula) => void;
 }
 
 export async function importPdf(bytes: Uint8Array, engine: PdfEngine, options: PdfOptions = {}): Promise<Book> {
@@ -52,7 +55,10 @@ async function read(document: PdfDocument, hash: string, options: PdfOptions): P
   if (letters < pages.length * 10) throw new ImportError("no-text", "This PDF has no text, only pictures of pages. It needs text recognition (OCR) first.");
 
   const source = { format: "pdf" as const, name: options.name, contentHash: hash };
-  return finishBook(await structure(pages, document, source, (page) => options.onProgress?.(pages.length + page, pages.length * 2)));
+  return finishBook(await structure(pages, document, source, {
+    onPage: (page) => options.onProgress?.(pages.length + page, pages.length * 2),
+    onFormula: options.onFormula,
+  }));
 }
 
 /** An engine opens a damaged file as far as it can, and may only fail at one of its pages. */
@@ -65,14 +71,14 @@ async function readPage(document: PdfDocument, index: number): Promise<PdfPage> 
 }
 
 /** From printed pages to a book: rows, elements, joined elements, chapters. */
-async function structure(pages: readonly PdfPage[], document: PdfDocument, source: BookDraft["source"], onPage: (page: number) => void): Promise<BookDraft> {
+async function structure(pages: readonly PdfPage[], document: PdfDocument, source: BookDraft["source"], watch: PictureWatch): Promise<BookDraft> {
   const layout = layOut(pages);
   const hyphenation = new Hyphenation(pages.flatMap((p) => p.lines.map((l) => l.runs.map((r) => r.text).join(""))));
   const text = (lines: readonly TextLine[], options?: RichOptions) => toRichText(joinLines(lines, hyphenation), options);
   const diagnostics: Diagnostic[] = [];
   const titlePage = takeTitlePage(layout);
   const columns = layout.columns.map((column) => ({ column, zones: findZones(column, layout.metrics) }));
-  const pictures = await cutPictures(columns, layout.metrics, document, onPage);
+  const pictures = await cutPictures(columns, layout.metrics, document, watch);
 
   const elements: Element[] = [];
   const notes: Element[] = [];

@@ -1,5 +1,6 @@
 import { ImportError, type PdfDocument, type PdfEngine, type PdfPage } from "@freeloader/core";
 import * as mupdf from "mupdf";
+import { FontNames, readSigns } from "./signs.ts";
 import { PageBuilder } from "./page-builder.ts";
 
 /**
@@ -23,12 +24,14 @@ export const mupdfEngine: PdfEngine = {
       document.destroy();
       throw new ImportError("unreadable", "This PDF has no pages, or is damaged.");
     }
+    const fonts = new FontNames(document);
     return {
       pageCount,
       title: metadata(document, "info:Title"),
       author: metadata(document, "info:Author"),
       page: async (index) => readPage(document, index),
       drawing: async (index) => drawPage(document, index),
+      signs: async (index) => readSigns(document, index, fonts),
       close: () => document.destroy(),
     } satisfies PdfDocument;
   },

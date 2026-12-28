@@ -1,0 +1,362 @@
+import type { Box, PrintedFormula } from "@freeloader/core";
+import { readPrinted, type Printed } from "./printed.ts";
+import { BIG_OPERATOR, DELIMITER, NOT, middleX, middleY, type Sign } from "./sign.ts";
+import { typeset, type Typeset, type TypesetSign } from "./typeset.ts";
+
+/**
+ * Decides whether LaTeX says what is printed, by typesetting it again: the same signs in the
+ * same styles, each at its height and in its size, in the same order, with the same lines.
+ * Returns what is wrong, or undefined when the LaTeX is proven. Distances from left to right
+ * aren't compared, as every font has its own widths, nor are those between the rows of a table.
+ */
+export function faultIn(latex: string, formula: PrintedFormula): string | undefined {
+  const banned = BANNED.exec(latex);
+  if (banned) return `not structure: ${banned[0]}`;
+  if (/\\begin\{array\}\{\|?[lcr]\|?\}(?:(?!\\end\{array\})[^])*\\hline/.test(latex)) return "a fraction written as a table";
+  const printed = readPrinted(formula);
+  if (printed.unknown) return printed.unknown;
+  const set = typeset(latex);
+  if (!set) return "not valid LaTeX";
+  return compare(printed, set);
+}
+
+/** Commands that put a sign somewhere without saying what it means there. With them any place could be copied. */
+const BANNED = /\\(?:raise|lower|raisebox|moveleft|moveright|kern|mkern|hskip|mskip|hspace|vspace|mspace|rlap|llap|clap|math[rlc]lap|smash|v?phantom|hphantom|Space|rule|Rule|strut|mathstrut|char|unicode|class|style|cssId|href|color|bbox|scriptstyle|scriptscriptstyle|tiny|scriptsize|small|large|Large|LARGE|huge|Huge|above|overwithdelims|abovewithdelims|atopwithdelims|genfrac|vcenter|hbox|vbox|mbox|def|newcommand|let|require|hfill|hfil|skew|sideset|\\\s*\[)(?![A-Za-z])/;
+
+/**
+ * How far a sign may stand above or below its place next to its neighbours, in em. A raised sign
+ * stands 0.36 or more above the line, a lowered one 0.15 below.
+ */
+const HEIGHT = 0.21;
+/** The same within the whole formula: how deep the half of a fraction hangs depends on the font. */
+const DRIFT = 0.5;
+/** How much larger or smaller. Small type is 0.7 of the text, and the smallest 0.7 of that. */
+const SIZE = Math.log(1.22);
+
+interface Pair { readonly a: Sign; readonly b: TypesetSign }
+
+/** An attempt to match a row: how far each row of the tables inside was moved, and what that left over. */
+interface Try {
+  readonly pairs: Pair[];
+  readonly missing: TypesetSign[];
+  readonly shifts: ReadonlyMap<string, number>;
+}
+
+export function compare(printed: Printed, set: Typeset): string | undefined {
+  const [a, b] = [printed.signs, set.signs];
+  const [bagA, bagB] = [bagOf(a), bagOf(b)];
+  if (bagA !== bagB) return `other signs: ${difference(a, b)}`;
+  if (a.length === 0) return "empty";
+  const pairs = new Map<number | undefined, Pair[]>();
+  const rows = byRows(a, b);
+  for (const [row, [own, typesetRow]] of rows) {
+    const found = matchRow(own, typesetRow);
+    if (typeof found === "string") return found;
+    pairs.set(row, found);
+    const fault = orderFault(found, printed.bars, set.bars);
+    if (fault) return fault;
+  }
+  if (rows.size > 1) {
+    const heights = [...rows.values()].map(([own]) => mainHeight(own));
+    if (heights.some((h, i) => i > 0 && h - heights[i - 1]! < 0.7)) return "rows that aren't rows";
+  }
+  if (printed.bars.length !== set.bars.length) return `${printed.bars.length} upright lines typeset as ${set.bars.length}`;
+  // A line is compared with its own row: the rows around it can be shifted to the side.
+  const all = [...pairs.values()].flat();
+  return ruleFault(printed.rules, set.rules.map((rule) => ({ ...rule, beside: pairs.get(rule.rows[0]?.row) ?? all })));
+}
+
+const keyOf = (s: Sign): string => `${s.char}${s.style ? ` ${s.style}` : ""}`;
+/** Which row of which table inside a sign stands in. */
+const rowKey = ({ rows }: Pick<TypesetSign, "rows">): string => JSON.stringify(rows);
+const PLAIN = "[]";
+const bagOf = (signs: readonly Sign[]): string => signs.map(keyOf).sort().join("\n");
+
+function difference(a: readonly Sign[], b: readonly Sign[]): string {
+  const count = new Map<string, number>();
+  for (const s of a) count.set(keyOf(s), (count.get(keyOf(s)) ?? 0) + 1);
+  for (const s of b) count.set(keyOf(s), (count.get(keyOf(s)) ?? 0) - 1);
+  const list = (sign: number) => [...count].filter(([, n]) => n * sign > 0).map(([key, n]) => (Math.abs(n) > 1 ? `${key} (${Math.abs(n)})` : key)).slice(0, 6).join(", ");
+  return `missing ${list(1) || "none"}; extra ${list(-1) || "none"}`;
+}
+
+function grouped<T>(list: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of list) {
+    const k = key(item);
+    const group = groups.get(k);
+    if (group) group.push(item);
+    else groups.set(k, [item]);
+  }
+  return groups;
+}
+
+// MARK: Rows
+
+/**
+ * When the whole formula is a table, each of its rows is compared on its own. All that stands in one
+ * row is above all that stands in the next, so of equal signs the upper ones belong to the upper row.
+ */
+function byRows(a: readonly Sign[], b: readonly TypesetSign[]): Map<number | undefined, [Sign[], TypesetSign[]]> {
+  const outer = b[0]!.rows[0]?.table;
+  if (outer === undefined || !b.every((s) => s.rows[0]?.table === outer)) return new Map([[undefined, [[...a], [...b]]]]);
+  const rows = new Map<number | undefined, [Sign[], TypesetSign[]]>();
+  for (const n of [...new Set(b.map((s) => s.rows[0]!.row))].sort((p, q) => p - q)) rows.set(n, [[], []]);
+  const own = grouped(a, keyOf);
+  for (const [key, list] of grouped(b, keyOf)) {
+    const above = [...own.get(key)!].sort((p, q) => middleY(p) - middleY(q));
+    [...list].sort((p, q) => p.rows[0]!.row - q.rows[0]!.row).forEach((sign, i) => {
+      const row = rows.get(sign.rows[0]!.row)!;
+      row[0].push(above[i]!);
+      row[1].push({ ...sign, rows: sign.rows.slice(1) });
+    });
+  }
+  return rows;
+}
+
+/** The baseline most of the largest signs share. */
+function mainHeight(signs: readonly Sign[]): number {
+  const large = signs.filter((s) => s.size > 0.9 && !isLoose(s));
+  const heights = (large.length > 0 ? large : signs).map((s) => s.y);
+  return mode(heights, 0.05);
+}
+
+/** The value with the most others close to it. */
+function mode(values: readonly number[], reach: number): number {
+  let best = values[0]!, most = 0;
+  for (const value of values) {
+    const near = values.filter((v) => Math.abs(v - value) <= reach);
+    if (near.length > most) [best, most] = [near.reduce((x, y) => x + y, 0) / near.length, near.length];
+  }
+  return best;
+}
+
+/** Large signs hang from the baseline in some fonts and stand on it in others, so their middle counts. */
+function isLoose(s: Sign): boolean {
+  return BIG_OPERATOR.test(s.char) || DELIMITER.test(s.char) || s.char === "⏞" || s.char === "⏟";
+}
+
+/** Accents stand as high as their font wants them to. */
+const ACCENT = /^[~^¯˙¨ˇ˘´`˚⃗⃛]$/u;
+
+// MARK: One row
+
+/**
+ * Finds for every typeset sign the printed one. Rows of tables inside may be spaced differently,
+ * so a few spacings are tried, and then each row may move as a whole.
+ */
+function matchRow(a: readonly Sign[], b: readonly TypesetSign[]): Pair[] | string {
+  const own = grouped(a, keyOf);
+  const groups = grouped(b, rowKey);
+  const plain = b.filter((s) => s.rows.length === 0 && !isLoose(s));
+  const seen = plain.length > 0 ? plain : b;
+  const votes = seen.flatMap((s) => (own.get(keyOf(s)) ?? []).filter((p) => isClose(p.size, s.size)).map((p) => p.y - s.y));
+  if (votes.length === 0) return "all signs in another size";
+  const tables = b.some((s) => s.rows.length > 0);
+  const heights = tables ? tableHeights(groups) : new Map<string, number>();
+  let best: Try | undefined;
+  search: for (const base of [mode(votes, 0.06), ...candidates(votes)]) {
+    for (const spacing of tables ? [1, 0.9, 0.8, 0.7, 0.6, 1.1, 1.25, 1.4, 1.6, 1.8] : [1]) {
+      const shifts = new Map([...groups.keys()].map((key) => [key, base + (heights.get(key) ?? 0) * (spacing - 1)]));
+      const tried = assign(own, b, shifts);
+      if (!best || tried.missing.length < best.missing.length) best = tried;
+      if (best.missing.length === 0) break search;
+    }
+  }
+  if (tables) best = settleRows(own, b, groups, best!);
+  if (best!.missing.length > 0) return `${best!.missing.length} of ${a.length} signs elsewhere: ${best!.missing.slice(0, 5).map(keyOf).join(", ")}`;
+  return (tables ? tableFault(best!, groups) : undefined) ?? best!.pairs;
+}
+
+/** Moves one row of a table at a time to where more of its signs are printed. */
+function settleRows(own: ReadonlyMap<string, Sign[]>, b: readonly TypesetSign[], groups: ReadonlyMap<string, TypesetSign[]>, start: Try): Try {
+  let best = start;
+  for (let round = 0; round < 4 && best.missing.length > 0; round++) {
+    const before = best.missing.length;
+    for (const [key, signs] of groups) {
+      if (!best.missing.some((s) => rowKey(s) === key)) continue;
+      const votes = signs.flatMap((s) => (own.get(keyOf(s)) ?? []).map((p) => p.y - s.y)).filter((v) => Math.abs(v - best.shifts.get(key)!) < 2);
+      for (const shift of candidates(votes)) {
+        const tried = assign(own, b, new Map([...best.shifts, [key, shift]]));
+        if (tried.missing.length < best.missing.length) best = tried;
+      }
+    }
+    if (best.missing.length === before) break;
+  }
+  return best;
+}
+
+function candidates(votes: readonly number[]): number[] {
+  const bins = grouped(votes, (v) => String(Math.round(v / 0.1)));
+  return [...bins.values()].sort((p, q) => q.length - p.length).slice(0, 8).map((bin) => bin.reduce((x, y) => x + y, 0) / bin.length);
+}
+
+/** How far each row of a table inside is from the middle of its table. */
+function tableHeights(groups: ReadonlyMap<string, TypesetSign[]>): Map<string, number> {
+  const rows = [...groups].filter(([key]) => key !== PLAIN).map(([key, signs]) => ({ key, table: signs[0]!.rows.at(-1)!.table, y: mainHeight(signs) }));
+  return new Map(rows.map(({ key, table, y }) => {
+    const same = rows.filter((r) => r.table === table).map((r) => r.y);
+    return [key, y - (Math.min(...same) + Math.max(...same)) / 2];
+  }));
+}
+
+const isClose = (a: number, b: number): boolean => Math.abs(Math.log(a / b)) < SIZE;
+
+/**
+ * Gives equal signs to each other from left to right, and changes two of them over when that brings
+ * their heights closer: the same letter can stand in both halves of a fraction.
+ */
+function assign(own: ReadonlyMap<string, Sign[]>, b: readonly TypesetSign[], shifts: ReadonlyMap<string, number>): Try {
+  const pairs: Pair[] = [];
+  const missing: TypesetSign[] = [];
+  const byX = <S extends Sign>(list: readonly S[]) => [...list].sort((p, q) => middleX(p) - middleX(q));
+  for (const [key, list] of grouped(b, keyOf)) {
+    const printed = byX(own.get(key)!);
+    const set = byX(list);
+    const cost = (i: number, j: number) => costOf(printed[i]!, set[j]!, shifts.get(rowKey(set[j]!))!) + 0.04 * (i - j) ** 2;
+    const partner = set.map((_, j) => j);
+    for (let more = set.length > 1; more; ) {
+      more = false;
+      for (let j = 0; j < set.length; j++) for (let k = j + 1; k < set.length; k++) {
+        const [p, q] = [partner[j]!, partner[k]!];
+        if (cost(q, j) + cost(p, k) >= cost(p, j) + cost(q, k) - 1e-9) continue;
+        [partner[j], partner[k]] = [q, p];
+        more = true;
+      }
+    }
+    set.forEach((s, j) => {
+      const a = printed[partner[j]!]!;
+      if (fits(a, s, shifts.get(rowKey(s))!)) pairs.push({ a, b: s });
+      else missing.push(s);
+    });
+  }
+  return { pairs, missing, shifts };
+}
+
+function costOf(a: Sign, b: Sign, shift: number): number {
+  if (!fits(a, b, shift)) return 10;
+  return isLoose(b) || a.isPart || b.isPart ? 0.1 * (middleY(a) - middleY(b) - shift) ** 2 : (a.y - b.y - shift) ** 2;
+}
+
+function fits(a: Sign, b: Sign, shift: number): boolean {
+  if (a.isPart || b.isPart) return Math.abs(middleY(a) - middleY(b) - shift) < 0.75;
+  if (isLoose(b)) {
+    const [ha, hb] = [a.box.y1 - a.box.y0, b.box.y1 - b.box.y0];
+    // The place of a bracket is as rough as its height, which fonts have in steps.
+    return Math.abs(middleY(a) - middleY(b) - shift) < Math.max(0.3, 0.15 * hb) && ha < hb * 1.9 + 0.3 && hb < ha * 1.9 + 0.3;
+  }
+  if (ACCENT.test(b.char)) return Math.abs(middleY(a) - middleY(b) - shift) < 0.45;
+  return Math.abs(a.y - b.y - shift) < DRIFT && isClose(a.size, b.size);
+}
+
+/** The rows of a table inside have to be rows: one below the other, around the line the table stands on. */
+function tableFault({ shifts }: Try, groups: ReadonlyMap<string, TypesetSign[]>): string | undefined {
+  const rows = [...groups].map(([key, signs]) => ({ parent: rowKey({ rows: signs[0]!.rows.slice(0, -1) }), ...signs[0]!.rows.at(-1), y: mainHeight(signs) + shifts.get(key)!, moved: shifts.get(key)!, size: Math.max(...signs.map((s) => s.size)) }));
+  for (const [, table] of grouped(rows.filter((r) => r.table !== undefined), (r) => String(r.table))) {
+    table.sort((p, q) => p.row! - q.row!);
+    if (table.some((r, i) => i > 0 && r.y - table[i - 1]!.y < 0.7 * r.size)) return "rows that aren't rows";
+    const base = shifts.get(table[0]!.parent);
+    if (base !== undefined && Math.abs((table[0]!.moved + table.at(-1)!.moved) / 2 - base) > 0.7) return "a table beside its line";
+  }
+  return undefined;
+}
+
+// MARK: Order and lines
+
+/** What stands side by side on the page has to stand in the same order, and what stands over or under a sum has to stay there. */
+function orderFault(pairs: readonly Pair[], printedBars: readonly Box[], setBars: readonly Box[]): string | undefined {
+  const bars: Pair[] = printedBars.length !== setBars.length ? [] : sortedBars(printedBars).map((box, i) => ({ a: barSign(box), b: { ...barSign(sortedBars(setBars)[i]!), rows: [] } }));
+  const all = [...pairs, ...bars];
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const [p, q] = [all[i]!, all[j]!];
+    if (sideBySide(p.a, q.a)) {
+      const [da, db] = [middleX(q.a) - middleX(p.a), middleX(q.b) - middleX(p.b)];
+      // An accent and its letter, or a stroke and what it crosses, share their place.
+      if (Math.abs(da) > 0.12 && da * db < 0 && Math.abs(db) > 0.05) return `other order: ${keyOf(p.b)}, ${keyOf(q.b)}`;
+      const isWord = [p, q].every(({ b }) => /^[A-Za-z]$/.test(b.char) && b.style !== "italic" && b.style !== "bold italic");
+      if (isWord && da > 0 !== da < 0) {
+        const [left, right] = da > 0 ? [p, q] : [q, p];
+        const [ga, gb] = [right.a.box.x0 - left.a.box.x1, right.b.box.x0 - left.b.box.x1];
+        if (ga > 0.25 && ga < 0.6 && gb < 0.12 && Math.abs(left.a.y - right.a.y) < 0.02) return `lost space: ${left.b.char} ${right.b.char}`;
+      }
+    }
+    if (gapBetween(p.a, q.a) < 0.4 && !keepTheirHeights(p, q)) return `other heights: ${keyOf(p.b)}, ${keyOf(q.b)}`;
+    for (const [op, small] of [[p, q], [q, p]] as const) {
+      if (!BIG_OPERATOR.test(op.b.char) || small.b.size > 0.9 * op.b.size) continue;
+      if (isStacked(op.a, small.a) && small.b.box.x0 > op.b.box.x1 + 0.02) return `${keyOf(small.b)} beside ${op.b.char} and not over or under it`;
+      if (isStacked(op.b, small.b) && small.a.box.x0 > op.a.box.x1 + 0.1) return `${keyOf(small.b)} over or under ${op.b.char} and not beside it`;
+    }
+  }
+  return undefined;
+}
+
+/** Whether two neighbours stand to each other as on the page. */
+function keepTheirHeights(p: Pair, q: Pair): boolean {
+  // Two of a size at two heights are a half of a fraction and what stands beside it. The line between the halves tells them apart.
+  if (isStrict(p) && isStrict(q) && Math.abs(p.a.size - q.a.size) < 0.05 && Math.abs(p.a.y - q.a.y) > 0.3 && Math.abs(p.b.y - q.b.y) > 0.3) return true;
+  if (isStrict(p) && isStrict(q)) return Math.max(p.a.box.y0, q.a.box.y0) - Math.min(p.a.box.y1, q.a.box.y1) > 0.15 || Math.abs(p.a.y - q.a.y - p.b.y + q.b.y) <= HEIGHT;
+  // What is raised or lowered beside a bracket stands above or below its middle.
+  const [tall, small] = isStrict(q) ? [p, q] : [q, p];
+  if (!isStrict(small) || !DELIMITER.test(tall.b.char) || small.b.size > 0.85 * tall.b.size) return true;
+  const [ha, hb] = [middleY(small.a) - middleY(tall.a), middleY(small.b) - middleY(tall.b)];
+  return ha * hb > 0 || Math.min(Math.abs(ha), Math.abs(hb)) < 0.12;
+}
+
+const isStrict = ({ a, b }: Pair): boolean => !isLoose(b) && !ACCENT.test(b.char) && !a.isPart && !b.isPart && b.char !== "bar" && b.char !== NOT;
+const gapBetween = (a: Sign, b: Sign): number => Math.max(a.box.x0, b.box.x0) - Math.min(a.box.x1, b.box.x1);
+
+const sortedBars = (bars: readonly Box[]): Box[] => [...bars].sort((p, q) => p.x0 - q.x0);
+const barSign = (box: Box): Sign => ({ char: "bar", style: "", x: box.x0, y: box.y1, size: 1, box });
+
+function sideBySide(a: Sign, b: Sign): boolean {
+  const shared = Math.min(a.box.y1, b.box.y1) - Math.max(a.box.y0, b.box.y0);
+  if (shared > 0.3 * Math.min(a.box.y1 - a.box.y0, b.box.y1 - b.box.y0) && shared > 0) return true;
+  return !isLoose(a) && !isLoose(b) && Math.abs(a.y - b.y) < 0.05 && Math.abs(a.size - b.size) < 0.05;
+}
+
+function isStacked(op: Sign, small: Sign): boolean {
+  const x = middleX(small);
+  return x > op.box.x0 && x < op.box.x1 && (small.box.y0 > op.box.y1 - 0.05 || small.box.y1 < op.box.y0 + 0.05) && small.box.y0 < op.box.y1 + 0.9 && small.box.y1 > op.box.y0 - 0.9;
+}
+
+type TypesetLine = Box & { readonly beside: readonly Pair[] };
+
+/** Each line has to stand between the same signs: a fraction line under one half and over the other. */
+function ruleFault(a: readonly Box[], b: readonly TypesetLine[]): string | undefined {
+  if (a.length !== b.length) return `${a.length} lines typeset as ${b.length}`;
+  const free = [...b];
+  for (const rule of [...a].sort((p, q) => width(p) - width(q))) {
+    const faults = free.map((other) => ({ other, faults: lineFaults(rule, other) })).sort((p, q) => p.faults.length - q.faults.length);
+    if (faults[0]!.faults.length > 0) return `a line between other signs: ${faults[0]!.faults.slice(0, 3).join(", ")}`;
+    free.splice(free.indexOf(faults[0]!.other), 1);
+  }
+  return undefined;
+}
+
+function lineFaults(rule: Box, other: TypesetLine): string[] {
+  const sides = other.beside.map(({ a, b }) => ({ sign: keyOf(b), a: sideOf(a, rule), b: sideOf(b, other) }));
+  if (!sides.some((s) => s.a === "above" || s.a === "below")) return ["nothing over or under it"];
+  return sides.filter((s) => !agrees(s.a, s.b)).map((s) => `${s.sign} ${s.a} not ${s.b}`);
+}
+
+const width = (box: Box): number => box.x1 - box.x0;
+type Side = "above" | "below" | "beside" | "unclear";
+
+function sideOf(sign: Sign, rule: Box): Side {
+  const x = middleX(sign);
+  if (sign.box.x1 < rule.x0 - 0.02 || sign.box.x0 > rule.x1 + 0.02) return near(sign, rule) ? "beside" : "unclear";
+  if (x < rule.x0 + 0.05 || x > rule.x1 - 0.05) return "unclear";
+  if (!near(sign, rule)) return "unclear";
+  const y = (rule.y0 + rule.y1) / 2;
+  if (sign.box.y1 < y + 0.05) return "above";
+  if (sign.box.y0 > y - 0.05) return "below";
+  return "unclear";
+}
+
+function near(sign: Sign, rule: Box): boolean {
+  return sign.box.y1 > rule.y0 - 0.75 && sign.box.y0 < rule.y1 + 0.75;
+}
+
+function agrees(a: Side, b: Side): boolean {
+  return a === b || a === "unclear" || b === "unclear";
+}

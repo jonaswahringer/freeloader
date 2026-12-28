@@ -1,5 +1,6 @@
 import { Drawing, Outlines, union, type Mark } from "./drawing.ts";
-import type { Box, PdfDocument } from "./engine.ts";
+import type { Box, PdfDocument, PdfSign } from "./engine.ts";
+import type { PrintedFormula, Sign } from "./latex/printed.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 import { equationLabel, LIST_MARKER, type Zone } from "./zones.ts";
 
@@ -18,20 +19,28 @@ export interface PictureCount {
   formulasUnsure: number;
 }
 
+export interface PictureWatch {
+  /** Called before each page. */
+  onPage(page: number): void;
+  /** Called with each formula that was cut out. */
+  onFormula?: ((formula: PrintedFormula) => void) | undefined;
+}
+
 /**
  * Cuts the figures and the formulas with lines of their own out of the pages,
  * and gives them to the zones they are printed in. What belongs to one is decided here from
  * the ink itself; the letters and lines are copied as they are in the file.
  */
-export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metrics, document: PdfDocument, onPage: (page: number) => void): Promise<PictureCount> {
+export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metrics, document: PdfDocument, watch: PictureWatch): Promise<PictureCount> {
   const count: PictureCount = { figuresMissing: 0, formulasMissing: 0, formulasUnsure: 0 };
   const outlines = new Outlines();
   let ids = 0;
   for (const page of new Set(columns.map((c) => c.column.page))) {
     const own = columns.filter((c) => c.column.page === page && mayHavePictures(c));
-    onPage(page);
+    watch.onPage(page);
     if (own.length === 0) continue;
     const drawing = new Drawing(await document.drawing(page - 1), outlines);
+    const cut: ReadonlySet<Mark>[] = [];
     for (const zoned of own) {
       const ink = new ColumnInk(zoned, drawing, metrics);
       count.figuresMissing += cutFigures(zoned, ink, drawing, metrics);
@@ -42,10 +51,46 @@ export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metr
         if (formula.isUnsure(ink.free)) count.formulasUnsure++;
         const zone: Zone = { type: "equation", id: ids++, label, picture: drawing.cut(marks, metrics.bodySize) };
         for (const row of new Set([...(label ? [label] : []), ...ink.rowsOf(marks)])) ink.claim(row, zone);
+        cut.push(marks);
       }
+    }
+    if (watch.onFormula && document.signs && cut.length > 0) {
+      const signs = new SignFinder(await document.signs(page - 1));
+      for (const marks of cut) watch.onFormula(printed(page, marks, signs));
     }
   }
   return count;
+}
+
+function printed(page: number, marks: ReadonlySet<Mark>, signs: SignFinder): PrintedFormula {
+  const all = [...marks];
+  return {
+    page,
+    box: extent(all),
+    signs: all.filter((m) => m.kind === "glyph").map((m) => signs.name(m)),
+    shapes: all.filter((m) => m.kind !== "glyph").map((m) => m.box),
+  };
+}
+
+/** Which letter of a page a mark is. The drawing has the outlines, and the fonts have the names. */
+class SignFinder {
+  readonly #lines = new Map<number, PdfSign[]>();
+
+  constructor(signs: readonly PdfSign[]) {
+    for (const sign of signs) {
+      const key = Math.round(sign.baseline);
+      this.#lines.set(key, [...(this.#lines.get(key) ?? []), sign]);
+    }
+  }
+
+  name(mark: Mark): Sign {
+    const [x, baseline] = [mark.x!, mark.baseline!];
+    const key = Math.round(baseline);
+    const near = [key, key - 1, key + 1].flatMap((k) => this.#lines.get(k) ?? []);
+    const here = near.filter((s) => Math.abs(s.x - x) < 0.05 && Math.abs(s.baseline - baseline) < 0.05);
+    const found = here.find((s) => s.text === mark.text) ?? here[0];
+    return { box: mark.box, x, baseline, size: mark.size!, text: mark.text ?? "", font: found?.font ?? "", name: found?.name };
+  }
 }
 
 function mayHavePictures({ column, zones }: ZonedColumn): boolean {
