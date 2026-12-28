@@ -175,3 +175,40 @@ test("code letters without any width don't push the next ones out without end", 
   const book = await read([page([line("Some words of prose before the code.", 100), code("if (a) {", 130, 50, 90), code("b", 142, 90, 90), code("}", 154, 50, 55)])]);
   assert.ok(blocksOf(book).every((b) => blockText(b).length < 2000));
 });
+
+/** The background of a listing as LaTeX paints it: a strip for each line, which touch. */
+const strips = (from: number, count: number): PdfGraphic[] =>
+  Array.from({ length: count }, (_, i) => ({ kind: "fill", box: { x0: LEFT, x1: RIGHT, y0: from + i * 12, y1: from + (i + 1) * 12 } }));
+/** On line `n` of such a background, `indent` points from its edge. */
+const code = (text: string, from: number, n: number, indent = 0) => line(text, from + n * 12 + 9, { mono: true, x: LEFT + indent });
+
+test("a listing with a background painted line by line is one listing, with its indents and empty lines", async () => {
+  // Indents are set tighter than letters: 4 spaces take 18 points, and 4 letters 20.
+  const pages = [page([
+    line("Some words before the code.", 80),
+    code("def greet(names):", 100, 0), code("for name in names:", 100, 1, 18), code("if name:", 100, 2, 36), code("print(name)", 100, 3, 54), code("greet([])", 100, 5),
+    code("stop()", 200, 0),
+    line("Some words after it.", 240),
+  ], [...strips(100, 6), ...strips(200, 1)])];
+  assert.deepEqual(blocksOf(await read(pages)).map((b) => [b.kind, blockText(b)]), [
+    ["paragraph", "Some words before the code."],
+    ["code", "def greet(names):\n    for name in names:\n        if name:\n            print(name)\n\ngreet([])"],
+    ["code", "stop()"],
+    ["paragraph", "Some words after it."],
+  ]);
+});
+
+test("a listing that goes on over a page break keeps its indents, whichever part has the leftmost line", async () => {
+  const listing = async (above: PdfLine[], below: PdfLine[]) => {
+    const pages = [page([line("Some words before the code.", 80), ...above], strips(500, 2)), page([...below, line("Some words after it.", 240)], strips(50, 2))];
+    return blocksOf(await read(pages)).filter((b) => b.kind === "code").map(blockText);
+  };
+  assert.deepEqual(
+    await listing([code("while busy():", 500, 0), code("if late():", 500, 1, 20)], [code("hurry()", 50, 0, 40), code("wait()", 50, 1, 20)]),
+    ["while busy():\n    if late():\n        hurry()\n    wait()"],
+  );
+  assert.deepEqual(
+    await listing([code("hurry()", 500, 0, 40), code("wait()", 500, 1, 20)], [code("rest()", 50, 0), code("sleep()", 50, 1)]),
+    ["        hurry()\n    wait()\nrest()\nsleep()"],
+  );
+});

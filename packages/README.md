@@ -89,6 +89,7 @@ not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
 *Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
 Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
+- An empty line of code at a page break is lost, and a figure in the middle of a listing splits it.
 - A drawing without a caption isn't kept. Neither is one on another page than its caption.
 - Formulas can't be copied or searched as formulas: beside the picture there is only the
   text of its letters. Those inside a sentence lose fractions and roots.

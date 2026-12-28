@@ -36,7 +36,8 @@ the Mac app, and the four test PDFs don't contain such pages.
 - **Fixed since: figures and formulas.** They are drawn as vector pictures, sharp at every text
   size, and formulas follow dark mode. 148 of the book's 149 figures and all 629 formulas that
   stand on lines of their own are there.
-- **Open: code listings are torn** into single lines and lose their indentation.
+- **Fixed since: code listings.** They were torn into single lines without indentation. Now the
+  book has 155 listings instead of 1,961 pieces, indented as printed.
 - **Slow:** the book, 20 MB, takes about 19 s to open, on every start: 14 s before it had
   pictures. Hermes runs the import three times slower than Bun. A library that keeps the
   imported book would spare it; opening the converted book takes one second.

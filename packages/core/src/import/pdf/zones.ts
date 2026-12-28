@@ -90,8 +90,10 @@ export function noteMarker(row: Row): string | undefined {
 }
 
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {
-  graphics.forEach((g, id) => {
-    if (g.kind !== "fill" || g.box.x1 - g.box.x0 < width * 0.6) return;
+  const panels = findPanels(graphics.map((g) => (g.kind === "fill" && g.box.x1 - g.box.x0 >= width * 0.6 ? g.box : undefined)));
+  graphics.forEach((g, i) => {
+    const id = panels[i];
+    if (id === undefined) return;
     const within = rows.map((r, i) => ({ r, i })).filter(({ r }) => inside(r, g.box));
     if (within.length === 0) return;
     if (within.some(({ r }) => r.mono) && within.every(({ r }) => r.mono || isLanguageTag(r))) {
@@ -100,6 +102,24 @@ function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width
       for (const { i } of within) claim(i, { type: "box", id });
     }
   });
+}
+
+/**
+ * The panel each shape is part of, named by its first shape. LaTeX paints the background
+ * of a listing in one strip per line, which touch and are equally wide.
+ */
+function findPanels(shapes: readonly (Box | undefined)[]): (number | undefined)[] {
+  const TOUCHING = 1;
+  const panels: (number | undefined)[] = shapes.map(() => undefined);
+  const lowest: { id: number; box: Box }[] = [];
+  const down = shapes.flatMap((box, id) => (box ? [{ id, box }] : [])).sort((a, b) => a.box.y0 - b.box.y0);
+  for (const { id, box } of down) {
+    const above = lowest.find((l) => Math.abs(l.box.y1 - box.y0) < TOUCHING && Math.abs(l.box.x0 - box.x0) < TOUCHING && Math.abs(l.box.x1 - box.x1) < TOUCHING);
+    if (above) above.box = box;
+    else lowest.push({ id, box });
+    panels[id] = above?.id ?? id;
+  }
+  return panels;
 }
 
 export function isLanguageTag(row: Row): boolean {

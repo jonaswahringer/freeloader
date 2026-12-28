@@ -6,6 +6,7 @@ import { splitCaptionLabel } from "../caption.ts";
 import { ImportError } from "../errors.ts";
 import { IMPORTER_VERSION } from "../version.ts";
 import { buildChapters, tierOf, type Flow } from "./chapters.ts";
+import { codeLines } from "./code.ts";
 import type { Element, TextLine } from "./elements.ts";
 import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
@@ -13,7 +14,7 @@ import { linkNotes, takeCited } from "./notes.ts";
 import { cutPictures } from "./pictures.ts";
 import { readColumn } from "./read-column.ts";
 import { stitch } from "./stitch.ts";
-import { Hyphenation, joinLines, pieceText, toRichText, type RichOptions } from "./text.ts";
+import { Hyphenation, joinLines, toRichText, type RichOptions } from "./text.ts";
 import { findZones } from "./zones.ts";
 
 export interface PdfOptions {
@@ -144,7 +145,7 @@ function toBlock(element: Element, text: ToText): DraftBlock {
     }
     case "code": return {
       ...base, kind, language: element.language,
-      items: element.entries.map((e) => ({ content: plain(e.lines.map(pieceText).join("")) })),
+      items: codeLines(element.entries).map((line) => ({ content: plain(line) })),
     };
     case "verse": return { ...base, kind, items: element.entries.map((e) => ({ content: toRichText(e.lines[0]!, { keepSpaces: true }) })) };
     case "table": return {
