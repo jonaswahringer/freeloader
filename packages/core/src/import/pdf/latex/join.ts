@@ -1,0 +1,148 @@
+import { ACCENTS, FUNCTIONS } from "./names.ts";
+import { byX, coverOf, heightOf, middleX, middleY, without, type Line, type Node } from "./node.ts";
+
+type ReadLine = (nodes: readonly Node[]) => Line;
+
+/** Puts together what is drawn as several signs but is one: arrows, strokes, dots, words, accents. */
+export function joinSigns(nodes: readonly Node[], readLine: ReadLine): Node[] {
+  return joinAccents(joinWords(joinDots(joinArrows(nodes))), readLine);
+}
+
+const isPiece = (node: Node, piece: string): boolean => node.kind === "piece" && node.piece === piece;
+const isSign = (node: Node, latex: string): boolean => node.kind === "sign" && node.latex === latex;
+
+// MARK: Arrows and strokes
+
+/** What a sign becomes together with the one that touches it at its right. In this order: a long arrow is itself put together first. */
+const TOGETHER: readonly { left: string; right: string; latex: string }[] = [
+  { left: "-", right: "\\to", latex: "\\longrightarrow" }, { left: "\\leftarrow", right: "-", latex: "\\longleftarrow" },
+  { left: "\ue010", right: "\\longrightarrow", latex: "\\longmapsto" }, { left: "\ue010", right: "\\to", latex: "\\mapsto" }, { left: "\ue011", right: "\\to", latex: "\\hookrightarrow" }, { left: "\\leftarrow", right: "\ue012", latex: "\\hookleftarrow" },
+  { left: "=", right: "\\Rightarrow", latex: "\\Longrightarrow" }, { left: "\\Leftarrow", right: "=", latex: "\\Longleftarrow" }, { left: "\\Leftarrow", right: "\\Rightarrow", latex: "\\Longleftrightarrow" },
+  { left: "\\leftarrow", right: "\\to", latex: "\\longleftrightarrow" },
+];
+
+function joinArrows(nodes: readonly Node[]): Node[] {
+  let list = [...nodes];
+  for (const stroke of nodes.filter((n) => isPiece(n, "\u0338"))) {
+    const struck = list.filter((n) => n.kind === "sign" && Math.abs(n.y - stroke.y) < 0.05).sort((a, b) => Math.abs(middleX(a) - middleX(stroke)) - Math.abs(middleX(b) - middleX(stroke)))[0];
+    if (struck?.kind !== "sign") continue;
+    const latex = struck.latex === "=" ? "\\neq" : struck.latex === "\\in" ? "\\notin" : `\\not${struck.latex}`;
+    list = [...without(list, [stroke, struck]), { ...struck, latex, box: coverOf([struck, stroke]) }];
+  }
+  for (const { left, right, latex } of TOGETHER) {
+    for (const a of list.filter((n) => isPiece(n, left) || isSign(n, left))) {
+      const b = list.find((n) => n !== a && isSign(n, right) && Math.abs(n.y - a.y) < 0.02 && n.box.x0 < a.box.x1 + 0.02 && middleX(n) > middleX(a));
+      if (b && list.includes(a)) list = [...without(list, [a, b]), { ...b, kind: "sign", latex, box: coverOf([a, b]) }];
+    }
+  }
+  // "≅" is a tilde over an equals sign.
+  for (const tilde of list.filter((n) => isSign(n, "\\sim"))) {
+    const equal = list.find((n) => isSign(n, "=") && Math.abs(middleX(n) - middleX(tilde)) < 0.08 && n.box.y0 > tilde.box.y0 && n.box.y0 - tilde.box.y1 < 0.2);
+    if (equal) list = [...without(list, [tilde, equal]), { ...equal, kind: "sign", latex: "\\cong", box: coverOf([tilde, equal]) }];
+  }
+  return list;
+}
+
+// MARK: Dots
+
+/** Three dots in a row, on top of each other or falling. */
+function joinDots(nodes: readonly Node[]): Node[] {
+  let list = [...nodes];
+  for (const latex of [".", "\\cdot"]) {
+    for (const first of byX(list.filter((n) => isSign(n, latex)))) {
+      if (!list.includes(first)) continue;
+      const dots = list.filter((n) => isSign(n, latex) && n !== first && Math.abs(n.size - first.size) < 0.05);
+      for (const [dx, dy, name] of [[0.45, 0, latex === "." ? "\\ldots" : "\\cdots"], [0, 0.4, "\\vdots"], [0.4, 0.3, "\\ddots"]] as const) {
+        const next = (from: Node) => dots.find((n) => Math.abs(n.box.x0 - from.box.x0 - dx * first.size) < 0.12 && Math.abs(n.y - from.y - dy * first.size) < (dy === 0 ? 0.02 : 0.15));
+        const [second] = [next(first)];
+        const third = second && next(second);
+        if (!second || !third) continue;
+        const own = [first, second, third];
+        list = [...without(list, own), { kind: "sign", latex: name, box: coverOf(own), y: dy === 0 ? first.y : middleY(second) + 0.25, size: first.size }];
+        break;
+      }
+    }
+  }
+  return list;
+}
+
+// MARK: Words
+
+/** Upright letters that touch are a word. So are two of them with the space of a sentence between. */
+function joinWords(nodes: readonly Node[]): Node[] {
+  type Letter = Node & { kind: "sign" };
+  const isLetter = (n: Node): n is Letter => n.kind === "sign" && n.face !== undefined && n.face !== "italic" && n.face !== "bold italic" && /^[A-Za-z]$/.test(n.latex);
+  const letters = byX(nodes.filter(isLetter));
+  const words: Letter[][] = [];
+  for (const letter of letters) {
+    const word = words.find((w) => { const last = w.at(-1)!; return last.face === letter.face && isBeside(last, letter, -0.1, 0.16); });
+    if (word) word.push(letter);
+    else words.push([letter]);
+  }
+  const single = new Set(words.filter((w) => w.length === 1).flat());
+  const joined = words.filter((w) => w.length > 1).map((w): Node & { kind: "word" } => ({ kind: "word", text: w.map((l) => l.latex).join(""), face: w[0]!.face!, box: coverOf(w), y: w[0]!.y, size: w[0]!.size }));
+  const phrases: (Node & { kind: "word" })[] = [];
+  for (const word of byX(joined)) {
+    const i = phrases.findIndex((p) => p.face === word.face && isBeside(p, word, 0.16, 0.65) && !FUNCTIONS[word.text] && !FUNCTIONS[p.text]);
+    if (i < 0) phrases.push(word);
+    else phrases[i] = { ...phrases[i]!, text: `${phrases[i]!.text} ${word.text}`, box: coverOf([phrases[i]!, word]) };
+  }
+  const named = phrases.map((p): Node => (p.face === "upright" && FUNCTIONS[p.text] ? { kind: "operator", latex: `\\${p.text}`, isWord: true, box: p.box, y: p.y, size: p.size } : p));
+  return [...nodes.filter((n) => !isLetter(n) || single.has(n)), ...named];
+}
+
+function isBeside(a: Node, b: Node, from: number, to: number): boolean {
+  const gap = (b.box.x0 - a.box.x1) / a.size;
+  return Math.abs(a.y - b.y) < 0.02 && Math.abs(a.size - b.size) < 0.03 && gap > from && gap < to;
+}
+
+// MARK: Accents
+
+function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
+  let list = [...nodes];
+  // The lowest first, as an accent can stand on another.
+  for (const accent of nodes.filter((n) => n.kind === "piece" && ACCENTS[n.piece]).sort((a, b) => b.box.y1 - a.box.y1)) {
+    if (accent.kind !== "piece") continue;
+    const { latex, wide } = ACCENTS[accent.piece]!;
+    const [x0, x1] = [accent.box.x0 - 0.12, accent.box.x1 + 0.12];
+    const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < 0.35 && n.size > accent.size * 0.6);
+    const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.56 * accent.size;
+    const inside = isWide ? under.filter((n) => middleX(n) > x0 && middleX(n) < x1) : [];
+    // A slanted letter leans out from under its accent.
+    const closest = under.filter((n) => n.box.x0 < middleX(accent) + 0.1 && n.box.x1 > middleX(accent) - 0.3).sort((a, b) => Math.abs(middleX(a) + 0.05 - middleX(accent)) - Math.abs(middleX(b) + 0.05 - middleX(accent)))[0];
+    const body = inside.length > 1 ? inside : closest ? [closest] : [];
+    if (body.length === 0) continue;
+    const main = body.reduce((a, b) => (b.size > a.size ? b : a));
+    list = [...without(list, [accent, ...body]), { kind: "covered", command: isWide ? wide : latex, side: "over", body: readLine(body), box: coverOf([accent, ...body]), y: main.y, size: main.size }];
+  }
+  return list;
+}
+
+/** Braces that lie, with what they span and the small label at their tip. */
+export function joinBraces(nodes: readonly Node[], readLine: ReadLine): Node[] {
+  let list = [...nodes];
+  for (const [piece, side] of [["⏞", "over"], ["⏟", "under"]] as const) {
+    for (;;) {
+      const tips = byX(list.filter((n) => n.kind === "piece" && (n.piece === "⏞" || n.piece === "⏟")));
+      const first = tips.find((n) => isPiece(n, piece));
+      if (!first) break;
+      const own = tips.filter((t) => t.box.x0 >= first.box.x0 && Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
+      if (tips[0] !== first && middleX(tips[0]!) < middleX(first) && own.length < 4) break;
+      const box = coverOf(own);
+      const isInside = (n: Node) => !own.includes(n) && middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1;
+      const rest = list.filter(isInside);
+      const body = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 && n.box.y0 < box.y1 + 1.2 : n.box.y1 < box.y1 && n.box.y1 > box.y0 - 1.2));
+      const label = rest.filter((n) => n.size < 0.85 && (side === "over" ? n.box.y1 < box.y0 + 0.2 && n.box.y1 > box.y0 - 0.7 : n.box.y0 > box.y1 - 0.2 && n.box.y0 < box.y1 + 0.7));
+      const main = body.filter((n) => !label.includes(n));
+      if (main.length === 0) return without(list, own);
+      const line = main.reduce((a, b) => (b.size > a.size ? b : a));
+      list = [...without(list, [...own, ...main, ...label]), {
+        kind: "covered", command: side === "over" ? "\\overbrace" : "\\underbrace", side, body: readLine(main), ...(label.length > 0 ? { label: readLine(label) } : {}),
+        box: coverOf([...own, ...main, ...label]), y: line.y, size: line.size,
+      }];
+    }
+  }
+  return list;
+}
+
+export const isTall = (node: Node): boolean => heightOf(node) > 1.15 * node.size;

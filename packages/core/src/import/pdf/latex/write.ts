@@ -1,0 +1,142 @@
+import { isTall } from "./join.ts";
+import { RELATIONS } from "./names.ts";
+import { heightOf, type Face, type Item, type Line, type Node } from "./node.ts";
+
+/** The sizes TeX sets a formula in: on its own line, in a line of text, in an index, and in an index of that. */
+type Style = "display" | "text" | "script" | "smallest";
+const INDEX: Record<Style, Style> = { display: "script", text: "script", script: "smallest", smallest: "smallest" };
+const HALF: Record<Style, Style> = { display: "text", text: "script", script: "smallest", smallest: "smallest" };
+
+export function writeFormula(line: Line): string {
+  const only = line.items.length === 1 ? line.items[0]! : undefined;
+  if (only?.node?.kind === "table" && only.node.open === undefined && !only.lower && !only.upper) return writeRows(only.node.rows.map((r) => r[0]!));
+  return writeLine(line, "display");
+}
+
+/** Lines of one formula, lined up at the first relation of each where they are in the print. */
+function writeRows(rows: readonly Line[]): string {
+  const at = rows.map((row) => row.items.find((item) => isRelation(item)));
+  const places = at.flatMap((item) => (item?.node ? [item.node.box.x0] : []));
+  const isAligned = places.length > 1 && Math.max(...places) - Math.min(...places) < 0.15;
+  const lines = rows.map((row, i) => (isAligned ? writeLine(row, "display", at[i] ?? row.items[0]) : writeLine(row, "display")));
+  const name = isAligned ? "aligned" : "gathered";
+  return `\\begin{${name}} ${lines.join(" \\\\ ")} \\end{${name}}`;
+}
+
+const isRelation = ({ node }: Item): boolean => node?.kind === "sign" && RELATIONS.has(node.latex);
+
+function writeLine({ items }: Line, style: Style, mark?: Item): string {
+  const partners = pairBrackets(items);
+  const parts = items.map((item, i) => {
+    const space = i === 0 || item.gap < 0.9 ? "" : item.gap < 1.9 ? "\\quad " : "\\qquad ";
+    return `${space}${item === mark ? "& " : ""}${writeItem(item, style, partners.get(i))}`;
+  });
+  return joinWords(parts);
+}
+
+/** A command that ends in a letter needs a space before the next letter. Elsewhere one space keeps the parts apart. */
+const joinWords = (parts: readonly string[]): string => parts.filter((p) => p !== "").join(" ");
+
+function writeItem({ node, lower, upper }: Item, style: Style, partner: "left" | "right" | undefined): string {
+  const base = node ? writeNode(node, style, partner) : "{}";
+  const index = INDEX[style];
+  const primes = upper ? primesOf(upper) : 0;
+  const below = lower ? `_{${writeLine(lower, index)}}` : "";
+  if (!upper) return base + below;
+  if (primes === upper.items.length) return `${base}${"'".repeat(primes)}${below}`;
+  return `${base}${below}^{${writeLine(upper, index)}}`;
+}
+
+/** How many primes a raised line starts with. */
+function primesOf({ items }: Line): number {
+  const other = items.findIndex(({ node, lower, upper }) => !(node?.kind === "sign" && node.latex === "\\prime") || lower || upper);
+  return other < 0 ? items.length : other;
+}
+
+function writeNode(node: Node, style: Style, partner?: "left" | "right"): string {
+  switch (node.kind) {
+    case "sign": return dress(node.latex, node.face);
+    case "word": return writeWord(node.text, node.face);
+    case "piece": return "";
+    case "operator": return writeOperator(node, style);
+    case "bracket": {
+      if (partner) return `\\${partner}${node.latex}`;
+      return isTall(node) ? `${sizeCommand(heightOf(node) / node.size)}${node.latex}` : node.latex;
+    }
+    case "fraction": return writeFraction(node, style);
+    case "root": return `\\sqrt${node.index ? `[${writeLine(node.index, "smallest")}]` : ""}{${writeLine(node.body, style)}}`;
+    case "covered": {
+      const label = node.label ? `${node.side === "over" ? "^" : "_"}{${writeLine(node.label, INDEX[style])}}` : "";
+      return `${node.command}{${writeLine(node.body, style)}}${label}`;
+    }
+    case "table": return writeTable(node);
+  }
+}
+
+/** Brackets that are taller than the text and have a partner grow with what is between them. */
+function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
+  const partners = new Map<number, "left" | "right">();
+  const open: number[] = [];
+  items.forEach(({ node }, i) => {
+    if (node?.kind !== "bracket" || !isTall(node)) return;
+    const last = open.at(-1);
+    const other = last === undefined ? undefined : items[last]!.node!;
+    const closes = other?.kind === "bracket" && Math.abs(heightOf(other) - heightOf(node)) < 0.3 && (node.side === "close" || (node.side === "either" && other.latex === node.latex));
+    if (closes) {
+      partners.set(open.pop()!, "left").set(i, "right");
+    } else if (node.side !== "close") open.push(i);
+  });
+  return partners;
+}
+
+function sizeCommand(height: number): string {
+  if (height < 1.5) return "\\big";
+  if (height < 2.1) return "\\Big";
+  return height < 2.7 ? "\\bigg" : "\\Bigg";
+}
+
+function writeOperator({ latex, under, over }: Node & { kind: "operator" }, style: Style): string {
+  const isStacked = under !== undefined || over !== undefined;
+  // Words and sums have it below by themselves on a line of their own, integrals never do.
+  const isUsual = style === "display" && !/int$/.test(latex);
+  const limits = isStacked && !isUsual ? "\\limits" : "";
+  const index = INDEX[style];
+  return `${latex}${limits}${under ? `_{${writeLine(under, index)}}` : ""}${over ? `^{${writeLine(over, index)}}` : ""}`;
+}
+
+function writeFraction({ top, bottom }: Node & { kind: "fraction" }, style: Style): string {
+  const isLarge = Math.max(top.size, bottom.size) > 0.85;
+  const command = isLarge && style !== "display" ? "\\dfrac" : !isLarge && style === "display" ? "\\tfrac" : "\\frac";
+  const inner = isLarge ? "text" : HALF[style === "display" ? "text" : style];
+  return `${command}{${writeLine(top, inner)}}{${writeLine(bottom, inner)}}`;
+}
+
+const MATRICES: Record<string, string> = { "( )": "pmatrix", "[ ]": "bmatrix", "\\{ \\}": "Bmatrix", "| |": "vmatrix", "\\| \\|": "Vmatrix", "\\{ ": "cases" };
+
+function writeTable({ rows, open, close, bars, rules }: Node & { kind: "table" }): string {
+  const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${row.map((cell) => writeLine(cell, "text")).join(" & ")}`).join(" \\\\ ");
+  if (open === undefined) return `\\substack{${lines}}`;
+  const matrix = MATRICES[`${open} ${close ?? ""}`];
+  if (matrix && bars.length === 0 && rules.length === 0 && (matrix !== "cases" || rows[0]!.length < 3)) return `\\begin{${matrix}} ${lines} \\end{${matrix}}`;
+  const columns = rows[0]!.map((_, i) => `${bars.includes(i) ? "|" : ""}c`).join("");
+  return `\\left${open} \\begin{array}{${columns}} ${lines} \\end{array} \\right${close ?? "."}`;
+}
+
+// MARK: Letters
+
+const FACES: Record<Face, string> = {
+  italic: "", upright: "\\mathrm", bold: "\\mathbf", "bold italic": "\\boldsymbol", calligraphic: "\\mathcal", script: "\\mathscr", fraktur: "\\mathfrak", blackboard: "\\mathbb", sans: "\\mathsf", mono: "\\mathtt",
+};
+
+function dress(latex: string, face: Face | undefined): string {
+  if (face === undefined) return latex;
+  if (/^[0-9]$/.test(latex)) return face === "bold" || face === "bold italic" ? `\\mathbf{${latex}}` : face === "blackboard" ? `\\mathbb{${latex}}` : latex;
+  // Greek letters have their own slant.
+  if (latex.length > 1) return face.startsWith("bold") ? `\\boldsymbol{${latex}}` : latex;
+  return FACES[face] ? `${FACES[face]}{${latex}}` : latex;
+}
+
+function writeWord(text: string, face: Face): string {
+  if (!text.includes(" ")) return `${FACES[face]}{${text}}`;
+  return face === "upright" ? `\\text{${text}}` : `${FACES[face]}{${text.replaceAll(" ", "\\ ")}}`;
+}

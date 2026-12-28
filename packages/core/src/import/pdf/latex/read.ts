@@ -1,0 +1,282 @@
+import type { Box } from "../engine.ts";
+import { isTall, joinBraces, joinSigns } from "./join.ts";
+import { byX, coverOf, heightOf, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import type { Ink } from "./signs.ts";
+
+/**
+ * Finds what a formula is made of from where its signs stand, by the rules TeX sets formulas
+ * with. From the inside out: the shortest line first, so that a fraction inside a fraction is
+ * one thing by the time its outer line is looked at.
+ */
+export function readFormula({ nodes, rules, bars }: Ink): Line {
+  const reader = new Reader(bars);
+  let list = joinSigns(nodes, (own) => reader.readLine(own));
+  const waiting = [...rules].sort((a, b) => width(a) - width(b));
+  while (waiting.length > 0) {
+    const rule = waiting.shift()!;
+    const found = reader.readRule(rule, list, waiting);
+    if (found) list = [...without(list, found.from), found.node];
+    else reader.leftRules.push(rule);
+  }
+  return reader.readLine(list);
+}
+
+const width = (box: Box): number => box.x1 - box.x0;
+
+interface Found {
+  readonly node: Node;
+  readonly from: readonly Node[];
+}
+
+class Reader {
+  /** Lines that are no part of a sign or a fraction. They can stand between the rows of a table. */
+  readonly leftRules: Box[] = [];
+  readonly #bars: readonly Box[];
+
+  constructor(bars: readonly Box[]) {
+    this.#bars = bars;
+  }
+
+  /** Everything between two brackets, over a fraction line, in an index: any part of a formula is read with this. */
+  readLine(nodes: readonly Node[]): Line {
+    const readLine = (own: readonly Node[]) => this.readLine(own);
+    const list = this.#joinTables(joinLimits(joinBraces(nodes, readLine), readLine));
+    const rows = splitRows(list);
+    if (rows.length < 2) return toLine(list, readLine);
+    const size = largest(list);
+    return { size, items: [{ gap: 0, node: { ...middleOf(list), kind: "table", rows: rows.map((row) => [this.readLine(row)]), bars: [], rules: [] } }] };
+  }
+
+  // MARK: Lines that lie
+
+  /** The root, the fraction or the covered letters a line belongs to. `walls` are the longer lines around it. */
+  readRule(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
+    return this.#readRoot(rule, nodes) ?? this.#readFraction(rule, nodes, walls) ?? this.#readCovered(rule, nodes, walls);
+  }
+
+  #readRoot(rule: Box, nodes: readonly Node[]): Found | undefined {
+    const isRoot = (n: Node) => n.kind === "piece" && /[√│┌]/.test(n.piece);
+    const hook = nodes.filter((n) => isRoot(n) && Math.abs(n.box.x1 - rule.x0) < 0.15 && n.box.y0 < rule.y1 + 0.1 && n.box.y1 > rule.y1 + 0.2)[0];
+    if (!hook) return undefined;
+    // A tall one is put together from pieces.
+    const pieces = [hook];
+    for (const n of nodes.filter(isRoot).sort((a, b) => a.box.y0 - b.box.y0)) if (!pieces.includes(n) && Math.abs(middleX(n) - middleX(hook)) < 0.6 && n.box.y0 < coverOf(pieces).y1 + 0.12 && n.box.y0 > hook.box.y0) pieces.push(n);
+    const box = coverOf(pieces);
+    const body = nodes.filter((n) => !pieces.includes(n) && middleX(n) > rule.x0 - 0.05 && middleX(n) < rule.x1 + 0.08 && middleY(n) > rule.y0 && middleY(n) < box.y1 + 0.15);
+    if (body.length === 0) return undefined;
+    const size = largest(body);
+    const index = nodes.filter((n) => !pieces.includes(n) && n.size < 0.65 * size && middleX(n) < rule.x0 && n.box.x0 > box.x0 - 0.35 && n.box.y1 < middleY({ ...hook, box }) + 0.1 && n.box.y1 > box.y0 - 0.3);
+    const from = [...pieces, ...body, ...index];
+    return { from, node: { kind: "root", body: this.readLine(body), ...(index.length > 0 ? { index: this.readLine(index) } : {}), box: { ...coverOf(from), x1: rule.x1 }, y: baseline(body), size } };
+  }
+
+  #readFraction(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
+    const top = halfOf(rule, nodes, walls, "over");
+    const bottom = halfOf(rule, nodes, walls, "under");
+    if (top.length === 0 || bottom.length === 0) return undefined;
+    const from = [...top, ...bottom];
+    const inner = largest(from);
+    // In a line of text the halves are set in small type, and in an index in the smallest.
+    const size = inner > 0.6 ? 1 : 0.7;
+    return { from, node: { kind: "fraction", top: this.readLine(top), bottom: this.readLine(bottom), box: coverOf([...from, { box: rule, y: 0, size: 0 }]), y: (rule.y0 + rule.y1) / 2 + 0.25 * size, size } };
+  }
+
+  #readCovered(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
+    for (const [side, command] of [["under", "\\overline"], ["over", "\\underline"]] as const) {
+      const body = halfOf(rule, nodes, walls, side);
+      if (body.length === 0) continue;
+      const box = coverOf(body);
+      if (Math.abs(box.x0 - rule.x0) > 0.25 || Math.abs(box.x1 - rule.x1) > 0.25) continue;
+      return { from: body, node: { kind: "covered", command, side: side === "under" ? "over" : "under", body: this.readLine(body), box: coverOf([...body, { box: rule, y: 0, size: 0 }]), y: baseline(body), size: largest(body) } };
+    }
+    return undefined;
+  }
+
+  // MARK: Tables
+
+  /** What stands in several rows between two tall brackets is a matrix, and after a single one it is a list of cases. */
+  #joinTables(nodes: readonly Node[]): Node[] {
+    let list = [...nodes];
+    const isOpen = (n: Node) => n.kind === "bracket" && n.side !== "close" && heightOf(n) > 1.7 * n.size;
+    // The innermost ones start last.
+    for (const open of byX(list.filter(isOpen)).reverse()) {
+      if (open.kind !== "bracket" || !list.includes(open)) continue;
+      const close = byX(list.filter((n) => n.kind === "bracket" && n !== open && n.box.x0 > open.box.x0 && (open.side === "open" ? n.side === "close" : n.latex === open.latex) && Math.abs(middleY(n) - middleY(open)) < 0.2 && Math.abs(heightOf(n) - heightOf(open)) < 0.4))[0];
+      if (!close && open.latex !== "\\{") continue;
+      const inside = list.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
+      const rows = splitRows(inside);
+      if (rows.length < 2) continue;
+      const from = [open, ...inside, ...(close ? [close] : [])];
+      const table = this.#readTable(rows, open.box.x1, close?.box.x0 ?? Infinity);
+      list = [...without(list, from), { ...middleOf(from), kind: "table", ...table, open: open.latex, ...(close?.kind === "bracket" ? { close: close.latex } : {}) }];
+    }
+    return list;
+  }
+
+  #readTable(rows: readonly (readonly Node[])[], left: number, right: number): { rows: Line[][]; bars: number[]; rules: number[] } {
+    const columns: { x0: number; x1: number }[] = [];
+    for (const { box } of byX(rows.flat())) {
+      const last = columns.at(-1);
+      if (last && box.x0 - last.x1 < COLUMN_GAP) last.x1 = Math.max(last.x1, box.x1);
+      else columns.push({ x0: box.x0, x1: box.x1 });
+    }
+    const isIn = (n: Node, { x0, x1 }: { x0: number; x1: number }) => middleX(n) >= x0 && middleX(n) <= x1;
+    const area = coverOf(rows.flat());
+    const isInside = (b: Box) => b.x0 > left - 0.2 && b.x1 < right + 0.2 && b.y0 > area.y0 - 0.5 && b.y1 < area.y1 + 0.5;
+    return {
+      rows: rows.map((row) => columns.map((column) => this.readLine(row.filter((n) => isIn(n, column))))),
+      bars: this.#bars.filter(isInside).map((b) => columns.filter((c) => c.x0 < b.x0).length),
+      rules: this.leftRules.filter(isInside).map((r) => rows.filter((row) => baseline(row) < r.y0).length),
+    };
+  }
+}
+
+/** Columns are at least this far apart, and the parts of a line never are, but for a quad. */
+const COLUMN_GAP = 0.58;
+
+function middleOf(nodes: readonly Node[]): { box: Box; y: number; size: number } {
+  const box = coverOf(nodes);
+  return { box, y: (box.y0 + box.y1) / 2 + 0.25, size: largest(nodes) };
+}
+
+/** The baseline the largest signs of a line share. */
+export function baseline(nodes: readonly Node[]): number {
+  const size = largest(nodes);
+  const main = nodes.filter((n) => n.size > size * 0.85);
+  const sure = main.filter((n) => n.kind === "sign" || n.kind === "word" || (n.kind === "operator" && n.isWord));
+  return mostAgreed((sure.length > 0 ? byX(sure) : main).map((n) => n.y), 0.05);
+}
+
+// MARK: Halves of a fraction
+
+/**
+ * What stands on one side of a line and belongs to it: from the closest sign on, all that
+ * hangs together, up to the next longer line. Signs of another row go on past the line's end.
+ */
+function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
+  const y = (rule.y0 + rule.y1) / 2;
+  const distance = ({ box }: { box: Box }) => (side === "over" ? y - box.y1 : box.y0 - y);
+  const wall = Math.min(Infinity, ...walls.filter((w) => w.x0 < rule.x1 - 0.1 && w.x1 > rule.x0 + 0.1).map((box) => distance({ box })).filter((d) => d > 0.05));
+  const isOnSide = (n: Node) => (side === "over" ? middleY(n) < y : middleY(n) > y) && distance(n) > -0.12 && distance(n) < wall;
+  const inside = nodes.filter((n) => isOnSide(n) && middleX(n) > rule.x0 - 0.05 && middleX(n) < rule.x1 + 0.05).sort((a, b) => distance(a) - distance(b));
+  if (inside.length === 0 || distance(inside[0]!) > 0.75) return [];
+  const own = [inside[0]!];
+  for (let before = 0; before !== own.length; ) {
+    before = own.length;
+    const area = coverOf(own);
+    for (const n of inside) {
+      const slack = n.size < 0.85 ? 0.22 : -0.05;
+      if (!own.includes(n) && n.box.y0 < area.y1 + slack && n.box.y1 > area.y0 - slack) own.push(n);
+    }
+  }
+  const line = baseline(own);
+  const goesOn = nodes.some((n) => !own.includes(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && n.size > largest(own) * 0.85 && isOnSide(n)
+    && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
+  return goesOn ? [] : own;
+}
+
+// MARK: Under and over sums
+
+/** Gives sums and words such as "lim" what stands under and over them. */
+function joinLimits(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line): Node[] {
+  let list = [...nodes];
+  const isOperator = (n: Node): n is Node & { kind: "operator" } => n.kind === "operator" && !n.under && !n.over;
+  const operators = nodes.filter(isOperator);
+  for (const operator of byX(operators)) {
+    if (!isOperator(operator)) continue;
+    const small = list.filter((n) => n.size < 0.85 * operator.size && !operators.some((o) => o !== operator && middleX(n) > o.box.x0 && middleX(n) < o.box.x1 && Math.abs(middleY(o) - middleY(operator)) < 0.5));
+    const isIntegral = /int$/.test(operator.latex);
+    const own = (["under", "over"] as const).map((side) => {
+      const gap = (n: Node) => (side === "under" ? n.box.y0 - operator.box.y1 : operator.box.y0 - n.box.y1);
+      const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > (isIntegral ? -0.02 : -0.12) && gap(n) < 0.55);
+      const found = [...seeds];
+      for (let i = 0; i < found.length; i++) for (const n of small) {
+        const [a, b] = [found[i]!.box, n.box];
+        const beside = Math.max(b.x0 - a.x1, a.x0 - b.x1), above = Math.max(b.y0 - a.y1, a.y0 - b.y1);
+        if (!found.includes(n) && gap(n) > -0.12 && ((beside < 0.17 && above < 0) || (beside < 0 && above < 0.25))) found.push(n);
+      }
+      return found;
+    });
+    const [under, over] = own as [Node[], Node[]];
+    if (under.length + over.length === 0) continue;
+    const from = [operator, ...under, ...over];
+    list = [...without(list, from), { ...operator, box: coverOf(from), ...(under.length > 0 ? { under: readLine(under) } : {}), ...(over.length > 0 ? { over: readLine(over) } : {}) }];
+  }
+  return list;
+}
+
+// MARK: Rows
+
+/** Splits what stands on several lines of the same size, and gives each index to the line of the letter it stands at. */
+function splitRows(nodes: readonly Node[]): Node[][] {
+  if (nodes.length === 0) return [];
+  const size = largest(nodes);
+  const main = nodes.filter((n) => n.size > size * 0.85);
+  const rows: { y: number; nodes: Node[] }[] = [];
+  // Brackets and fractions can be a little off, so letters set the rows.
+  const isSure = (n: Node) => n.kind === "sign" || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
+  for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || a.y - b.y)) {
+    const row = rows.map((r) => ({ r, off: Math.abs(r.y - n.y) })).sort((a, b) => a.off - b.off)[0];
+    if (row && row.off < (isSure(n) ? 0.3 : 0.6) * size) row.r.nodes.push(n);
+    else rows.push({ y: n.y, nodes: [n] });
+  }
+  if (rows.length < 2) return [[...nodes]];
+  const lines = rows.map((r) => ({ main: [...r.nodes], all: [...r.nodes] }));
+  for (const n of nodes.filter((n) => !main.includes(n))) {
+    const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.3) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
+    const best = lines.map((line) => ({ line, cost: Math.min(...line.main.map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!;
+    best.line.all.push(n);
+  }
+  return lines.map((l) => l.all).sort((a, b) => baseline(a) - baseline(b));
+}
+
+// MARK: One line
+
+/** Goes from left to right. What isn't on the line itself is raised or lowered at the sign before it. */
+function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line): Line {
+  if (nodes.length === 0) return { items: [], size: 1 };
+  const size = largest(nodes);
+  const y = baseline(nodes);
+  const sorted = byX(nodes);
+  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < (n.kind === "sign" || n.kind === "word" ? 0.12 : 0.6);
+  const items: Item[] = [];
+  let end = sorted[0]!.box.x0;
+  for (let i = 0; i < sorted.length; ) {
+    const node = sorted[i]!;
+    const gap = node.box.x0 - end;
+    if (isMain(node)) {
+      items.push({ node, gap });
+      end = Math.max(end, node.box.x1);
+      i++;
+      continue;
+    }
+    const small: Node[] = [];
+    while (i < sorted.length && !isMain(sorted[i]!)) small.push(sorted[i++]!);
+    const before = items.at(-1);
+    const next = sorted[i];
+    const box = coverOf(small);
+    // Closer to the next sign than to the last one, it belongs in front of that.
+    const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
+    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.1 : middleY(n) < y - 0.25));
+    const { raised, lowered } = splitScripts(small, isRaised);
+    const scripts = { ...(lowered.length > 0 ? { lower: readLine(lowered) } : {}), ...(raised.length > 0 ? { upper: readLine(raised) } : {}) };
+    if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...scripts });
+    else items[items.length - 1] = { ...before, ...scripts };
+    end = Math.max(end, box.x1);
+  }
+  return { items, size };
+}
+
+/** The smallest signs go where the index goes that they stand at. */
+function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean): { raised: Node[]; lowered: Node[] } {
+  const size = largest(small);
+  const raised: Node[] = [], lowered: Node[] = [];
+  const direct = small.filter((n) => n.size > size * 0.85);
+  for (const n of direct) (isRaised(n) ? raised : lowered).push(n);
+  for (const n of small.filter((s) => !direct.includes(s))) {
+    const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.2) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
+    const base = direct.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+    (raised.includes(base) ? raised : lowered).push(n);
+  }
+  return { raised, lowered };
+}

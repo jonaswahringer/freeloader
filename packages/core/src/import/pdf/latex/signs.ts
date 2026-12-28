@@ -1,0 +1,132 @@
+import type { Box } from "../engine.ts";
+import { ACCENTS, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
+import { cover, heightOf, type Face, type Node, type Placed } from "./node.ts";
+import type { PrintedFormula, Sign } from "./printed.ts";
+
+/** A formula's ink with every sign known, in em. */
+export interface Ink {
+  readonly nodes: Node[];
+  /** Lines that lie, such as those of fractions. */
+  readonly rules: Box[];
+  /** Lines that stand, between the columns of a table. */
+  readonly bars: Box[];
+}
+
+/** Thicker than this, a shape is a drawing. */
+const LINE = 0.15;
+
+/** Names each sign, or gives undefined when there is one nobody can name, or a drawing. */
+export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: PrintedFormula): Ink | undefined {
+  // Brackets and sums come in sizes of their own, so the letters say how large the type is.
+  const letters = signs.filter((s) => !isLarge(s));
+  const em = Math.max(...(letters.length > 0 ? letters : signs).map((s) => s.size));
+  const scale = (b: Box): Box => ({ x0: (b.x0 - left) / em, y0: (b.y0 - top) / em, x1: (b.x1 - left) / em, y1: (b.y1 - top) / em });
+
+  const nodes: Node[] = [];
+  const pieces: (Placed & { char: string })[] = [];
+  for (const sign of signs) {
+    const char = characterOf(sign);
+    if (char === undefined) return undefined;
+    const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : sign.size / em };
+    if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
+    else nodes.push(toNode(char, placed, faceOf(sign.font)));
+  }
+  const rules: Box[] = [], bars: Box[] = [];
+  for (const shape of shapes.map(scale)) {
+    const [width, height] = [shape.x1 - shape.x0, shape.y1 - shape.y0];
+    if (Math.min(width, height) > LINE) return undefined;
+    (width > height ? rules : bars).push(shape);
+  }
+  return { nodes: [...nodes, ...joinBrackets(pieces)], rules: joinRules(rules), bars };
+}
+
+const isLarge = ({ font, name }: Sign): boolean => /EX|mathx/i.test(font) || SIZED.test(name ?? "");
+
+/** A font of large signs often comes in one size for all sizes of text. */
+const lineSize = (size: number): number => (size > 0.75 ? 1 : size);
+
+/** The end of a name that only says how large the sign is. */
+const SIZED = /(?:display|text|bigg?|Bigg?|big\d|\.\w+)$/;
+
+function characterOf({ name, text, font }: Sign): string | undefined {
+  if (name !== undefined) {
+    if (font.startsWith("TeX-mathx")) return MATHABX_LARGE[name];
+    if (/^TeX-math[ab]/.test(font)) return MATHABX[name];
+    const known = CHARACTERS[name] ?? CHARACTERS[name.replace(SIZED, "")];
+    if (known !== undefined) return /(?:display|text)$/.test(name) ? (LARGE[known] ?? known) : known;
+    // A math font can give its letters any code, but not any name.
+    if (/^[A-Za-z]$/.test(name)) return name;
+  }
+  return text !== "" && !/[\uFFFD\uE000-\uF8FF\0-\x1F]/.test(text) ? text : undefined;
+}
+
+export function faceOf(font: string): Face {
+  if (/^(?:RSFS|rsfs|EUSM|EUSB)/.test(font)) return "script";
+  if (/^(?:CMSY|CMBSY|LMMathSymbols|txsy|pxsy|MTSY|NewTXSY)/.test(font)) return "calligraphic";
+  if (/^(?:MSBM|BBOLD|DSROM|BBM|DSSS|tx[sm]yb|LMMathBB)|blackboard|doublestruck/i.test(font)) return "blackboard";
+  if (/^EUF|fraktur/i.test(font)) return "fraktur";
+  if (/^(?:CMTT|LMMono|SFTT)|mono|courier/i.test(font)) return "mono";
+  const isBold = /^(?:CMBX|CMB\d|CMMIB|SFBX|SFBI|txbmi)|bold|medi|-bd|MIB/i.test(font);
+  const isItalic = /^(?:CMMI|CMTI|CMBXTI|CMSL|CMBXSL|CMU|LMMathItalic|SFTI|SFSL|SFBI)|ital|obl|slant|math?mi|mmi|^(?:r?tx|r?px|zpl)?mi[ab]?\d*$|MI\d*$/i.test(font);
+  if (isBold) return isItalic ? "bold italic" : "bold";
+  if (/^(?:CMSS|LMSans|SFSS)|helvet|sans/i.test(font)) return "sans";
+  return isItalic ? "italic" : "upright";
+}
+
+const PIECES = new Set(["\u0338", "\ue010", "\ue011", "\ue012", "√", "│", "┌", "⏞", "⏟"]);
+
+function toNode(char: string, placed: Placed, face: Face): Node {
+  if (PIECES.has(char) || ACCENTS[char]) return { ...placed, kind: "piece", piece: char };
+  if (OPERATORS[char]) {
+    // Large signs hang below their baseline, and their middle is where a minus would be.
+    const y = (placed.box.y0 + placed.box.y1) / 2 + 0.25 * placed.size;
+    return { ...placed, y, kind: "operator", latex: OPERATORS[char] };
+  }
+  const bracket = BRACKETS[char];
+  if (bracket) return { ...onLine(placed), kind: "bracket", ...bracket };
+  const latex = COMMANDS[char] ?? char;
+  if (/^\p{L}$/u.test(char) || /^[0-9]$/.test(char)) return { ...placed, kind: "sign", latex, face };
+  return { ...placed, kind: "sign", latex };
+}
+
+/** A tall bracket hangs below its baseline too. */
+function onLine(placed: Placed): Placed {
+  return heightOf(placed) > 1.15 * placed.size ? { ...placed, y: (placed.box.y0 + placed.box.y1) / 2 + 0.25 * placed.size } : placed;
+}
+
+/** Tall brackets are put together from pieces that touch, and tall bars from short ones. */
+function joinBrackets(pieces: readonly (Placed & { char: string })[]): Node[] {
+  const columns: (Placed & { char: string })[][] = [];
+  for (const piece of [...pieces].sort((a, b) => a.box.y0 - b.box.y0)) {
+    const column = columns.find((c) => {
+      const last = c.at(-1)!;
+      const [a, b] = [familyOf(last.char), familyOf(piece.char)];
+      const near = a === b && BRACKETS[a]?.side === "either" ? 0.05 : 0.35;
+      return (a === b || a === "" || b === "") && Math.abs(last.box.x0 + last.box.x1 - piece.box.x0 - piece.box.x1) / 2 < near && piece.box.y0 < last.box.y1 + 0.12;
+    });
+    if (column) column.push(piece);
+    else columns.push([piece]);
+  }
+  return columns.map((column) => {
+    const box = cover(column.map((p) => p.box));
+    const ends = column.map((p) => BRACKET_PIECES[p.char]?.end);
+    const family = column.map((p) => familyOf(p.char)).find((f) => f !== "") ?? "{";
+    // A bracket without its upper hook rounds down, one without its lower hook rounds up.
+    const isWhole = !BRACKET_PIECES[column[0]!.char] || !/[[\]]/.test(family) || (ends.includes("top") && ends.includes("bottom"));
+    const char = isWhole ? family : ends.includes("top") ? (family === "[" ? "⌈" : "⌉") : family === "[" ? "⌊" : "⌋";
+    return { ...onLine({ box, y: column[0]!.y, size: column[0]!.size }), kind: "bracket", ...BRACKETS[char]! };
+  });
+}
+
+const familyOf = (char: string): string => BRACKET_PIECES[char]?.of ?? char;
+
+/** A line can be drawn in several strokes. */
+function joinRules(rules: readonly Box[]): Box[] {
+  const out: Box[] = [];
+  for (const rule of [...rules].sort((a, b) => a.x0 - b.x0)) {
+    const i = out.findIndex((o) => Math.abs(o.y0 - rule.y0) < 0.03 && rule.x0 < o.x1 + 0.02);
+    if (i < 0) out.push(rule);
+    else out[i] = cover([out[i]!, rule]);
+  }
+  return out;
+}
