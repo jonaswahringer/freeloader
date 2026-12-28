@@ -169,13 +169,24 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
   const isOnSide = (n: Node) => (side === "over" ? middleY(n) < y : middleY(n) > y) && distance(n) > -0.12 && distance(n) < wall;
   const inside = nodes.filter((n) => isOnSide(n) && middleX(n) > rule.x0 - 0.05 && middleX(n) < rule.x1 + 0.05).sort((a, b) => distance(a) - distance(b));
   if (inside.length === 0 || distance(inside[0]!) > 0.75) return [];
-  const own = [inside[0]!];
+  const own = hangingAt(inside[0]!, inside, 0.22);
+  // A fraction in an index has halves of the smallest size. Around the lower one there can be the other index of the same letter.
+  if (inside[0]!.size < 0.6 && largest(own) > 0.6 && largest(own) < 0.85) {
+    const small = hangingAt(inside[0]!, inside.filter((n) => n.size < 0.6), 0.08);
+    if (Math.abs(centreOf(small) - (rule.x0 + rule.x1) / 2) < 0.08) return small;
+  }
+  return own;
+}
+
+/** All that is about as high as this sign, or as what is as high as it. Small signs can be `slack` further up or down. */
+function hangingAt(first: Node, nodes: readonly Node[], slack: number): Node[] {
+  const own = [first];
   for (let before = 0; before !== own.length; ) {
     before = own.length;
     const area = coverOf(own);
-    for (const n of inside) {
-      const slack = n.size < 0.85 ? 0.22 : -0.05;
-      if (!own.includes(n) && n.box.y0 < area.y1 + slack && n.box.y1 > area.y0 - slack) own.push(n);
+    for (const n of nodes) {
+      const more = n.size < 0.85 ? slack : -0.05;
+      if (!own.includes(n) && n.box.y0 < area.y1 + more && n.box.y1 > area.y0 - more) own.push(n);
     }
   }
   return own;
@@ -263,26 +274,57 @@ function centredOn(middle: number, small: readonly Node[], seeds: readonly Node[
 
 // MARK: Under and over letters
 
-/** Something small can be set right under or over a letter, as in \overset{(3)}{R}. An index stands at its right. */
+/**
+ * Something small can be set right under or over a letter, or over a few terms with their indices,
+ * as in \\overset{(3)}{R}. An index stands at the right.
+ */
 function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
   const size = largest(nodes);
-  for (const base of byX(nodes.filter((n) => n.kind === "sign" && n.size > 0.85 * size))) {
+  const isMain = (n: Node) => n.size > 0.85 * size;
+  for (const first of byX(nodes.filter((n) => n.kind === "sign" && isMain(n)))) {
+    if (!list.includes(first)) continue;
+    const line = byX(list.filter((n) => isMain(n) && Math.abs(n.y - first.y) < 0.3 && n.box.x0 >= first.box.x0));
     for (const side of ["under", "over"] as const) {
-      const gap = (n: Node) => (side === "under" ? n.box.y0 - base.box.y1 : base.box.y0 - n.box.y1);
-      const small = list.filter((n) => n.size < 0.85 * base.size && gap(n) > -0.02 && gap(n) < 0.8);
-      const seeds = small.filter((n) => middleX(n) > base.box.x0 && middleX(n) < base.box.x1);
+      const gap = (n: Node) => (side === "under" ? n.box.y0 - first.box.y1 : first.box.y0 - n.box.y1);
+      const small = list.filter((n) => !isMain(n) && gap(n) > -0.02 && gap(n) < 0.8);
+      const seeds = small.filter((n) => middleX(n) > first.box.x0 && middleX(n) < first.box.x1);
       if (seeds.length === 0) continue;
-      const indices = side === "over" ? [] : list.filter((n) => n.size < 0.85 * base.size && !small.includes(n) && n.box.x0 > base.box.x0 && n.box.x0 < base.box.x1 + 0.4 && middleY(n) > base.box.y0);
-      const run = [middleX(base), centreOf([base, ...indices])].map((middle) => centredOn(middle, small, seeds, 0.06)).find((r) => r && r.length > 1);
-      if (!run || list.some((n) => n !== base && n.size > 0.85 * size && middleX(n) > coverOf(run).x0 && middleX(n) < coverOf(run).x1 && Math.abs(n.y - base.y) < 0.3)) continue;
-      const body = [base, ...indices];
-      const at = list.findIndex((n) => n === base);
-      if (at < 0) continue;
-      list = [...without(list, [...body, ...run]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(run), box: coverOf([...body, ...run]), y: base.y, size: base.size }];
+      const beside = list.filter((n) => !isMain(n) && !small.includes(n) && middleY(n) > first.box.y0 && n.box.x0 > first.box.x0);
+      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, 0.06) })).find(({ body, label }) => label && isLabel(label, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
+      if (!stack?.label) continue;
+      const { body, label } = stack;
+      list = [...without(list, [...body, ...label]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size }];
+      break;
     }
   }
   return list;
+}
+
+/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index. */
+function isLabel(label: readonly Node[], small: readonly Node[], others: readonly Node[]): boolean {
+  const { x0, x1, y0, y1 } = coverOf(label);
+  if (label.length === 1 && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
+  const isNear = ({ box }: Node) => box.x0 < x1 + 0.25 && box.x1 > x0 - 0.25 && box.y0 < y1 + 0.2 && box.y1 > y0 - 0.2;
+  return !small.some((n) => !label.includes(n) && isNear(n)) && !others.some((n) => isNear(n) || (n.box.x0 < x0 && n.box.x1 > x0 - 1 && isNear({ ...n, box: { ...n.box, x1: x0 } })));
+}
+
+const isOver = (x0: number, x1: number, n: Node): boolean => middleX(n) > x0 && middleX(n) < x1;
+
+/** The first letter, the first with its index, the first two, and so on while they hang together. */
+function bodiesFrom(line: readonly Node[], small: readonly Node[]): Node[][] {
+  const bodies: Node[][] = [];
+  let body: Node[] = [];
+  for (const n of line) {
+    if (body.length > 0 && n.box.x0 - coverOf(body).x1 > 0.25) break;
+    body = [...body, n];
+    bodies.push(body);
+    const end = n.box.x1;
+    const next = line[line.indexOf(n) + 1]?.box.x0 ?? Infinity;
+    const indices = small.filter((s) => !body.includes(s) && s.box.x0 > n.box.x0 && s.box.x0 < Math.min(end + 0.6, next));
+    if (indices.length > 0) bodies.push((body = [...body, ...indices]));
+  }
+  return bodies;
 }
 
 // MARK: Rows
@@ -339,15 +381,29 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const box = coverOf(small);
     // Closer to the next sign than to the last one, it belongs in front of that.
     const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
-    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.1 : middleY(n) < y - 0.25));
-    const { raised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
+    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y + 0.05 * size : middleY(n) < y - 0.25 * size));
+    const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
+    const prime = isInFront ? undefined : primeOfGroup(allRaised);
+    const raised = allRaised.filter((n) => n !== prime);
     const readScript = (own: readonly Node[]) => ofIndexSize(readLine(own), size);
     const scripts = { ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) };
     if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...scripts });
     else items[items.length - 1] = { ...before, ...scripts };
+    if (prime) {
+      const { gap, ...own } = items.at(-1)!;
+      items[items.length - 1] = { gap, node: { kind: "group", body: { size, items: [{ ...own, gap: 0 }] }, box: coverOf([...(own.node ? [own.node] : []), ...small]), y, size }, upper: readLine([prime]) };
+    }
     end = Math.max(end, box.x1);
   }
   return { items, size };
+}
+
+/** A prime that stands higher than what is raised before it belongs to all of it, as in {A^{+}}'. */
+function primeOfGroup(raised: readonly Node[]): Node | undefined {
+  const last = byX(raised).at(-1);
+  if (raised.length < 2 || last?.kind !== "sign" || last.latex !== "\\prime") return undefined;
+  const others = raised.filter((n) => n !== last);
+  return Math.abs(last.size - largest(others)) < 0.05 && baseline(others) - last.y > 0.1 ? last : undefined;
 }
 
 /** An index of nothing but an index of its own, as in x^{{}'}, has only signs of the smallest size. */

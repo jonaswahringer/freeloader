@@ -19,7 +19,10 @@ const LINE = 0.15;
 export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: PrintedFormula): Ink | undefined {
   // Brackets and sums come in sizes of their own, so the letters say how large the type is.
   const letters = signs.filter((s) => !isLarge(s));
-  const em = Math.max(...(letters.length > 0 ? letters : signs).map((s) => s.size));
+  const type = Math.max(...(letters.length > 0 ? letters : signs).map((s) => s.size));
+  // Unless all letters are in indices: then a sum is much larger than they are.
+  const large = Math.max(0, ...signs.filter(isLarge).map((s) => s.size));
+  const em = large > 1.3 * type ? large : type;
   const scale = (b: Box): Box => ({ x0: (b.x0 - left) / em, y0: (b.y0 - top) / em, x1: (b.x1 - left) / em, y1: (b.y1 - top) / em });
 
   const nodes: Node[] = [];

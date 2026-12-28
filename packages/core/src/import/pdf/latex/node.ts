@@ -28,6 +28,8 @@ export type Content =
   /** An accent, a line or a brace over or under something. */
   | { readonly kind: "covered"; readonly command: string; readonly body: Line; readonly label?: Line; readonly side: "over" | "under" }
   | { readonly kind: "table"; readonly rows: readonly (readonly Line[])[]; readonly open?: string; readonly close?: string; readonly bars: readonly number[]; readonly rules: readonly number[] }
+  /** Several things that are raised or lowered at as one. */
+  | { readonly kind: "group"; readonly body: Line }
   /** A sign that is drawn over the next one, or pieces of an arrow. They are gone once the signs are joined. */
   | { readonly kind: "piece"; readonly piece: string };
 

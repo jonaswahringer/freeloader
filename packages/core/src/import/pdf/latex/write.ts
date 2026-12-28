@@ -84,6 +84,7 @@ function writeNode(node: Node, style: Style, partner?: "left" | "right"): string
     }
     case "fraction": return writeFraction(node, style);
     case "root": return `\\sqrt${node.index ? `[${writeLine(node.index, "smallest")}]` : ""}{${writeLine(node.body, style)}}`;
+    case "group": return `{${writeLine(node.body, style)}}`;
     case "covered": {
       if (node.command.endsWith("set")) return `${node.command}{${writeLine(node.label!, INDEX[style])}}{${writeLine(node.body, style)}}`;
       const label = node.label ? `${node.side === "over" ? "^" : "_"}{${writeLine(node.label, INDEX[style])}}` : "";
