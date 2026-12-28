@@ -26,10 +26,13 @@ export function fitBrackets(nodes: readonly Node[]): Node[] {
     const main = inside.reduce((a, b) => (b.size > a.size ? b : a));
     if (main.size > 0.85 * open.size) continue;
     const y = mostAgreed(inside.filter((n) => n.size > main.size * 0.85).map((n) => n.y), 0.02);
-    // An index beside a bracket is above or below its middle.
-    if (Math.abs(y - 0.25 * main.size - middleY(open)) > 0.2 * open.size) continue;
-    list[at] = { ...open, y, size: main.size };
-    list[list.indexOf(close)] = { ...close, y, size: main.size };
+    const isOnLine = Math.abs(y - 0.25 * main.size - middleY(open)) < 0.2 * open.size;
+    // An index beside a bracket is above or below its middle. A fraction is both, and its halves are smaller than its line.
+    const isFraction = main.size < 0.6 && inside.every((n) => n.size < 0.6) && Math.abs(middleY({ ...main, box: coverOf(inside) }) - middleY(open)) < 0.1 * open.size;
+    if (!isOnLine && !isFraction) continue;
+    const line = isOnLine ? { y, size: main.size } : { y: middleY(open) + 0.175, size: 0.7 };
+    list[at] = { ...open, ...line };
+    list[list.indexOf(close)] = { ...close, ...line };
   }
   return list;
 }
