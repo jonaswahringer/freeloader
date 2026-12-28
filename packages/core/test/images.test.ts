@@ -146,3 +146,9 @@ test("an image in a footnote follows the note, and its text is no part of it", (
     "footnote: Note / Below it.", "caption: A map [png 20x10]", "caption:  [png 20x10]",
   ]);
 });
+
+test("an image inside the text of a page is read, also with the wrong signs at its end", () => {
+  const data = base64(png(320, 160)).replace(/=*$/, "");
+  for (const end of ["", "=", "==", "===", "\n"]) assert.deepEqual(seen(html(`<img src="data:image/png;base64,${data}${end}">`)), ["caption:  [png 20x10]"], JSON.stringify(end));
+  assert.deepEqual(seen(html('<p>Text.</p><img src="data:image/png;base64,%%%">')), ["paragraph: Text."]);
+});

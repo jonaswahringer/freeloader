@@ -71,10 +71,10 @@ function isOwnOrigin(origin: string | undefined, hosts: ReadonlySet<string>): bo
 }
 
 async function answer(request: IncomingMessage, response: ServerResponse, signal: AbortSignal, slots: Slots, options: RelayOptions): Promise<void> {
-  // Nobody waits for the rest of a question whose sender is slow or gone.
+  // Nobody waits for the rest of a question whose sender is slow or gone. Bun would keep
+  // its connection open, also when the server closes.
   addAbortSignal(signal, request);
   const body = await readBody(request).catch(() => undefined);
-  // Bun keeps a connection open that still waits for a body, also when the server closes.
   if (signal.aborted) return void response.destroy();
   if (body === undefined) return reply(response, 413, { type: "error", code: "invalid", message: "The question is too long." } satisfies AskEvent);
   const parsed = askRequestSchema.safeParse(body);
