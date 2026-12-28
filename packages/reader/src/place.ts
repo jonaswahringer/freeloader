@@ -27,6 +27,11 @@ export function pageAt(pages: readonly Page[], at: Place["at"]): number {
   return after < 0 ? pages.length - 1 : Math.max(0, after - 1);
 }
 
+/** Turns `end` into a real position, so that it stays with its words when the pages change. */
+export function settlePlace(place: Place, pages: readonly Page[]): Place {
+  return place.at === "end" ? { chapter: place.chapter, at: pageStart(pages[pageAt(pages, "end")]!) } : place;
+}
+
 /** The place one page on, or null at either end of the book. */
 export function turnPage(place: Place, pages: readonly Page[], direction: Direction, chapterCount: number): Place | null {
   const target = pageAt(pages, place.at) + (direction === "forward" ? 1 : -1);

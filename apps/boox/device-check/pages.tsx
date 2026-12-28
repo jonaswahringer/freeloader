@@ -1,5 +1,5 @@
 import type { Chapter } from "@freeloader/core";
-import { chapterPieces, paginate, type MeasuredPiece, type Page } from "@freeloader/reader";
+import { chapterPieces, paginate, type MeasuredPiece, type Page, type Piece } from "@freeloader/reader";
 import { registerRootComponent } from "expo";
 import { useEffect, useRef, useState } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
@@ -37,16 +37,27 @@ function Loader() {
 function PageCheck({ jobs }: { jobs: Job[] }) {
   const width = Math.floor(useWindowDimensions().width) - 56;
   const [index, setIndex] = useState(0);
-  const [measured, setMeasured] = useState<MeasuredPiece[] | null>(null);
+  const [set, setSet] = useState<{ measured: MeasuredPiece[]; pieces: Piece[] } | null>(null);
   const totals = useRef({ pages: 0, wrong: 0 });
   const left = useRef(0);
   const job = jobs[index];
   if (!job) return <Text style={{ padding: 40, fontSize: 16 }}>{JSON.stringify(totals.current)}</Text>;
 
   const { path, textSize, chapter } = job;
-  const pieces = chapterPieces(chapter);
-  if (!measured) return <ChapterMeasurer key={index} pieces={pieces} textSize={textSize} width={width} onMeasured={setMeasured} />;
+  if (!set) {
+    return (
+      <ChapterMeasurer
+        key={index}
+        pieces={chapterPieces(chapter)}
+        textSize={textSize}
+        width={width}
+        pageHeight={HEIGHT}
+        onMeasured={(measured, pieces) => setSet({ measured, pieces })}
+      />
+    );
+  }
 
+  const { measured, pieces } = set;
   const pages = paginate(pieces, measured, HEIGHT);
   if (left.current === 0) left.current = pages.length;
   const check = (page: number, height: number) => {
@@ -58,7 +69,7 @@ function PageCheck({ jobs }: { jobs: Job[] }) {
     }
     if (--left.current > 0) return;
     if (index === jobs.length - 1) console.log(`page-check done: ${totals.current.pages} pages, ${totals.current.wrong} wrong`);
-    setMeasured(null);
+    setSet(null);
     setIndex(index + 1);
   };
   return (

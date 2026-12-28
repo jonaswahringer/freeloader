@@ -1,4 +1,4 @@
-import type { Line, MeasuredPiece, Piece } from "@freeloader/reader";
+import { rowOnPage, type Line, type MeasuredPiece, type Piece } from "@freeloader/reader";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { PieceView } from "./PieceView.tsx";
@@ -11,12 +11,15 @@ interface Props {
   pieces: readonly Piece[];
   textSize: number;
   width: number;
-  onMeasured: (measured: MeasuredPiece[]) => void;
+  pageHeight: number;
+  /** `pieces` as they were set: a row too high for a page has lost its columns. */
+  onMeasured: (measured: MeasuredPiece[], pieces: Piece[]) => void;
 }
 
 /** Sets a chapter outside the screen, batch by batch, and reports where its lines break. */
-export function ChapterMeasurer({ pieces, textSize, width, onMeasured }: Props) {
+export function ChapterMeasurer({ pieces, textSize, width, pageHeight, onMeasured }: Props) {
   const [first, setFirst] = useState(0);
+  const [split, setSplit] = useState<ReadonlyMap<number, Piece>>(new Map());
   const measured = useRef<MeasuredPiece[]>([]);
   const waiting = useRef(new Set<number>());
   const batch = pieces.slice(first, first + BATCH);
@@ -27,13 +30,20 @@ export function ChapterMeasurer({ pieces, textSize, width, onMeasured }: Props) 
     measured.current[index] = { lines, spaceBefore };
     if (waiting.current.size > 0) return;
     if (first + BATCH < pieces.length) setFirst(first + BATCH);
-    else onMeasured(measured.current);
+    else onMeasured(measured.current, pieces.map((piece, i) => split.get(i) ?? piece));
+  };
+
+  const reportRow = (index: number, row: Piece, height: number, spaceBefore: number) => {
+    const fitting = rowOnPage(row, height, pageHeight);
+    if (fitting === row) report(index, [{ end: row.text.length, height }], spaceBefore);
+    else setSplit((old) => new Map(old).set(index, fitting)); // set again, now as lines
   };
 
   return (
     <View style={[styles.offscreen, { width, left: -2 * width }]} pointerEvents="none" importantForAccessibility="no-hide-descendants">
-      {batch.map((piece, i) => {
+      {batch.map((original, i) => {
         const index = first + i;
+        const piece = split.get(index) ?? original;
         const style = pieceStyle(piece, textSize);
         const end = piece.text.length;
         return (
@@ -41,7 +51,7 @@ export function ChapterMeasurer({ pieces, textSize, width, onMeasured }: Props) 
             key={index}
             collapsable={false}
             {...(piece.cells && {
-              onLayout: (e) => report(index, [{ end, height: Math.ceil(e.nativeEvent.layout.height) }], style.spaceBefore),
+              onLayout: (e) => reportRow(index, piece, Math.ceil(e.nativeEvent.layout.height), style.spaceBefore),
             })}
           >
             <PieceView
