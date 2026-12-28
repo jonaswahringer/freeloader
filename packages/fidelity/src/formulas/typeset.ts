@@ -102,6 +102,8 @@ const BRACE_LINE = "E154";
 /** A letter this wide is a line: an overline is a stretched dash. */
 const DASHES = new Set(["2013", "2014", "2015", "AF", "332", "2C9", "305"]);
 
+/** Type doesn't get smaller than this, so an index of an index of an index is as large as what it stands at. */
+const SMALLEST = 0.5;
 const WITH_SCRIPTS = /^(?:msub|msup|msubsup|mover|munder|munderover)$/;
 const kindOf = (node: LiteElement): string => String(adaptor.getAttribute(node, "data-mml-node"));
 const hasInk = (node: LiteElement): boolean => /<(?:path|rect|line)/.test(adaptor.outerHTML(node));
@@ -166,7 +168,9 @@ class Page {
   /** Raised and lowered things need something they stand at, and their size says that they do. */
   #checkScripts(node: LiteElement, [base, ...scripts]: readonly Drawn[], size: number): void {
     const signs = scripts.flatMap((s) => s.signs);
-    if (scripts.some((s) => kindOf(s.child) !== "mo" && s.signs.some((sign) => sign.size > 0.95 * size))) this.#fake ??= "a script in full size";
+    const isSmallest = size < 1.1 * SMALLEST;
+    if (!isSmallest && scripts.some((s) => kindOf(s.child) !== "mo" && s.signs.some((sign) => sign.size > 0.95 * size))) this.#fake ??= "a script in full size";
+    if (scripts.some((s) => s.signs.length > 0 && s.signs.every((sign) => /^[()[\]{}⌊⌋⌈⌉⟨⟩]$/u.test(sign.char)))) this.#fake ??= "an index of brackets only";
     if (!base?.isEmpty || (signs.length > 0 && signs.every((s) => s.char === "'"))) return;
     if (/^(?:mover|munder|munderover)$/.test(kindOf(node))) { this.#fake ??= "an accent of nothing"; return; }
     // Something can also stand at the left of a letter, where nothing else could have it.

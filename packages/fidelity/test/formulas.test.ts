@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formulaToLatex, type Box, type PrintedFormula, type Sign } from "@freeloader/core";
 import { faultIn } from "../src/formulas/judge.ts";
+import { cheapestPairing } from "../src/formulas/pairing.ts";
 import { typeset } from "../src/formulas/typeset.ts";
 
 const FONTS: Record<string, string> = { "": "CMR10", upright: "CMR10", italic: "CMMI10", bold: "CMBX10", "bold italic": "CMMIB10", script: "CMSY10", blackboard: "MSBM10", fraktur: "EUFM10" };
@@ -27,6 +28,8 @@ const FORMULAS = [
   "\\hat{\\beta} = \\alpha",
   "f' ( x ) = \\lim_{h \\to 0} \\frac{f ( x + h ) - f ( x )}{h}",
   "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} \\mathbf{v}",
+  "a \\in I_{\\mathbb{R}^{r_{1}}}",
+  "\\left( \\frac{1 + a}{2} \\right) \\left( \\frac{1 - a}{2} \\right) = \\frac{\\frac{1 + a}{2} + 1}{\\frac{1 - a}{2} + 1}",
   "\\begin{aligned} x & = 1 \\\\ y & = 2 \\end{aligned}",
 ];
 
@@ -61,6 +64,13 @@ const WRONG: [what: string, page: string, latex: string][] = [
   ["limits beside an integral", "\\sum_{i} x", "\\sum\\nolimits_{i} x"],
   ["words without their space", "\\text{for all}", "\\text{forall}"],
   ["an accent on another letter", "\\hat{a} b", "a \\hat{b}"],
+  ["an index of the smallest size taken for a factor", "e^{x^{2_{n}}}", "e^{x^{2 n}}"],
+  ["a factor of the smallest size taken for an index", "e^{x^{2 n}}", "e^{x^{2^{n}}}"],
+  ["indices of two rows changed over", "x \\begin{matrix} a_{a}^{b} \\\\ 2^{n} \\end{matrix}", "x \\begin{matrix} a_{n}^{b} \\\\ 2^{a} \\end{matrix}"],
+  ["a bracket taken for an index", "O ( r_{1} )", "O_{(} r_{1} )"],
+  ["an angle bracket taken for an index", "\\langle a \\rangle b", "\\langle a_{\\rangle} b"],
+  ["a bracket drawn into the index before it", "O ( r_{1} ) x", "O ( r_{1 )} x"],
+  ["a row for what stands beside a tall bracket", "\\left( \\begin{matrix} a \\\\ b \\\\ c \\end{matrix} \\right) ,", "\\begin{gathered} \\left( \\begin{matrix} a \\\\ b \\\\ c \\end{matrix} \\right) \\\\ , \\end{gathered}"],
   ["not LaTeX", "x", "\\frac{x"],
 ];
 
@@ -86,6 +96,40 @@ const TRICKS: typeof WRONG = [
 for (const [what, page, latex] of [...WRONG, ...TRICKS]) {
   test(`the judge refuses ${what}`, () => assert.notEqual(faultIn(latex, print(page)), undefined));
 }
+
+test("the rows of a matrix can be closer together on the page than in the typeset one", () => {
+  const latex = "E = \\begin{pmatrix} E_{x}^{1} & E_{y}^{1} \\\\ E_{x}^{2} & E_{y}^{2} \\end{pmatrix}";
+  const page = print(latex);
+  const [upper, middle] = [Math.min(...page.signs.filter((s) => s.text === "E").map((s) => s.baseline)), page.signs[0]!.baseline];
+  const closer = (y: number) => (y < middle - 1 ? 2.1 : y > middle + 1 ? -2.1 : 0);
+  assert.ok(middle - upper > 5);
+  const rowOf = (s: Sign) => (s.x < 25 ? 0 : closer((s.box.y0 + s.box.y1) / 2));
+  const signs = page.signs.map((s) => ({ ...s, baseline: s.baseline + rowOf(s), box: { ...s.box, y0: s.box.y0 + rowOf(s), y1: s.box.y1 + rowOf(s) } }));
+  assert.equal(faultIn(latex, { ...page, signs }), undefined);
+});
+
+test("the judge refuses a row for a comma that hangs out below a tall bracket", () => {
+  const matrix = "\\left( \\begin{matrix} a \\\\ b \\end{matrix} \\right)";
+  const page = print(`${matrix} ,`);
+  const bottom = Math.max(...page.signs.filter((s) => s.text === ")").map((s) => s.box.y1));
+  const signs = page.signs.map((s) => {
+    const down = s.text === "," ? bottom - (s.box.y0 + s.box.y1) / 2 - 0.5 : 0;
+    return { ...s, baseline: s.baseline + down, box: { ...s.box, y0: s.box.y0 + down, y1: s.box.y1 + down } };
+  });
+  assert.match(faultIn(`\\begin{gathered} ${matrix} \\\\ , \\end{gathered}`, { ...page, signs }) ?? "", /a row beside another/);
+});
+
+test("equal things are paired in the cheapest way there is", () => {
+  const orders = (list: readonly number[]): number[][] => (list.length === 0 ? [[]] : list.flatMap((x) => orders(list.filter((y) => y !== x)).map((rest) => [x, ...rest])));
+  for (let seed = 1; seed <= 60; seed++) {
+    const count = (seed % 5) + 1;
+    const costs = Array.from({ length: count }, (_, i) => Array.from({ length: count }, (_, j) => (seed * (i + 3) * (j + 7) * 7919) % 23));
+    const total = (columns: readonly number[]) => columns.reduce((sum, column, row) => sum + costs[row]![column]!, 0);
+    const pairing = cheapestPairing(count, (i, j) => costs[i]![j]!);
+    assert.equal(new Set(pairing).size, count);
+    assert.equal(total(pairing), Math.min(...orders(costs.map((_, i) => i)).map(total)));
+  }
+});
 
 test("the judge accepts an index at the left of a letter, where nothing else could have it", () => {
   assert.equal(faultIn("x = {}^{3} R", print("x = {}^{3} R")), undefined);
