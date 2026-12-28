@@ -116,7 +116,8 @@ function cffNames(program: Uint8Array): readonly string[] | undefined {
   const fonts = readIndex(view, program[2]!);
   const settings = readIndex(view, fonts.end);
   const strings = readIndex(view, settings.end);
-  const top = readSettings(program, settings.items[0]!);
+  if (!settings.items[0]) return undefined;
+  const top = readSettings(program, settings.items[0]);
   const outlines = top.get(CHAR_STRINGS);
   // The letters of fonts for Chinese, Japanese and Korean have numbers and no names.
   if (outlines === undefined || top.has(NUMBERED)) return undefined;
