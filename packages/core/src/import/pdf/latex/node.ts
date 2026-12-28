@@ -20,8 +20,8 @@ export interface Placed {
 export type Content =
   | { readonly kind: "sign"; readonly latex: string; readonly face?: Face | undefined }
   | { readonly kind: "word"; readonly text: string; readonly face: Face }
-  /** A sum, an integral or a word such as "lim", with what stands under and over it. */
-  | { readonly kind: "operator"; readonly latex: string; readonly under?: Line; readonly over?: Line; readonly isWord?: true }
+  /** A sum, an integral or a word such as "lim", with what stands under and over it. A plain word, such as "sin", has nothing there. */
+  | { readonly kind: "operator"; readonly latex: string; readonly under?: Line; readonly over?: Line; readonly isWord?: true; readonly isPlain?: true }
   | { readonly kind: "bracket"; readonly latex: string; readonly side: "open" | "close" | "either" }
   | { readonly kind: "fraction"; readonly top: Line; readonly bottom: Line }
   | { readonly kind: "root"; readonly body: Line; readonly index?: Line }

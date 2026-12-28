@@ -132,7 +132,7 @@ class Reader {
 }
 
 /** Columns are at least this far apart, and the parts of a line never are, but for a quad. */
-const COLUMN_GAP = 0.58;
+const COLUMN_GAP = 0.5;
 
 function middleOf(nodes: readonly Node[]): { box: Box; y: number; size: number } {
   const box = coverOf(nodes);
@@ -186,7 +186,7 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
 /** Gives sums and words such as "lim" what stands under and over them. */
 function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
-  const operators = byX(nodes.filter((n) => n.kind === "operator" && !n.under && !n.over));
+  const operators = byX(nodes.filter((n) => n.kind === "operator" && !n.under && !n.over && !n.isPlain));
   for (const operator of operators) {
     if (operator.kind !== "operator") continue;
     const others = operators.filter((o) => o !== operator);

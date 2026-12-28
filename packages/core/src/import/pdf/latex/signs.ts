@@ -85,6 +85,7 @@ function toNode(char: string, placed: Placed, face: Face): Node {
   const bracket = BRACKETS[char];
   if (bracket) return { ...onLine(placed), kind: "bracket", ...bracket };
   const latex = COMMANDS[char] ?? char;
+  if (char === "-") return { ...placed, kind: "sign", latex, face };
   if (/^\p{L}$/u.test(char) || /^[0-9]$/.test(char)) return { ...placed, kind: "sign", latex, face };
   return { ...placed, kind: "sign", latex };
 }

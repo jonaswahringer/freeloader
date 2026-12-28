@@ -94,7 +94,7 @@ function joinDots(nodes: readonly Node[]): Node[] {
 /** Upright letters that touch are a word. So are two of them with the space of a sentence between. */
 function joinWords(nodes: readonly Node[]): Node[] {
   type Letter = Node & { kind: "sign" };
-  const isLetter = (n: Node): n is Letter => n.kind === "sign" && n.face !== undefined && n.face !== "italic" && n.face !== "bold italic" && /^[A-Za-z]$/.test(n.latex);
+  const isLetter = (n: Node): n is Letter => n.kind === "sign" && n.face !== undefined && n.face !== "italic" && n.face !== "bold italic" && /^[A-Za-z-]$/.test(n.latex);
   const letters = byX(nodes.filter(isLetter));
   const words: Letter[][] = [];
   for (const letter of letters) {
@@ -102,6 +102,8 @@ function joinWords(nodes: readonly Node[]): Node[] {
     if (word) word.push(letter);
     else words.push([letter]);
   }
+  // A hyphen at the end of a word is a minus.
+  for (const word of words) if (word.length > 1 && word.at(-1)!.latex === "-") words.push([word.pop()!]);
   const single = new Set(words.filter((w) => w.length === 1).flat());
   const joined = words.filter((w) => w.length > 1).map((w): Node & { kind: "word" } => ({ kind: "word", text: w.map((l) => l.latex).join(""), face: w[0]!.face!, box: coverOf(w), y: w[0]!.y, size: w[0]!.size }));
   const phrases: (Node & { kind: "word" })[] = [];
@@ -110,7 +112,7 @@ function joinWords(nodes: readonly Node[]): Node[] {
     if (i < 0) phrases.push(word);
     else phrases[i] = { ...phrases[i]!, text: `${phrases[i]!.text} ${word.text}`, box: coverOf([phrases[i]!, word]) };
   }
-  const named = phrases.map((p): Node => (p.face === "upright" && FUNCTIONS[p.text] ? { kind: "operator", latex: `\\${p.text}`, isWord: true, box: p.box, y: p.y, size: p.size } : p));
+  const named = phrases.map((p): Node => (p.face === "upright" && FUNCTIONS[p.text] ? { kind: "operator", latex: `\\${p.text}`, isWord: true, ...(FUNCTIONS[p.text] === "plain" ? { isPlain: true } : {}), box: p.box, y: p.y, size: p.size } : p));
   return [...nodes.filter((n) => !isLetter(n) || single.has(n)), ...named];
 }
 

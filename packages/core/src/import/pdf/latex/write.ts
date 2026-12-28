@@ -15,10 +15,16 @@ export function writeFormula(line: Line): string {
 }
 
 /** In a line of text, sums and integrals are about as tall as the letters around them. */
-function isInText({ items }: Line): boolean {
-  const heights = items.flatMap(({ node }) => (node?.kind === "operator" && !node.isWord && !node.under && !node.over ? [heightOf(node)] : []));
+function isInText(line: Line): boolean {
+  const heights = largeSigns(line).map(heightOf);
   return heights.length > 0 && Math.max(...heights) < 1.25;
 }
+
+/** The sums and integrals that are on the line itself, also those in a root. */
+const largeSigns = ({ items }: Line): Node[] => items.flatMap(({ node }) => {
+  if (node?.kind === "root") return largeSigns(node.body);
+  return node?.kind === "operator" && !node.isWord && !node.under && !node.over ? [node] : [];
+});
 
 /** Lines of one formula, lined up at the first relation of each where they are in the print. */
 function writeRows(rows: readonly Line[]): string {
@@ -45,7 +51,7 @@ function writeLine({ items }: Line, style: Style, mark?: Item): string {
 }
 
 /** TeX sets no space of its own beside a word such as "where". */
-const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && n.face === undefined);
+const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && (n.face === undefined || n.latex === "-"));
 
 /** A command that ends in a letter needs a space before the next letter. Elsewhere one space keeps the parts apart. */
 const joinWords = (parts: readonly string[]): string => parts.filter((p) => p !== "").join(" ");
@@ -157,7 +163,7 @@ const FACES: Record<Face, string> = {
 };
 
 function dress(latex: string, face: Face | undefined): string {
-  if (face === undefined) return latex;
+  if (face === undefined || latex === "-") return latex;
   if (/^[0-9]$/.test(latex)) return face === "bold" || face === "bold italic" ? `\\mathbf{${latex}}` : face === "blackboard" ? `\\mathbb{${latex}}` : latex;
   // Greek letters have their own slant.
   if (latex.length > 1) return face.startsWith("bold") ? `\\boldsymbol{${latex}}` : latex;
@@ -165,6 +171,6 @@ function dress(latex: string, face: Face | undefined): string {
 }
 
 function writeWord(text: string, face: Face): string {
-  if (!text.includes(" ")) return `${FACES[face]}{${text}}`;
+  if (!/[ -]/.test(text)) return `${FACES[face]}{${text}}`;
   return face === "upright" ? `\\text{${text}}` : `${FACES[face]}{${text.replaceAll(" ", "\\ ")}}`;
 }
