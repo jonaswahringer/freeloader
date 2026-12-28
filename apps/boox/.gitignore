@@ -1,0 +1,4 @@
+/android/
+.expo/
+/out/
+device-check/cases.json

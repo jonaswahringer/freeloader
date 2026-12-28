@@ -1,4 +1,5 @@
 import { finishBook, type DraftChapter } from "../../format/draft.ts";
+import { contentHash } from "../../format/hash.ts";
 import type { Book, Diagnostic } from "../../format/schema.ts";
 import { ImportError } from "../errors.ts";
 import { firstTitle, headingCount, outlineBook, outlineChapter } from "../text/outline.ts";
@@ -57,7 +58,7 @@ export function importHtml(pages: readonly HtmlPage[], options: HtmlOptions = {}
   return finishBook({
     title: title ?? "Untitled",
     author,
-    source: { format: "html", name: options.name, content: pages.length === 1 ? pages[0]!.bytes : pages },
+    source: { format: "html", name: options.name, contentHash: contentHash(pages.length === 1 ? pages[0]!.bytes : pages) },
     importer: { name: "html", version: IMPORTER_VERSION },
     chapters,
     diagnostics,

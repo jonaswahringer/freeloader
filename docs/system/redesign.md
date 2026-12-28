@@ -176,7 +176,7 @@ Device note: current Boox models run Android 13–15 with Google Play. RAM range
 
 ## 9. Migration path
 
-> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The Mac shell is decided (react-native-macos), but its first test has not started; see [open-decisions.md](open-decisions.md).
+> **Status, 25 December 2026:** steps 0 to 3 are built in [`packages/`](../../packages/README.md). The reading part of step 4 is built in [`apps/boox`](../../apps/boox/README.md), without Define or notes. The Mac shell is decided (react-native-macos), but its first test has not started; see [open-decisions.md](open-decisions.md).
 
 Build the new app next to the Swift one; keep reading in the Swift app until the new one is better.
 

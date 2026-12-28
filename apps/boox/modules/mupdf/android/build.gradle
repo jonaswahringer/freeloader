@@ -1,0 +1,31 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.wahringer.mupdf'
+version = '1.0.0'
+
+// The app needs the repository too, to package the library.
+rootProject.allprojects {
+  repositories {
+    maven {
+      url 'https://maven.ghostscript.com'
+      content { includeGroup 'com.artifex.mupdf' }
+    }
+  }
+}
+
+android {
+  namespace "com.wahringer.mupdf"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+    consumerProguardFiles 'proguard-rules.pro'
+  }
+}
+
+dependencies {
+  // AGPL: see docs/system/open-decisions.md. Keep in step with mupdf in packages/pdf-mupdf.
+  implementation 'com.artifex.mupdf:fitz:1.28.5'
+}
