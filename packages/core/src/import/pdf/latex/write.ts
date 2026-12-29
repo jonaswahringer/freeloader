@@ -64,7 +64,10 @@ const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && [b
 /** A command that ends in a letter needs a space before the next letter. Elsewhere one space keeps the parts apart. */
 const joinWords = (parts: readonly string[]): string => parts.filter((p) => p !== "").join(" ");
 
-function writeItem({ node, lower, upper }: Item, style: Style, partner: "left" | "right" | undefined): string {
+function writeItem(item: Item, style: Style, partner: "left" | "right" | undefined): string {
+  const { node, lower, upper } = item;
+  const own = node ? integralStyle(node, style) : style;
+  if (own !== style) return `{\\${own}style ${writeItem(item, own, partner)}}`;
   const base = node ? writeNode(node, style, partner) : "{}";
   const index = INDEX[style];
   const primes = upper ? primesOf(upper) : 0;
@@ -72,6 +75,13 @@ function writeItem({ node, lower, upper }: Item, style: Style, partner: "left" |
   if (!upper) return base + below;
   if (primes === upper.items.length) return `${base}${"'".repeat(primes)}${below}`;
   return `${base}${below}^{${writeLine(upper, index)}}`;
+}
+
+/** An integral can be larger in a fraction or a matrix than TeX makes it there, or smaller on a line of its own. Its limits stand elsewhere then. */
+function integralStyle(node: Node, style: Style): Style {
+  if (node.kind !== "operator" || !/int$/.test(node.latex) || (style !== "display" && style !== "text")) return style;
+  const height = heightOf(node) / node.size;
+  return height > 1.8 ? "display" : height < 1.4 ? "text" : style;
 }
 
 /** How many primes a raised line starts with. */
