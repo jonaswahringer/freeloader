@@ -31,6 +31,9 @@ const FORMULAS = [
   "a \\in I_{\\mathbb{R}^{r_{1}}}",
   "\\left( \\frac{1 + a}{2} \\right) \\left( \\frac{1 - a}{2} \\right) = \\frac{\\frac{1 + a}{2} + 1}{\\frac{1 - a}{2} + 1}",
   "\\begin{aligned} x & = 1 \\\\ y & = 2 \\end{aligned}",
+  "\\mathrm{Inv} ( \\mathrm{Pol} ( A ) )",
+  "\\bigcup_{\\substack{\\tau \\subseteq \\sigma \\\\ \\tau \\ \\mathrm{finite}}} C",
+  "e^{- \\frac{r_{H}^{2}}{4 \\theta}}",
 ];
 
 for (const latex of FORMULAS) {

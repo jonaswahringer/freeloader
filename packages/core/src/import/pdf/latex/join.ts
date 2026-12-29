@@ -121,7 +121,8 @@ function joinWords(nodes: readonly Node[]): Node[] {
   const joined = words.filter((w) => w.length > 1).map((w): Node & { kind: "word" } => ({ kind: "word", text: w.map((l) => l.latex).join(""), face: w[0]!.face!, box: coverOf(w), y: w[0]!.y, size: w[0]!.size }));
   const phrases: (Node & { kind: "word" })[] = [];
   for (const word of byX(joined)) {
-    const i = phrases.findIndex((p) => p.face === word.face && isBeside(p, word, 0.16, 0.65) && !FUNCTIONS[word.text] && !FUNCTIONS[p.text]);
+    const isNextTo = (p: Node) => isBeside(p, word, 0.16, 0.65) && !nodes.some((n) => middleX(n) > p.box.x1 && middleX(n) < word.box.x0 && n.box.y0 < word.y && n.box.y1 > word.box.y0);
+    const i = phrases.findIndex((p) => p.face === word.face && isNextTo(p) && !FUNCTIONS[word.text] && !FUNCTIONS[p.text]);
     if (i < 0) phrases.push(word);
     else phrases[i] = { ...phrases[i]!, text: `${phrases[i]!.text} ${word.text}`, box: coverOf([phrases[i]!, word]) };
   }

@@ -243,7 +243,10 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   // A limit with indices of its own is higher than what stands right under the sum.
   const around = list.filter((n) => n.box.x1 > operator.box.x0 - 1.5 && n.box.x0 < operator.box.x1 + 1.5);
   const row = centredOn(middleX(operator), list, seeds, 0.1) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), 0.1);
-  return withRowsBeyond(row ?? hangingTogether(seeds, list), list);
+  const first = row ?? hangingTogether(seeds, list);
+  const beyond = withRowsBeyond(first, list).filter((n) => !first.includes(n));
+  // A further line is centred too, and can have the space between two words in it.
+  return [...first, ...(beyond.length > 0 ? centredOn(middleX(operator), list.filter((n) => !first.includes(n)), beyond, 0.1) ?? beyond : [])];
 }
 
 /** The signs that touch these, and those that touch them. */
@@ -357,7 +360,9 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   const isSure = (n: Node) => (n.kind === "sign" && n.latex !== "\\prime") || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
   // There is no type smaller than the smallest, so there an index is as large as its letter.
   const reach = (n: Node) => (isSure(n) && size > 0.6 ? 0.3 : 0.6);
-  for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || a.y - b.y)) {
+  // Its letter then stands further left than its indices, one of which may be raised.
+  const before = (a: Node, b: Node) => (size > 0.6 ? a.y - b.y : a.box.x0 - b.box.x0);
+  for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || before(a, b))) {
     const row = rows.map((r) => ({ r, off: Math.abs(r.y - n.y) })).sort((a, b) => a.off - b.off)[0];
     if (row && row.off < reach(n) * size) row.r.nodes.push(n);
     else rows.push({ y: n.y, nodes: [n] });
