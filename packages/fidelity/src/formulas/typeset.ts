@@ -122,16 +122,16 @@ class Page {
   #tables = 0;
   #fake: string | undefined;
 
-  visit(node: LiteElement, outer: Matrix, rows: readonly TableRow[]): void {
+  visit(node: LiteElement, outer: Matrix, rows: readonly TableRow[], outerWindow?: Box): void {
     const get = (name: string): string | undefined => adaptor.getAttribute(node, name) as string | undefined;
     const number = (name: string) => Number(get(name) ?? 0);
-    let matrix = outer;
+    let [matrix, window] = [outer, outerWindow];
     for (const [, name, list] of (get("transform") ?? "").matchAll(/(translate|scale)\(([^)]+)\)/g)) {
       const [a = 0, b] = list!.split(/[\s,]+/).map(Number);
       matrix = times(matrix, name === "scale" ? [a, 0, 0, b ?? a, 0, 0] : [1, 0, 0, 1, a, b ?? 0]);
     }
     switch (node.kind) {
-      case "path": this.#letter(get("data-c") ?? "", get("d") ?? "", matrix, rows, node); return;
+      case "path": this.#letter(get("data-c") ?? "", get("d") ?? "", matrix, rows, node, window); return;
       case "rect": {
         const box = boxOf([[number("x"), number("y")], [number("x") + number("width"), number("y") + number("height")]], matrix);
         if (get("data-frame")) for (const side of [{ y1: box.y0 }, { y0: box.y1 }, { x1: box.x0 }, { x0: box.x1 }]) this.#line({ ...box, ...side }, rows);
@@ -142,7 +142,9 @@ class Page {
       case "svg": {
         // Only the root has no place of its own. The others are windows that show a part of a stretched letter.
         const view = (get("viewBox") ?? "0 0 0 0").split(" ").map(Number);
-        if (get("x") !== undefined) matrix = times(matrix, [1, 0, 0, 1, number("x") - view[0]!, number("y") - view[1]!]);
+        if (get("x") === undefined) break;
+        matrix = times(matrix, [1, 0, 0, 1, number("x") - view[0]!, number("y") - view[1]!]);
+        window = boxOf([[view[0]!, view[1]!], [view[0]! + view[2]!, view[1]! + view[3]!]], matrix);
         break;
       }
     }
@@ -154,7 +156,7 @@ class Page {
     const drawn = children.map((child) => {
       const isRow = kind === "mtable" && /^(?:mtr|mlabeledtr)$/.test(kindOf(child));
       const [signs, marks] = [this.#signs.length, this.#marks];
-      this.visit(child, matrix, isRow ? [...rows, { table, row: row++ }] : rows);
+      this.visit(child, matrix, isRow ? [...rows, { table, row: row++ }] : rows, window);
       return { child, signs: this.#signs.slice(signs), isEmpty: this.#marks === marks };
     });
     if (WITH_SCRIPTS.test(kind ?? "")) this.#checkScripts(node, drawn, Math.abs(outer[0]) * 1000);
@@ -181,9 +183,9 @@ class Page {
     if (!isFree || !siblings.slice(at + 1).some(hasInk)) this.#fake ??= "an index of nothing";
   }
 
-  #letter(code: string, path: string, matrix: Matrix, rows: readonly TableRow[], node: LiteElement): void {
+  #letter(code: string, path: string, matrix: Matrix, rows: readonly TableRow[], node: LiteElement, window: Box | undefined): void {
     if (!code || !path) return;
-    const box = boxOf(pointsOf(path), matrix);
+    const box = within(boxOf(pointsOf(path), matrix), window);
     if (TIPS[code]) { this.#tips.push({ box, tip: TIPS[code], rows }); return; }
     if (code === BRACE_LINE) return;
     if (DASHES.has(code) && isLine(code, node)) { this.#rules.push({ ...box, rows }); return; }
@@ -227,6 +229,13 @@ function boxOf(points: readonly (readonly [number, number])[], m: Matrix): Box {
   const xs = points.map(([x, y]) => m[0] * x + m[2] * y + m[4]);
   const ys = points.map(([x, y]) => m[1] * x + m[3] * y + m[5]);
   return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+/** The part of a stretched letter that its window shows. */
+function within(box: Box, window: Box | undefined): Box {
+  if (!window) return box;
+  const clamp = (v: number, low: number, high: number) => Math.min(Math.max(v, low), high);
+  return { x0: clamp(box.x0, window.x0, window.x1), x1: clamp(box.x1, window.x0, window.x1), y0: clamp(box.y0, window.y0, window.y1), y1: clamp(box.y1, window.y0, window.y1) };
 }
 
 const outlines = new Map<string, readonly (readonly [number, number])[]>();

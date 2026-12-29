@@ -64,6 +64,10 @@ const WRONG: [what: string, page: string, latex: string][] = [
   ["limits beside an integral", "\\sum_{i} x", "\\sum\\nolimits_{i} x"],
   ["words without their space", "\\text{for all}", "\\text{forall}"],
   ["an accent on another letter", "\\hat{a} b", "a \\hat{b}"],
+  ["limits of a wide row beside their sum", "\\sum_{0 < i + j < 1 0} x", "\\sum\\nolimits_{0 < i + j < 1 0} x"],
+  ["the limit of a sum given to the next one", "\\sum_{i} \\sum_{j} x", "\\sum \\sum_{i j} x"],
+  ["the limit of a sum put under the letter after it", "\\sum_{i} x_{j}", "\\sum \\underset{i}{x_{j}}"],
+  ["an index under the line of its letter", "\\overline{u}_{i}", "\\overline{u_{i}}"],
   ["an index of the smallest size taken for a factor", "e^{x^{2_{n}}}", "e^{x^{2 n}}"],
   ["a factor of the smallest size taken for an index", "e^{x^{2 n}}", "e^{x^{2^{n}}}"],
   ["indices of two rows changed over", "x \\begin{matrix} a_{a}^{b} \\\\ 2^{n} \\end{matrix}", "x \\begin{matrix} a_{n}^{b} \\\\ 2^{a} \\end{matrix}"],
@@ -117,6 +121,55 @@ test("the judge refuses a row for a comma that hangs out below a tall bracket", 
     return { ...s, baseline: s.baseline + down, box: { ...s.box, y0: s.box.y0 + down, y1: s.box.y1 + down } };
   });
   assert.match(faultIn(`\\begin{gathered} ${matrix} \\\\ , \\end{gathered}`, { ...page, signs }) ?? "", /a row beside another/);
+});
+
+test("a typeset overline is as long as what it covers", () => {
+  const { rules: [line], signs } = typeset("\\overline{a b c d e f}")!;
+  assert.ok(Math.abs(line!.x0 - Math.min(...signs.map((s) => s.box.x0))) < 0.06 && Math.abs(line!.x1 - Math.max(...signs.map((s) => s.box.x1))) < 0.06);
+});
+
+/** Sets one sign of a page right over another one. */
+function setOver(page: PrintedFormula, text: string, over: string, [y0, y1]: readonly [number, number]): PrintedFormula {
+  const base = page.signs.find((s) => s.text === over)!;
+  const middle = (base.box.x0 + base.box.x1) / 2;
+  const box = { x0: middle - 2, x1: middle + 2, y0: base.box.y0 + y0, y1: base.box.y0 + y1 };
+  return { ...page, signs: [...page.signs, { ...base, text, font: "CMR10", box, x: box.x0, baseline: box.y1 }] };
+}
+
+test("the judge refuses a line over a letter that only touches its end", () => {
+  const page = print("\\overline{u_{i}} v_{i}");
+  const [line, v] = [page.shapes[0]!, page.signs.find((s) => s.text === "v")!];
+  const shapes = [{ ...line, x1: v.box.x0 }];
+  assert.equal(faultIn("\\overline{u_{i}} v_{i}", { ...page, shapes }), undefined);
+  assert.notEqual(faultIn("\\overline{u_{i} v}_{i}", { ...page, shapes }), undefined);
+});
+
+test("the judge refuses a lowered index for a raised one, however little they are apart", () => {
+  const page = print("a + b + \\pi^{- 3 / 2} c");
+  const small = Math.min(...page.signs.map((s) => s.size));
+  const signs = page.signs.map((s) => (s.size > small ? s : { ...s, baseline: s.baseline + 1, box: { ...s.box, y0: s.box.y0 + 1, y1: s.box.y1 + 1 } }));
+  assert.equal(faultIn("a + b + \\pi^{- 3 / 2} c", { ...page, signs }), undefined);
+  assert.notEqual(faultIn("a + b + \\pi_{- 3 / 2} c", { ...page, signs }), undefined);
+});
+
+test("signs that a paper built from two others are one", () => {
+  const h = setOver(print("E = h \\nu"), "¯", "h", [1, 1.4]);
+  assert.equal(faultIn("E = \\hbar \\nu", h), undefined);
+  assert.notEqual(faultIn("E = h \\nu", h), undefined);
+  assert.notEqual(faultIn("E = \\bar{h} \\nu", h), undefined);
+  assert.equal(faultIn("E = \\bar{h} \\nu", print("E = \\bar{h} \\nu")), undefined);
+  assert.equal(formulaToLatex(h), "E = \\hbar \\nu");
+  const tilde = print("a \\sim b");
+  const lowered = { ...tilde, signs: tilde.signs.map((s) => (s.text === "∼" ? { ...s, baseline: s.baseline + 2, box: { ...s.box, y0: s.box.y0 + 2, y1: s.box.y1 + 2 } } : s)) };
+  const larger = setOver(lowered, ">", "∼", [-6, -0.5]);
+  assert.equal(faultIn("a \\gtrsim b", larger), undefined);
+  assert.notEqual(faultIn("a \\lesssim b", larger), undefined);
+  assert.equal(formulaToLatex(larger), "a \\gtrsim b");
+});
+
+test("the reader gives nothing when a line is left over", () => {
+  const page = print("a = b");
+  assert.equal(formulaToLatex({ ...page, shapes: [{ x0: 60, y0: 0, x1: 90, y1: 0.4 }] }), undefined);
 });
 
 test("equal things are paired in the cheapest way there is", () => {

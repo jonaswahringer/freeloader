@@ -11,8 +11,9 @@ import { drawsSign, typeset, type Typeset, type TypesetSign } from "./typeset.ts
  * Returns what is wrong, or undefined when the LaTeX is proven. Distances from left to right
  * aren't compared, as every font has its own widths, nor are those between the rows of a table.
  * So it doesn't notice when two columns of a matrix became one, when a column starts at the wrong
- * sign, when a slash slipped into an index, when dots that fall became dots that lie, or whether a
- * script letter is \mathcal or \mathscr.
+ * sign, when dots that fall became dots that lie, or whether a script letter is \mathcal or
+ * \mathscr. In places a slash, a prime or a bracket can slip into an index, and an exponent can
+ * move from a tall bracket to a relation further on.
  */
 export function faultIn(latex: string, formula: PrintedFormula): string | undefined {
   const forbidden = forbiddenCommand(latex, drawsSign);
@@ -283,7 +284,8 @@ function orderFault(pairs: readonly Pair[], printedBars: readonly Box[], setBars
     if (gapBetween(p.a, q.a) < 0.4 && !(inOtherRows(p.b, q.b) ? keepTheirHeights(levelled(p), levelled(q)) : keepTheirHeights(p, q))) return `other heights: ${keyOf(p.b)}, ${keyOf(q.b)}`;
     for (const [op, small] of [[p, q], [q, p]] as const) {
       if (!BIG_OPERATOR.test(op.b.char) || small.b.size > 0.9 * op.b.size) continue;
-      if (isStacked(op.a, small.a) && small.b.box.x0 > op.b.box.x1 + 0.02) return `${keyOf(small.b)} beside ${op.b.char} and not over or under it`;
+      const isBesideIt = small.b.box.x0 > op.b.box.x1 + 0.02 && !goesOnFrom(op.b, small.b, all);
+      if (isStacked(op.a, small.a) && isBesideIt) return `${keyOf(small.b)} beside ${op.b.char} and not over or under it`;
       if (isStacked(op.b, small.b) && small.a.box.x0 > op.a.box.x1 + 0.1) return `${keyOf(small.b)} over or under ${op.b.char} and not beside it`;
     }
   }
@@ -316,6 +318,9 @@ function gapFault(pairs: readonly Pair[], all: readonly Pair[]): string | undefi
 
 /** Whether two neighbours stand to each other as on the page. */
 function keepTheirHeights(p: Pair, q: Pair): boolean {
+  // Raised on the page and lowered in the LaTeX, or the other way round, is never the same.
+  const [up, down] = [p.a.y - q.a.y, p.b.y - q.b.y];
+  if (![p, q].some(({ b }) => ACCENT.test(b.char) || BIG_OPERATOR.test(b.char)) && [p, q].every(hasBaseline) && up * down < 0 && Math.min(Math.abs(up), Math.abs(down)) > 0.1) return false;
   if ([p, q].every(hasSmallestSize)) {
     const [da, db] = [Math.abs(p.a.y - q.a.y), Math.abs(p.b.y - q.b.y)];
     if (Math.min(da, db) < 0.03 && Math.max(da, db) > 0.07) return false;
@@ -347,6 +352,19 @@ function isStacked(op: Sign, small: Sign): boolean {
   return x > op.box.x0 && x < op.box.x1 && (small.box.y0 > op.box.y1 - 0.05 || small.box.y1 < op.box.y0 + 0.05) && small.box.y0 < op.box.y1 + 0.9 && small.box.y1 > op.box.y0 - 0.9;
 }
 
+/** Whether a sign ends a wide row of limits, which goes on past its sum without a gap. */
+function goesOnFrom(op: Sign, last: Sign, all: readonly Pair[]): boolean {
+  const isOutside = (s: Sign) => s.box.y0 > op.box.y1 - 0.05 || s.box.y1 < op.box.y0 + 0.05;
+  if (!isOutside(last)) return false;
+  const row = all.map(({ b }) => b).filter((s) => s !== last && s.size <= 0.9 * op.size && isOutside(s) && Math.abs(middleY(s) - middleY(last)) < 0.5);
+  for (let from = last.box.x0; ; ) {
+    const before = row.filter((s) => s.box.x0 < from && s.box.x1 > from - 0.35);
+    if (before.length === 0) return false;
+    if (before.some((s) => isStacked(op, s))) return true;
+    from = Math.min(...before.map((s) => s.box.x0));
+  }
+}
+
 type TypesetLine = Box & { readonly beside: readonly Pair[] };
 
 /** Each line has to stand between the same signs: a fraction line under one half and over the other. */
@@ -369,6 +387,8 @@ type Side = "above" | "below" | "beside" | "unclear";
 function sideOf(sign: Sign, rule: Box): Side {
   const x = middleX(sign);
   if (sign.box.x1 < rule.x0 - 0.02 || sign.box.x0 > rule.x1 + 0.02) return near(sign, rule) ? "beside" : "unclear";
+  // It can touch the end of the line and still stand beside it.
+  if (x < rule.x0 - 0.1 || x > rule.x1 + 0.1) return near(sign, rule) ? "beside" : "unclear";
   if (x < rule.x0 + 0.05 || x > rule.x1 - 0.05) return "unclear";
   if (!near(sign, rule)) return "unclear";
   const y = (rule.y0 + rule.y1) / 2;
@@ -409,4 +429,10 @@ function levelRows(pairs: readonly Pair[]): (pair: Pair) => Pair {
     const by = moved.get(rowKey(b)) ?? 0;
     return { a, b: { ...b, y: b.y + by, box: { ...b.box, y0: b.box.y0 + by, y1: b.box.y1 + by } } };
   };
+}
+
+/** Signs that stand on their baseline: brackets too, unless they are stretched. */
+function hasBaseline(pair: Pair): boolean {
+  const { a, b } = pair;
+  return isStrict(pair) || (/^[()[\]{}]$/.test(b.char) && [a, b].every((s) => s.box.y1 - s.box.y0 < 1.1 * s.size));
 }

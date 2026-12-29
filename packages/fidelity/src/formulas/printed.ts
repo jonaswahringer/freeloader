@@ -1,5 +1,5 @@
 import type { Box, PrintedFormula, Sign as PrintedSign } from "@freeloader/core";
-import { assemble, BAR_OF_ARROW, cover, HOOK_LEFT, HOOK_RIGHT, plainStyle, spell, type Sign, type Style } from "./sign.ts";
+import { assemble, BAR_OF_ARROW, cover, HOOK_LEFT, HOOK_RIGHT, middleX, middleY, plainStyle, spell, type Sign, type Style } from "./sign.ts";
 
 /** What the judge knows of the page. The signs' lengths are in em of the formula. */
 export interface Printed {
@@ -81,7 +81,7 @@ export function readPrinted(formula: PrintedFormula): Printed {
     signs.push(brace);
     rules = rules.filter((r) => !(r.y0 > brace.box.y0 - 0.1 && r.y1 < brace.box.y1 + 0.1 && r.x0 > brace.box.x0 - 0.1 && r.x1 < brace.box.x1 + 0.1));
   }
-  return { signs: assemble(signs), rules: joined(rules), bars, ...(unknown === undefined ? {} : { unknown }) };
+  return { signs: joinHandmade(assemble(signs)), rules: joined(rules), bars, ...(unknown === undefined ? {} : { unknown }) };
 }
 
 function isLarge({ font, name }: PrintedSign): boolean {
@@ -129,6 +129,22 @@ function bracesOf(tips: readonly { box: Box; tip: string }[]): Sign[] {
     braces.push({ char: first.tip === "down left" ? "⏞" : "⏟", style: "", x: box.x0, y: box.y1, size: 1, box });
   }
   return braces;
+}
+
+/** Signs that papers build from two others: plain TeX draws "ℏ" as an h with a line through it, and "≳" was a sign over a tilde before there was a font with it. */
+function joinHandmade(signs: readonly Sign[]): Sign[] {
+  let list = [...signs];
+  const join = (a: Sign, b: Sign, char: string, y: number) => { list = [...list.filter((s) => s !== a && s !== b), { ...b, char, style: "", y, box: cover(a.box, b.box) }]; };
+  const isCentred = (a: Sign, b: Sign) => Math.abs(middleX(a) - middleX(b)) < 0.15 * b.size && Math.abs(a.size - b.size) < 0.05;
+  for (const line of signs.filter((s) => s.char === "¯")) {
+    const h = list.find((s) => s.char === "h" && s.style === "italic" && isCentred(line, s) && line.box.y0 > s.box.y0 && line.box.y1 < middleY(s));
+    if (h) join(line, h, "ℏ", h.y);
+  }
+  for (const upper of signs.filter((s) => s.char === ">" || s.char === "<")) {
+    const tilde = list.find((s) => s.char === "∼" && isCentred(upper, s) && middleY(upper) < s.box.y0 && s.box.y0 - upper.box.y1 < 0.15 * s.size);
+    if (tilde) join(upper, tilde, upper.char === ">" ? "≳" : "≲", (upper.box.y0 + tilde.box.y1) / 2 + 0.25 * tilde.size);
+  }
+  return list;
 }
 
 /** A line can be drawn in several strokes. */
