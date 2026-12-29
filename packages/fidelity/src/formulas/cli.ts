@@ -6,7 +6,8 @@ import { findFormulas, scorePaper, toCase, type Paper, type Reader, type Verdict
 
 /**
  * `bun run score-formulas cases.json` reads the formulas of the PDFs beside that file as LaTeX and
- * says how many are proven. `--total` prints one line and nothing about single formulas.
+ * says how many are proven, and how many points that is: half a one when only an index has another
+ * size. `--total` prints one line and nothing about single formulas.
  * `--write` finds the formulas of all PDFs in the folder and writes the file, once.
  * `--reader file.ts` tries another `formulaToLatex`. `--out file.json` saves every verdict.
  */
@@ -38,7 +39,9 @@ if (values.write) {
 
 function share(verdicts: readonly Verdict[]): string {
   const proven = verdicts.filter((v) => v.fault === undefined).length;
-  return `${((100 * proven) / verdicts.length).toFixed(1).padStart(5)} %  ${proven} of ${verdicts.length} proven`;
+  const points = verdicts.reduce((sum, v) => sum + v.points, 0);
+  const percent = (n: number) => `${((100 * n) / Math.max(1, verdicts.length)).toFixed(1)} %`;
+  return `${percent(proven).padStart(7)}  ${proven} of ${verdicts.length} proven, ${points} points (${percent(points)})`;
 }
 
 function reasons(verdicts: readonly Verdict[]): string {

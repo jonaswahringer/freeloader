@@ -2,7 +2,7 @@ import type { Box, PrintedFormula } from "@freeloader/core";
 import { forbiddenCommand } from "./commands.ts";
 import { cheapestPairing } from "./pairing.ts";
 import { readPrinted, type Printed } from "./printed.ts";
-import { BIG_OPERATOR, cover, DELIMITER, NOT, middleX, middleY, type Sign } from "./sign.ts";
+import { ACCENT, BIG_OPERATOR, cover, DELIMITER, NOT, middleX, middleY, type Sign } from "./sign.ts";
 import { drawsSign, typeset, type Typeset, type TypesetSign } from "./typeset.ts";
 
 /**
@@ -16,6 +16,40 @@ import { drawsSign, typeset, type Typeset, type TypesetSign } from "./typeset.ts
  * move from a tall bracket to a relation further on.
  */
 export function faultIn(latex: string, formula: PrintedFormula): string | undefined {
+  return judged(latex, formula, (printed, set) => compare(printed, set));
+}
+
+/**
+ * Whether LaTeX is proven but for one thing: some indices are printed in smaller type than it gives
+ * them. That is how a paper looks and not what it says, so each such index is typeset smaller as a
+ * whole, and then compared like any other.
+ */
+export function isProvenButForSmallIndices(latex: string, formula: PrintedFormula): boolean {
+  return judged(latex, formula, (printed, set) => {
+    const smaller = new Set<number>();
+    for (;;) {
+      const fault = faultBetween(printed, { ...set, signs: set.signs.map((s) => (s.index !== undefined && smaller.has(s.index) ? inSmallestType(s) : s)) }, sizeFault);
+      if (!fault) return smaller.size > 0 ? undefined : "proven as it is";
+      const next = (fault.signs ?? []).map((s) => (s.size > SMALLEST_SIZE && s.size < 0.85 ? s.index : undefined));
+      if (next.length === 0 || next.some((index) => index === undefined)) return fault.what;
+      for (const index of next) smaller.add(index!);
+    }
+  }) === undefined;
+}
+
+/** Where an index may have another size, every other sign has to have its own, also one whose size says little elsewhere: only that tells x_{a|_b} from x_a|_b. */
+function sizeFault(pairs: readonly Pair[]): string | undefined {
+  const other = pairs.find(({ a, b }) => !ACCENT.test(b.char) && !isClose(a.size, b.size));
+  return other && `another size: ${keyOf(other.b)}`;
+}
+
+function inSmallestType(sign: TypesetSign): TypesetSign {
+  const by = Math.min(1, SMALLEST_TYPE / sign.size);
+  const { x0, x1, y0, y1 } = sign.box;
+  return { ...sign, size: sign.size * by, box: { x0, x1, y0: sign.y + (y0 - sign.y) * by, y1: sign.y + (y1 - sign.y) * by } };
+}
+
+function judged(latex: string, formula: PrintedFormula, faultOf: (printed: Printed, set: Typeset) => string | undefined): string | undefined {
   const forbidden = forbiddenCommand(latex, drawsSign);
   if (forbidden) return `not structure: ${forbidden}`;
   const printed = readPrinted(formula);
@@ -23,7 +57,7 @@ export function faultIn(latex: string, formula: PrintedFormula): string | undefi
   const set = typeset(latex);
   if (!set) return "not valid LaTeX";
   if (set.fake) return `not structure: ${set.fake}`;
-  return compare(printed, set);
+  return faultOf(printed, set);
 }
 
 /**
@@ -36,7 +70,16 @@ const DRIFT = 0.5;
 /** How much larger or smaller. Small type is 0.7 of the text, and the smallest 0.7 of that. */
 const SIZE = Math.log(1.22);
 
+/** The smallest type TeX has, 0.5 of the text, and what is clearly larger. */
+const SMALLEST_TYPE = 0.5, SMALLEST_SIZE = 0.6;
+
 interface Pair { readonly a: Sign; readonly b: TypesetSign }
+
+interface Fault {
+  readonly what: string;
+  /** The typeset signs that aren't printed where they should be, when that is the fault. */
+  readonly signs?: readonly TypesetSign[];
+}
 
 /** An attempt to match a row: how far each row of the tables inside was moved, and what that left over. */
 interface Try {
@@ -46,29 +89,34 @@ interface Try {
 }
 
 export function compare(printed: Printed, set: Typeset): string | undefined {
+  return faultBetween(printed, set)?.what;
+}
+
+function faultBetween(printed: Printed, set: Typeset, faultOf: (pairs: readonly Pair[]) => string | undefined = () => undefined): Fault | undefined {
   const [a, b] = [printed.signs, set.signs];
   const [bagA, bagB] = [bagOf(a), bagOf(b)];
-  if (bagA !== bagB) return `other signs: ${difference(a, b)}`;
-  if (a.length === 0) return "empty";
-  const pairs = new Map<number | undefined, Pair[]>();
+  if (bagA !== bagB) return { what: `other signs: ${difference(a, b)}` };
+  if (a.length === 0) return { what: "empty" };
+  const pairs = new Map<number | undefined, readonly Pair[]>();
   const rows = byRows(a, b);
   for (const [row, [own, typesetRow]] of rows) {
     const found = matchRow(own, typesetRow);
-    if (typeof found === "string") return found;
+    if ("what" in found) return found;
     pairs.set(row, found);
-    const fault = orderFault(found, printed.bars, set.bars);
-    if (fault) return fault;
+    const what = orderFault(found, printed.bars, set.bars) ?? faultOf(found);
+    if (what) return { what };
   }
   if (rows.size > 1) {
     const heights = [...rows.values()].map(([own]) => mainHeight(own));
-    if (heights.some((h, i) => i > 0 && h - heights[i - 1]! < 0.7)) return "rows that aren't rows";
+    if (heights.some((h, i) => i > 0 && h - heights[i - 1]! < 0.7)) return { what: "rows that aren't rows" };
     const areas = [...rows.values()].map(([own]) => own.map((sign) => sign.box).reduce(cover));
-    if (areas.some((area, i) => areas.slice(0, i).some((above) => isBeside(area, above)))) return "a row beside another";
+    if (areas.some((area, i) => areas.slice(0, i).some((above) => isBeside(area, above)))) return { what: "a row beside another" };
   }
-  if (printed.bars.length !== set.bars.length) return `${printed.bars.length} upright lines typeset as ${set.bars.length}`;
+  if (printed.bars.length !== set.bars.length) return { what: `${printed.bars.length} upright lines typeset as ${set.bars.length}` };
   // A line is compared with its own row: the rows around it can be shifted to the side.
   const all = [...pairs.values()].flat();
-  return ruleFault(printed.rules, set.rules.map((rule) => ({ ...rule, beside: pairs.get(rule.rows[0]?.row) ?? all })));
+  const what = ruleFault(printed.rules, set.rules.map((rule) => ({ ...rule, beside: pairs.get(rule.rows[0]?.row) ?? all })));
+  return what === undefined ? undefined : { what };
 }
 
 /** What stands beside a tall bracket is no row of its own, even when it hangs out a little. */
@@ -143,22 +191,19 @@ function isLoose(s: Sign): boolean {
   return BIG_OPERATOR.test(s.char) || DELIMITER.test(s.char) || s.char === "⏞" || s.char === "⏟";
 }
 
-/** Accents stand as high as their font wants them to. */
-const ACCENT = /^[~^¯˙¨ˇ˘´`˚⃗⃛]$/u;
-
 // MARK: One row
 
 /**
  * Finds for every typeset sign the printed one. Rows of tables inside may be spaced differently,
  * so a few spacings are tried, and then each row may move as a whole.
  */
-function matchRow(a: readonly Sign[], b: readonly TypesetSign[]): Pair[] | string {
+function matchRow(a: readonly Sign[], b: readonly TypesetSign[]): readonly Pair[] | Fault {
   const own = grouped(a, keyOf);
   const groups = grouped(b, rowKey);
   const plain = b.filter((s) => s.rows.length === 0 && !isLoose(s));
   const seen = plain.length > 0 ? plain : b;
   const votes = seen.flatMap((s) => (own.get(keyOf(s)) ?? []).filter((p) => isClose(p.size, s.size)).map((p) => p.y - s.y));
-  if (votes.length === 0) return "all signs in another size";
+  if (votes.length === 0) return { what: "all signs in another size", signs: seen };
   const tables = b.some((s) => s.rows.length > 0);
   const heights = tables ? tableHeights(groups) : new Map<string, number>();
   let best: Try | undefined;
@@ -171,8 +216,10 @@ function matchRow(a: readonly Sign[], b: readonly TypesetSign[]): Pair[] | strin
     }
   }
   if (tables) best = settleRows(own, b, groups, best!);
-  if (best!.missing.length > 0) return `${best!.missing.length} of ${a.length} signs elsewhere: ${best!.missing.slice(0, 5).map(keyOf).join(", ")}`;
-  return (tables ? tableFault(best!, groups) : undefined) ?? best!.pairs;
+  const { missing, pairs } = best!;
+  if (missing.length > 0) return { what: `${missing.length} of ${a.length} signs elsewhere: ${missing.slice(0, 5).map(keyOf).join(", ")}`, signs: missing };
+  const what = tables ? tableFault(best!, groups) : undefined;
+  return what === undefined ? pairs : { what };
 }
 
 /** Moves one row of a table at a time to where more of its signs are printed. */

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { importPdf, type PrintedFormula } from "@freeloader/core";
 import { mupdfEngine } from "@freeloader/pdf-mupdf";
-import { faultIn } from "./judge.ts";
+import { faultIn, isProvenButForSmallIndices } from "./judge.ts";
 
 export type Reader = (formula: PrintedFormula) => string | undefined;
 
@@ -16,6 +16,8 @@ export interface Verdict {
   latex: string | undefined;
   /** What is wrong, or undefined when the LaTeX is proven. */
   fault: string | undefined;
+  /** 1 for proven LaTeX, and half a point when only the type size of an index is another one. */
+  points: 0 | 0.5 | 1;
 }
 
 export async function findFormulas(path: string): Promise<PrintedFormula[]> {
@@ -42,7 +44,7 @@ export async function scorePaper(paper: Paper, folder: string, read: Reader): Pr
     const own = placesOf(printed);
     const shareIn = (places: ReadonlySet<string>) => own.filter((s) => places.has(s)).length / own.length;
     const best = found.filter((f) => f.formula.page === printed.page).map(({ formula, places }) => ({ formula, share: shareIn(places) })).sort((a, b) => b.share - a.share)[0];
-    if (!best || best.share < 0.9) return { page: printed.page, latex: undefined, fault: "not found whole" };
+    if (!best || best.share < 0.9) return { page: printed.page, latex: undefined, fault: "not found whole", points: 0 };
     return judge(printed, best.formula, read);
   });
 }
@@ -53,7 +55,10 @@ function judge(printed: PrintedFormula, found: PrintedFormula, read: Reader): Ve
     // A copy, so that the reader can't change what the next one gets.
     latex = read(structuredClone(found));
   } catch (error) {
-    return { page: printed.page, latex, fault: `crash: ${(error as Error).message}` };
+    return { page: printed.page, latex, fault: `crash: ${(error as Error).message}`, points: 0 };
   }
-  return { page: printed.page, latex, fault: latex === undefined ? "not read" : faultIn(latex, printed) };
+  if (latex === undefined) return { page: printed.page, latex, fault: "not read", points: 0 };
+  const fault = faultIn(latex, printed);
+  const points = fault === undefined ? 1 : isProvenButForSmallIndices(latex, printed) ? 0.5 : 0;
+  return { page: printed.page, latex, fault, points };
 }

@@ -1,6 +1,6 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
-import { byX, coverOf, heightOf, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, heightOf, isPrime, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
@@ -465,8 +465,8 @@ function primeOfGroup(raised: readonly Node[]): Node | undefined {
   return Math.abs(last.size - largest(others)) < 0.05 && baseline(others) - last.y > 0.1 ? last : undefined;
 }
 
-/** An index of nothing but an index of its own, as in x^{{}'}, has only signs of the smallest size. */
-const ofIndexSize = (line: Line, size: number): Line => (line.size < 0.6 * size ? { size: 0.7 * size, items: [{ gap: 0, upper: line }] } : line);
+/** A prime of the smallest type is an index of an index, as in x^{{}'}. Anything else is an index that is printed small. */
+const ofIndexSize = (line: Line, size: number): Line => (line.size < 0.6 * size && isPrime(line) ? { size: 0.7 * size, items: [{ gap: 0, upper: line }] } : line);
 
 /** The smallest signs go where the index goes that they stand at. Above `top` nothing belongs to a lowered one. */
 function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean, top: number): { raised: Node[]; lowered: Node[] } {

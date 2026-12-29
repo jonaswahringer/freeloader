@@ -6,11 +6,13 @@ import "mathjax-full/js/input/tex/AllPackages.js";
 import { TeX } from "mathjax-full/js/input/tex.js";
 import { mathjax } from "mathjax-full/js/mathjax.js";
 import { SVG } from "mathjax-full/js/output/svg.js";
-import { assemble, cover, plainStyle, spell, styleOfCode, type Sign, type Style } from "./sign.ts";
+import { ACCENT, assemble, cover, plainStyle, spell, styleOfCode, type Sign, type Style } from "./sign.ts";
 
 /** A sign and the rows of tables it stands in, from the outermost one in. */
 export interface TypesetSign extends Sign {
   readonly rows: readonly TableRow[];
+  /** Which index or limit it is a part of, the innermost one, when its size may differ. Each has its own number. */
+  readonly index?: number | undefined;
 }
 
 export interface TableRow {
@@ -46,7 +48,7 @@ export function typeset(latex: string): Typeset | undefined {
     return undefined;
   }
   const page = new Page();
-  page.visit(root, [0.001, 0, 0, 0.001, 0, 0], []);
+  page.visit(root, [0.001, 0, 0, 0.001, 0, 0], { rows: [] });
   return page.done();
 }
 
@@ -108,6 +110,14 @@ const WITH_SCRIPTS = /^(?:msub|msup|msubsup|mover|munder|munderover)$/;
 const kindOf = (node: LiteElement): string => String(adaptor.getAttribute(node, "data-mml-node"));
 const hasInk = (node: LiteElement): boolean => /<(?:path|rect|line)/.test(adaptor.outerHTML(node));
 
+/** What an element stands in. */
+interface Place {
+  readonly rows: readonly TableRow[];
+  readonly index?: number | undefined;
+  /** The part of a stretched letter that shows. */
+  readonly window?: Box;
+}
+
 interface Drawn {
   readonly child: LiteElement;
   readonly signs: readonly Sign[];
@@ -120,18 +130,22 @@ class Page {
   readonly #rules: Typeset["rules"][number][] = [];
   readonly #bars: Box[] = [];
   #tables = 0;
+  #indices = 0;
+  /** The indices whose size has to be right. */
+  readonly #sized = new Set<number>();
   #fake: string | undefined;
 
-  visit(node: LiteElement, outer: Matrix, rows: readonly TableRow[], outerWindow?: Box): void {
+  visit(node: LiteElement, outer: Matrix, outerPlace: Place): void {
     const get = (name: string): string | undefined => adaptor.getAttribute(node, name) as string | undefined;
     const number = (name: string) => Number(get(name) ?? 0);
-    let [matrix, window] = [outer, outerWindow];
+    let [matrix, place] = [outer, outerPlace];
+    const { rows } = place;
     for (const [, name, list] of (get("transform") ?? "").matchAll(/(translate|scale)\(([^)]+)\)/g)) {
       const [a = 0, b] = list!.split(/[\s,]+/).map(Number);
       matrix = times(matrix, name === "scale" ? [a, 0, 0, b ?? a, 0, 0] : [1, 0, 0, 1, a, b ?? 0]);
     }
     switch (node.kind) {
-      case "path": this.#letter(get("data-c") ?? "", get("d") ?? "", matrix, rows, node, window); return;
+      case "path": this.#letter(get("data-c") ?? "", get("d") ?? "", matrix, node, place); return;
       case "rect": {
         const box = boxOf([[number("x"), number("y")], [number("x") + number("width"), number("y") + number("height")]], matrix);
         if (get("data-frame")) for (const side of [{ y1: box.y0 }, { y0: box.y1 }, { x1: box.x0 }, { x0: box.x1 }]) this.#line({ ...box, ...side }, rows);
@@ -144,7 +158,7 @@ class Page {
         const view = (get("viewBox") ?? "0 0 0 0").split(" ").map(Number);
         if (get("x") === undefined) break;
         matrix = times(matrix, [1, 0, 0, 1, number("x") - view[0]!, number("y") - view[1]!]);
-        window = boxOf([[view[0]!, view[1]!], [view[0]! + view[2]!, view[1]! + view[3]!]], matrix);
+        place = { ...place, window: boxOf([[view[0]!, view[1]!], [view[0]! + view[2]!, view[1]! + view[3]!]], matrix) };
         break;
       }
     }
@@ -153,13 +167,37 @@ class Page {
     let row = 0;
     const children = childrenOf(node);
     if (kind === "mtable" && children.some((c) => c.kind === "line") && children.every((c) => childrenOf(c).length < 2)) this.#fake ??= "a fraction written as a table";
-    const drawn = children.map((child) => {
+    const hasScripts = WITH_SCRIPTS.test(kind ?? "");
+    const [first, size] = [this.#signs.length, Math.abs(outer[0]) * 1000];
+    let neighbours: readonly (number | undefined)[] = [];
+    const drawn = children.map((child, i) => {
       const isRow = kind === "mtable" && /^(?:mtr|mlabeledtr)$/.test(kindOf(child));
       const [signs, marks] = [this.#signs.length, this.#marks];
-      this.visit(child, matrix, isRow ? [...rows, { table, row: row++ }] : rows, window);
+      const index = hasScripts && i > 0 ? this.#indices++ : undefined;
+      if (i === 1 && hasScripts) neighbours = this.#smallBefore(first, size).map((s) => s.index);
+      this.visit(child, matrix, {
+        ...place,
+        ...(isRow ? { rows: [...rows, { table, row: row++ }] } : {}),
+        ...(index === undefined ? {} : { index }),
+      });
+      // Only their sizes tell x_{a_b}, x_{{}_a b} and {x_a}_b apart, so where an index has another one in it or before it, each has to have its own.
+      if (index !== undefined && this.#signs.slice(signs).some((s) => !ACCENT.test(s.char))) {
+        if (place.index !== undefined) this.#sized.add(place.index);
+        if (neighbours.length > 0) for (const n of [index, ...neighbours]) if (n !== undefined) this.#sized.add(n);
+      }
       return { child, signs: this.#signs.slice(signs), isEmpty: this.#marks === marks };
     });
-    if (WITH_SCRIPTS.test(kind ?? "")) this.#checkScripts(node, drawn, Math.abs(outer[0]) * 1000);
+    if (hasScripts) this.#checkScripts(node, drawn, size);
+  }
+
+  /** What an index right behind another one stands behind: the small signs at the end of its base, or before an empty one. */
+  #smallBefore(first: number, size: number): readonly TypesetSign[] {
+    const isSmall = (s: Sign) => s.size < 0.95 * size;
+    let from = first;
+    if (this.#signs.length === first) while (from > 0 && isSmall(this.#signs[from - 1]!)) from--;
+    const before = this.#signs.slice(from);
+    const end = Math.max(...before.map((s) => s.box.x1));
+    return before.some((s) => isSmall(s) && s.box.x1 > end - 0.2) ? before.filter(isSmall) : [];
   }
 
   /** How much is drawn so far. */
@@ -183,7 +221,7 @@ class Page {
     if (!isFree || !siblings.slice(at + 1).some(hasInk)) this.#fake ??= "an index of nothing";
   }
 
-  #letter(code: string, path: string, matrix: Matrix, rows: readonly TableRow[], node: LiteElement, window: Box | undefined): void {
+  #letter(code: string, path: string, matrix: Matrix, node: LiteElement, { rows, index, window }: Place): void {
     if (!code || !path) return;
     const box = within(boxOf(pointsOf(path), matrix), window);
     if (TIPS[code]) { this.#tips.push({ box, tip: TIPS[code], rows }); return; }
@@ -195,7 +233,7 @@ class Page {
       const style = plainStyle(char, styleOfOutline(path) ?? styleOfCode(point) ?? "");
       const width = (box.x1 - box.x0) / chars.length;
       const own = chars.length > 1 ? { ...box, x0: box.x0 + width * i, x1: box.x0 + width * (i + 1) } : box;
-      this.#signs.push({ char, style, x: matrix[4] + (own.x0 - box.x0), y: matrix[5], size: Math.abs(matrix[0]) * 1000, box: own, rows, ...(chars.length > 1 ? { isPart: true } : {}) });
+      this.#signs.push({ char, style, x: matrix[4] + (own.x0 - box.x0), y: matrix[5], size: Math.abs(matrix[0]) * 1000, box: own, rows, index, ...(chars.length > 1 ? { isPart: true } : {}) });
     });
   }
 
@@ -205,7 +243,7 @@ class Page {
   }
 
   done(): Typeset {
-    const signs = assemble(this.#signs) as TypesetSign[];
+    const signs = (assemble(this.#signs) as TypesetSign[]).map((s) => (s.index !== undefined && this.#sized.has(s.index) ? { ...s, index: undefined } : s));
     const left = [...this.#tips].sort((a, b) => a.box.x0 - b.box.x0);
     while (left.length > 0) {
       const own = left.filter((t) => Math.abs((t.box.y0 + t.box.y1) / 2 - (left[0]!.box.y0 + left[0]!.box.y1) / 2) < 0.5).slice(0, 4);

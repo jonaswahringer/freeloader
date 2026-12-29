@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { formulaToLatex, type Box, type PrintedFormula, type Sign } from "@freeloader/core";
-import { faultIn } from "../src/formulas/judge.ts";
+import { faultIn, isProvenButForSmallIndices } from "../src/formulas/judge.ts";
 import { cheapestPairing } from "../src/formulas/pairing.ts";
 import { typeset } from "../src/formulas/typeset.ts";
 
@@ -107,6 +107,57 @@ const TRICKS: typeof WRONG = [
 
 for (const [what, page, latex] of [...WRONG, ...TRICKS]) {
   test(`the judge refuses ${what}`, () => assert.notEqual(faultIn(latex, print(page)), undefined));
+}
+
+/** The same page with some of its signs in the smallest type, each where it was. */
+function inSmallestType(page: PrintedFormula, ...texts: string[]): PrintedFormula {
+  const signs = page.signs.map((s) => {
+    const by = texts.includes(s.text) ? 5 / s.size : 1;
+    const middle = (s.box.x0 + s.box.x1) / 2;
+    const scale = (value: number, from: number) => from + (value - from) * by;
+    const box = { x0: scale(s.box.x0, middle), x1: scale(s.box.x1, middle), y0: scale(s.box.y0, s.baseline), y1: scale(s.box.y1, s.baseline) };
+    return { ...s, x: scale(s.x, middle), size: s.size * by, box };
+  });
+  return { ...page, signs };
+}
+
+const SMALL: [latex: string, small: string[]][] = [
+  ["H_{W} ( r )", ["W"]],
+  ["x_{a b} + y_{c}", ["a", "b"]],
+  ["\\sum_{i} x_{j}", ["i"]],
+];
+
+for (const [latex, small] of SMALL) {
+  test(`${latex} with an index in the smallest type is right but for its size, and the reader reads it`, () => {
+    const page = inSmallestType(print(latex), ...small);
+    assert.notEqual(faultIn(latex, page), undefined);
+    assert.ok(isProvenButForSmallIndices(latex, page));
+    assert.equal(formulaToLatex(page), latex);
+  });
+}
+
+const NOT_ONLY_SMALL: [what: string, page: PrintedFormula, latex: string][] = [
+  ["what is proven as it is", print("x_{a}"), "x_{a}"],
+  ["an index that is small in part", inSmallestType(print("x_{a b}"), "b"), "x_{a b}"],
+  ["an index of an index put on its line", print("x_{a_{b}}"), "x_{a b}"],
+  ["an index of an index put beside it", print("x_{a_{b}}"), "{x_{a}}_{b}"],
+  ["a small index made an index of an index", inSmallestType(print("x_{a b}"), "a", "b"), "x_{a_{b}}"],
+  ["a small index raised", inSmallestType(print("x_{a}"), "a"), "x^{a}"],
+  ["a small index on the wrong letter", inSmallestType(print("x_{a} y"), "a"), "x y_{a}"],
+  ["a small letter that is no index", inSmallestType(print("x a"), "a"), "x a"],
+  ["an index of an index put before the next letter", print("x_{a_{b}} y"), "x_{a} {{}_{b} y}"],
+  ["an index of an index put before the next cell", print("\\begin{aligned} x_{a_{b}} & = y \\\\ z & = w \\end{aligned}"), "\\begin{aligned} x_{a} & {}_{b} = y \\\\ z & = w \\end{aligned}"],
+  ["an index of a sign in an index put behind it", print("x_{+_{a}} y"), "x_{+} {}_{a} y"],
+  ["an index of an index put beside a wide accent", print("\\widehat{x_{a_{b}}}"), "\\widehat{x_{a}}_{b}"],
+  ["a line in an index put on the line of the letter", print("x_{a |_{b}}"), "x_{a} |_{b}"],
+  ["an index of a line in an index put beside it", print("x_{|_{b}} y"), "x_{| b} y"],
+  ["an index of dots in an index put beside them", print("x_{\\ldots_{b}}"), "x_{\\ldots b}"],
+  ["an index at the left in an index taken for the first of two", print("n_{{}^{3} H}"), "{n_{3}}_{H}"],
+  ["two small indices of a letter taken for an index of an index", inSmallestType(print("{x^{a}}_{b}"), "a", "b"), "x^{a_{b}}"],
+];
+
+for (const [what, page, latex] of NOT_ONLY_SMALL) {
+  test(`only the size of an index can be another one, not ${what}`, () => assert.equal(isProvenButForSmallIndices(latex, page), false));
 }
 
 test("the rows of a matrix can be closer together on the page than in the typeset one", () => {

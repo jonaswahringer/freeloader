@@ -22,6 +22,9 @@ export type Style = "" | "upright" | "italic" | "bold" | "bold italic" | "script
 export const BIG_OPERATOR = /^[∑∏∐∫∮⋃⋂⨁⨂⨀⨄⨆⋁⋀]$/u;
 export const DELIMITER = /^[()[\]{}|‖⌊⌋⌈⌉⟨⟩/\\√↑↓]$/u;
 
+/** Accents stand as high as their font wants them to. */
+export const ACCENT = /^[~^¯˙¨ˇ˘´`˚⃗⃛]$/u;
+
 /** Characters that look the same, or that fonts and typesetters don't agree on. */
 const SAME: Record<string, string> = {
   "−": "-", "–": "-", "‐": "-", "\u00ad": "-", "∣": "|", "❘": "|", "⏐": "|", "∥": "‖", "∗": "*", "⋅": "·", "•": "∙",

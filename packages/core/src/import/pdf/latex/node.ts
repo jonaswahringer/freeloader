@@ -60,7 +60,7 @@ export function isSenseless({ items }: Line): boolean {
 }
 
 /** A prime of the smallest type is written as an index of an index. */
-const isPrime = (line: Line | undefined): boolean => line?.items.length === 1 && line.items[0]!.node?.kind === "sign" && line.items[0]!.node.latex === "\\prime";
+export const isPrime = (line: Line | undefined): boolean => line?.items.length === 1 && line.items[0]!.node?.kind === "sign" && line.items[0]!.node.latex === "\\prime";
 
 function linesIn(node: Node): (Line | undefined)[] {
   switch (node.kind) {
