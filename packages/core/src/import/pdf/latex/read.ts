@@ -302,7 +302,9 @@ function indicesInNextRow(letters: readonly Node[], operator: Node, small: reado
 function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]): Node[] {
   const gap = (n: Node) => gapTo(operator, side, n);
   const closest = isIntegral(operator) ? -0.02 : -0.12;
-  const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && gap(n) < 0.55);
+  // Dots and commas are low in their row, which is as close as a letter of theirs would be.
+  const rowGap = (n: Node) => (side === "under" ? Math.min(gap(n), n.y - 0.43 * n.size - operator.box.y1) : gap(n));
+  const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && rowGap(n) < 0.55);
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
   if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator), list, seeds, 0.35) ?? [], list);

@@ -41,6 +41,7 @@ const FORMULAS = [
   "x + \\tfrac{\\rho_{( \\tilde{\\omega}^{[ \\widetilde{\\jmath} , j ]} ) \\eta}^{2}}{\\gamma^{2} + 1}",
   "\\left[ \\left[ \\frac{a}{b} \\right]_{1 \\leq l \\leq k} \\right]_{k \\geq 1}",
   "( \\widetilde{b_{-} b_{+} b_{-}^{- 1}} )_{+} = \\widehat{x y}_{i}",
+  "\\sup_{f_{1} , \\ldots , f_{n}} \\sum_{i = 1}^{n} f_{i}",
 ];
 
 for (const latex of FORMULAS) {
