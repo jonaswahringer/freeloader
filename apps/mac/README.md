@@ -29,13 +29,11 @@ apps/mac/modules        what React Native can't do on the Mac          ← Swift
 | Module | Does |
 | --- | --- |
 | `mac-shell` | Windows, menu bar, open dialog, recent files, last session |
-| `chapter-text` | Shows a chapter in the system's text view: selection, Look Up, Find |
+| `chapter-text` | Shows a chapter with its pictures in the system's text view: selection, Look Up, Find |
 | `pdf-engine` | MuPDF's C library behind the core's PDF engine port |
 
 Each is used through its `index.ts` only. What the text looks like is decided in
 `src/reading/styled-text.ts`; the native view draws what it is told.
-
-**View › Draw Text with React Native** (⌥⌘R) shows the same chapter without the native view, to compare.
 
 ## Check it
 

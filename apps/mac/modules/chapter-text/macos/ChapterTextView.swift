@@ -15,6 +15,9 @@ final class ChapterTextView: ExpoView {
   // TextKit 2 sets only what is on screen, which keeps long chapters quick.
   private let text = NSTextView(usingTextLayoutManager: true)
   private var chapter = StyledChapter.empty
+  /// The pictures of the chapter. They stay when only the text size changes.
+  private var library = PictureLibrary.empty
+  private var isContentNew = false
   /// The first character on screen. It stays there when the window is resized.
   private var top = 0
   private var wanted: TextPlace?
@@ -43,12 +46,28 @@ final class ChapterTextView: ExpoView {
     center.addObserver(self, selector: #selector(selected), name: NSTextView.didChangeSelectionNotification, object: text)
   }
 
-  func show(_ json: String) {
-    guard let chapter = StyledChapter(json: json) else { return }
+  /// The chapter's paragraphs, as styled-text.ts writes them.
+  var content = "[]" {
+    didSet { isContentNew = isContentNew || content != oldValue }
+  }
+  /// The pictures in them, by id.
+  var pictures = "{}" {
+    didSet {
+      guard pictures != oldValue else { return }
+      library = PictureLibrary(json: pictures) ?? .empty
+      isContentNew = true
+    }
+  }
+
+  func showContent() {
+    guard isContentNew else { return }
+    isContentNew = false
+    guard let chapter = StyledChapter(json: content, pictures: library) else { return }
     // The same chapter in another size keeps its place.
     let place = wanted ?? (chapter.paragraphCount == self.chapter.paragraphCount ? self.chapter.place(at: top) : TextPlace())
     self.chapter = chapter
     text.textStorage?.setAttributedString(chapter.string)
+    placeNumbers()
     wanted = place
     needsLayout = true
   }
@@ -69,6 +88,7 @@ final class ChapterTextView: ExpoView {
       scroll.frame = bounds
       let margin = max(Self.narrowestMargin, (scroll.contentSize.width - Self.widestColumn) / 2)
       text.textContainerInset = NSSize(width: margin, height: Self.narrowestMargin)
+      placeNumbers()
     }
     if let place = wanted {
       wanted = nil
@@ -77,6 +97,11 @@ final class ChapterTextView: ExpoView {
     } else if resized {
       moveToTop(top)
     }
+  }
+
+  private func placeNumbers() {
+    guard let storage = text.textStorage, let container = text.textContainer, container.size.width > 0 else { return }
+    chapter.placeNumbers(in: storage, width: container.size.width - 2 * container.lineFragmentPadding)
   }
 
   override func viewDidMoveToWindow() {

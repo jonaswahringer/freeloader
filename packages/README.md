@@ -6,7 +6,7 @@ is in [docs/system/redesign.md](../docs/system/redesign.md).
 
 | Package | What it does | Runs in |
 | --- | --- | --- |
-| [`core`](core) | [Book format v1](../docs/book-format-v1.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
+| [`core`](core) | [Book format v2](../docs/book-format.md), Markdown, HTML and PDF import, the relay's protocol | Any JavaScript engine: no Bun, no Node, no browser |
 | [`pdf-mupdf`](pdf-mupdf) | Gives the core MuPDF as its PDF engine | Bun. The apps reach the same library through native modules: [Boox](../apps/boox/modules/mupdf), [Mac](../apps/mac/modules/pdf-engine) |
 | [`reader`](reader) | Pages, reading position and tap zones, for any screen | Any JavaScript engine |
 | [`relay`](relay) | Answers AI questions through `claude -p` | Bun, on the machine with the Claude login |
@@ -25,6 +25,15 @@ bun run relay    # http://127.0.0.1:4817
 bun run convert ~/book.pdf    # writes book.json next to it
 bun run schema   # after a change to the book format
 ```
+
+### Tests
+
+`bun run check` is the one command for everything. `bun test packages/relay` runs one part, and
+`bun test --coverage` shows what the tests reach.
+
+Some tests make up books, pages and damaged files at random. They use fixed seeds, so every
+run is the same, and a failure names its seed. `SEEDS=5000 bun test packages/core` and
+`DAMAGED_PDFS=200 bun test packages/pdf-mupdf` search longer than usual. The relay's tests use a made-up `claude` and no network.
 
 ### Where Bun runs, and where not
 
@@ -60,8 +69,18 @@ The app reads files and fetches pages; the core only sees bytes. Failures are
 
 **A new platform** needs an adapter for the port in
 [`core/src/import/pdf/engine.ts`](core/src/import/pdf/engine.ts): text runs with
-font, size and position, plus the boxes of pictures and lines. All decisions about
-structure stay in the core.
+font, size and position, the boxes of pictures and lines, and a page drawn as an SVG. All
+decisions about structure stay in the core.
+
+### Figures and formulas from PDFs
+
+They are kept as vector pictures, by rules and without AI. The core finds where a figure or
+a formula is, asks MuPDF for the drawing commands of that page as an SVG, and keeps only
+those inside the area. Lines and letters stay outlines, and photos stay the original ones.
+Formulas inside a sentence stay text.
+
+Images in Markdown and HTML come from the text itself (`data:` addresses) or from files beside
+it, which the app gives through `readFile`. Nothing is fetched from the web.
 
 ### Known limits of PDF import
 
@@ -70,11 +89,13 @@ not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
 *Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
 Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
-- Figures aren't kept, only their captions. The book format has no pictures yet.
-- Formulas typeset by LaTeX, with fractions and roots, fall apart into short lines.
+- An empty line of code at a page break is lost, and a figure in the middle of a listing splits it.
+- A drawing without a caption isn't kept. Neither is one on another page than its caption.
+- Formulas can't be copied or searched as formulas: beside the picture there is only the
+  text of its letters. Those inside a sentence lose fractions and roots.
 - Headings in the body's size and weight aren't seen as headings.
 - Tables that span both columns of a two-column page are split.
-- A figure whose caption stands above it keeps the text drawn inside it.
+- A figure whose caption stands above it isn't kept, and the text drawn inside it stays.
 - Books without gaps, indents or short last lines can lose a paragraph break at a page end.
 
 ## Relay
@@ -88,6 +109,8 @@ as server-sent events. `GET /health` says whether Claude is installed and how bu
 - **Reach:** it listens on `127.0.0.1` only and has no login. Whatever makes it
   reachable from other devices has to control who gets in. That name also has to be
   listed in `FREELOADER_RELAY_HOSTS`.
+- **Web pages** from elsewhere are refused by the `Origin` and `Host` their browser sends.
+- **Stopping it** with Ctrl-C, SIGTERM or by closing the terminal ends its Claude processes too.
 - **Billing:** it uses the Claude login of the account it runs under, and removes API
   keys from the environment so that nothing is billed to the API.
 - **Privacy:** it logs priority, model, outcome and time, never the question.

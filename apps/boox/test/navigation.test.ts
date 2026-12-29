@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { importMarkdownFile, type Book } from "@freeloader/core";
+import type { LibraryBook } from "../src/library/library.ts";
 import { Navigation } from "../src/navigation.ts";
 
 const book = (title: string): Book => importMarkdownFile({ path: "book.md", bytes: new TextEncoder().encode(`# ${title}\n\nText.`) });
@@ -11,10 +12,10 @@ function shelf(openBook: string | null = null) {
   const books = new Map([A, B].map((b) => [b.id, b]));
   return {
     openBook,
-    load(id: string): Book {
+    load(id: string): LibraryBook {
       const found = books.get(id);
       if (!found) throw new Error("no such file");
-      return found;
+      return { book: found, pictures: {} };
     },
   };
 }

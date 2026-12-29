@@ -2,7 +2,11 @@ package com.wahringer.mupdf
 
 import android.content.Context
 import android.net.Uri
+import com.artifex.mupdf.fitz.Buffer
 import com.artifex.mupdf.fitz.Document
+import com.artifex.mupdf.fitz.DocumentWriter
+import com.artifex.mupdf.fitz.Matrix
+import com.artifex.mupdf.fitz.Rect
 import expo.modules.kotlin.sharedobjects.SharedObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -39,6 +43,25 @@ class OpenPdf private constructor(
     }
   }
 
+  /** The page as an SVG with its letters as outlines, from its own corner. */
+  fun drawPage(index: Int): String {
+    val page = checkNotNull(document) { "The PDF is closed" }.loadPage(index)
+    val svg = Buffer()
+    val writer = DocumentWriter(svg, "svg", "text=path")
+    try {
+      val bounds = page.bounds
+      val device = writer.beginPage(Rect(0f, 0f, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0))
+      page.run(device, Matrix.Translate(-bounds.x0, -bounds.y0))
+      writer.endPage()
+      writer.close()
+      return svg.asString()
+    } finally {
+      writer.destroy()
+      svg.destroy()
+      page.destroy()
+    }
+  }
+
   fun close() {
     document?.destroy()
     document = null
@@ -53,17 +76,20 @@ class OpenPdf private constructor(
       val copy = File.createTempFile("import", ".pdf", context.cacheDir)
       try {
         val sha256 = copyAndHash(context, uri, copy)
-        val document = try {
-          Document.openDocument(copy.path)
+        var document: Document? = null
+        // A damaged file can open and fail only when its pages are counted.
+        val problem = try {
+          document = Document.openDocument(copy.path)
+          when {
+            document.needsPassword() -> "password"
+            document.countPages() == 0 -> "unreadable"
+            else -> null
+          }
         } catch (_: RuntimeException) {
-          return failed(copy, sha256, "unreadable")
+          "unreadable"
         }
-        val problem = when {
-          document.needsPassword() -> "password"
-          document.countPages() == 0 -> "unreadable"
-          else -> return OpenPdf(copy, sha256, document, null)
-        }
-        document.destroy()
+        if (problem == null) return OpenPdf(copy, sha256, document, null)
+        document?.destroy()
         return failed(copy, sha256, problem)
       } catch (error: Exception) {
         copy.delete()

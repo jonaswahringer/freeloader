@@ -22,7 +22,7 @@ export function App() {
       <StatusBar hidden />
       <SafeAreaView style={styles.app}>
         {screen.name === "reader"
-          ? <ReaderScreen key={screen.visit} book={screen.book} library={library} onClose={close} />
+          ? <ReaderScreen key={screen.visit} book={screen.book} pictures={screen.pictures} library={library} onClose={close} />
           : <LibraryScreen
               library={library}
               message={files.message ?? screen.problem}

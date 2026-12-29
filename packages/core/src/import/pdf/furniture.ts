@@ -105,7 +105,8 @@ function onOneLine(a: PdfLine, b: PdfLine): boolean {
 /** The numbers at the start and at the end of a line, one of which may be the page number. */
 function numbersOf(text: string): { value: number; roman: boolean; beside: string; opensLine: boolean }[] {
   if (/^[ivxlc]+$/i.test(text)) return [{ value: fromRoman(text.toLowerCase()), roman: true, beside: "", opensLine: true }];
-  const [start, end] = [/^(\d{1,4})(?=\s|$)/.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]];
+  // A long running head can touch the number: "396CHAPTER 17".
+  const [start, end] = [/^(\d{1,4})(?=\s|$|\p{Lu}{2})/u.exec(text)?.[1], /\s(\d{1,4})$/.exec(text)?.[1]];
   return [
     ...(start === undefined ? [] : [{ value: Number(start), roman: false, beside: text.slice(start.length).trim(), opensLine: true }]),
     ...(end === undefined ? [] : [{ value: Number(end), roman: false, beside: text.slice(0, -end.length).trim(), opensLine: false }]),

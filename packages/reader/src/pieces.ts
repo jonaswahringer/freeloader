@@ -1,6 +1,6 @@
 import type { Block, BlockKind, Chapter, Item, Span } from "@freeloader/core";
 
-export type PieceRole = "chapterTitle" | "heading" | "label" | BlockKind;
+export type PieceRole = "chapterTitle" | "heading" | "label" | "picture" | BlockKind;
 
 /**
  * A run of text that is set as one paragraph: a title, a list entry, a code
@@ -23,6 +23,10 @@ export interface Piece {
   /** Set when the row is drawn in columns. Such a row can't be split across pages. */
   cells?: readonly { start: number; end: number }[];
   header?: boolean;
+  /** Drawn in place of the text, which is then empty. `id` is a key in the book's `pictures`. */
+  picture?: { id: string; /** What it shows, for who can't see it. */ description: string };
+  /** The number of a formula, at the end of its line. */
+  number?: string;
   /** False when it follows a piece of the same block, and so sits close to it. */
   startsBlock: boolean;
   /** Must not be the last thing on a page. */
@@ -51,6 +55,26 @@ function title(role: PieceRole, text: string): Piece {
 }
 
 function blockPieces(block: Block): Piece[] {
+  if (block.picture === undefined) return textPieces(block);
+  const text = block.items.map((item) => item.text).join(" ");
+  const isEquation = block.kind === "equation";
+  const hasCaption = !isEquation && Boolean(text || block.label);
+  const picture: Piece = {
+    role: isEquation ? "equation" : "picture",
+    text: "",
+    spans: [],
+    picture: { id: block.picture, description: text },
+    depth: 0,
+    startsBlock: true,
+    keepWithNext: hasCaption,
+    // Like a title, it leaves the address in the book to the text below it.
+    ...(hasCaption ? {} : { source: { blockId: block.id, offset: 0 } }),
+    ...(isEquation && block.label ? { number: block.label } : {}),
+  };
+  return hasCaption ? [picture, ...textPieces(block)] : [picture];
+}
+
+function textPieces(block: Block): Piece[] {
   const pieces: Piece[] = block.label ? [title("label", block.label)] : [];
   const columns = block.kind === "table" && fitsColumns(block.items);
   let offset = 0;

@@ -10,7 +10,7 @@ const HTML = `<!doctype html><title>Größe &amp; Maß</title><main><h1>Größe 
 <h2 id="n">Liste</h2><ul><li>eins<ul><li>zwei</li></ul></li></ul><table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table><pre><code>if (x) {\n  y();\n}</code></pre></main>`;
 
 const files = [{ path: "page.html", text: HTML }];
-for (const path of ["README.md", "docs/book-format-v1.md", "docs/system/redesign.md", "docs/system/findings.md", "docs/system/import-pipeline.md"]) {
+for (const path of ["README.md", "docs/book-format.md", "docs/system/redesign.md", "docs/system/findings.md", "docs/system/import-pipeline.md"]) {
   files.push({ path: basename(path), text: readFileSync(new URL(path, root), "utf8") });
 }
 const cases = await Promise.all([

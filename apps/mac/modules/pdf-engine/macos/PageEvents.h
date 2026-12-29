@@ -29,3 +29,7 @@ typedef struct {
 /// Returns 0 when the page can't be read. Free the result with `page_events_free`.
 int fl_pdf_read_page(PdfFile *file, int index, PageEvents *events);
 void page_events_free(PageEvents *events);
+
+/// The page as an SVG with its letters as outlines, from its own corner.
+/// Returns NULL when the page can't be drawn. Free the result with `free`.
+char *fl_pdf_draw_page(PdfFile *file, int index);

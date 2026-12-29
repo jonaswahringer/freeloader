@@ -1,12 +1,16 @@
+import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Column, Metrics, Row } from "./layout.ts";
+import type { Cell, Column, Metrics, Row } from "./layout.ts";
 
 export type Zone =
   | { type: "text" }
   | { type: "note" }
-  | { type: "figure" }
-  | { type: "caption"; of: "figure" | "table" | "listing" }
+  /** Words in a drawing. They are lost when the drawing isn't found. */
+  | { type: "figure"; lost?: true }
+  | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
+  /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
+  | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
   | { type: "code"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
@@ -38,6 +42,16 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
     });
   });
   return zones;
+}
+
+export const LIST_MARKER = /^\s*(?:([•◦▪‣●○■])|(\d{1,3}|[a-z])([.)]))(?=\s|$)/;
+const EQUATION_LABEL = /^\((?:[A-Z]\.?)?\d+(?:\.\d+)*[a-z]?\)$/;
+
+/** The number at the right edge that names a formula. Beside a tall one it can be alone in its row. */
+export function equationLabel(row: Row, column: Column): Cell | undefined {
+  const last = row.cells[row.cells.length - 1]!;
+  if (!EQUATION_LABEL.test(last.text.trim())) return undefined;
+  return row.cells.length > 1 || last.box.x0 > (column.left + column.right) / 2 ? last : undefined;
 }
 
 type Claim = (index: number, zone: Zone) => void;
@@ -77,8 +91,10 @@ export function noteMarker(row: Row): string | undefined {
 }
 
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {
-  graphics.forEach((g, id) => {
-    if (g.kind !== "fill" || g.box.x1 - g.box.x0 < width * 0.6) return;
+  const panels = findPanels(graphics.map((g) => (g.kind === "fill" && g.box.x1 - g.box.x0 >= width * 0.6 ? g.box : undefined)));
+  graphics.forEach((g, i) => {
+    const id = panels[i];
+    if (id === undefined) return;
     const within = rows.map((r, i) => ({ r, i })).filter(({ r }) => inside(r, g.box));
     if (within.length === 0) return;
     if (within.some(({ r }) => r.mono) && within.every(({ r }) => r.mono || isLanguageTag(r))) {
@@ -87,6 +103,24 @@ function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width
       for (const { i } of within) claim(i, { type: "box", id });
     }
   });
+}
+
+/**
+ * The panel each shape is part of, named by its first shape. LaTeX paints the background
+ * of a listing in one strip per line, which touch and are equally wide.
+ */
+function findPanels(shapes: readonly (Box | undefined)[]): (number | undefined)[] {
+  const TOUCHING = 1;
+  const panels: (number | undefined)[] = shapes.map(() => undefined);
+  const lowest: { id: number; box: Box }[] = [];
+  const down = shapes.flatMap((box, id) => (box ? [{ id, box }] : [])).sort((a, b) => a.box.y0 - b.box.y0);
+  for (const { id, box } of down) {
+    const above = lowest.find((l) => Math.abs(l.box.y1 - box.y0) < TOUCHING && Math.abs(l.box.x0 - box.x0) < TOUCHING && Math.abs(l.box.x1 - box.x1) < TOUCHING);
+    if (above) above.box = box;
+    else lowest.push({ id, box });
+    panels[id] = above?.id ?? id;
+  }
+  return panels;
 }
 
 export function isLanguageTag(row: Row): boolean {
@@ -172,13 +206,17 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
       if (zones[next]?.type === "code" && rows[next]!.top - rows[next - 1]!.bottom < bodySize * 2) of = "listing";
     }
     if (!of) continue;
-    claim(i, { type: "caption", of });
-    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, { type: "caption", of });
+    // One object for all its rows, which tells it from a caption right below it.
+    const zone: Zone = { type: "caption", of };
+    claim(i, zone);
+    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
 }
 
 function continuesCaption(a: Row, b: Row): boolean {
-  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && captionType(b.text) === undefined;
+  // "The same as in" can go on with "Figure 2 but larger" on the next line.
+  const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
+  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
 }
 
 /** Rows between horizontal rules of equal length. `band` counts the rules above a row. */

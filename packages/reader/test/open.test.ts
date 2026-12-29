@@ -14,7 +14,6 @@ test("files open by their extension", () => {
 });
 
 test("a file that can't be opened says why", () => {
-  assert.throws(() => openBookFile(file("a.pdf", "%PDF")), UnsupportedFileError);
   assert.throws(() => openBookFile(file("noext", "x")), UnsupportedFileError);
   assert.throws(() => openBookFile(file("a.json", "{oops")), ImportError);
   assert.throws(() => openBookFile(file("a.json", "{}")), InvalidBookError);

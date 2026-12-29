@@ -18,20 +18,30 @@ export const mupdfEngine: PdfEngine = {
       document.destroy();
       throw new ImportError("password", "This PDF is protected by a password.");
     }
-    const pageCount = document.countPages();
+    const pageCount = countPages(document);
     if (pageCount === 0) {
       document.destroy();
-      throw new ImportError("unreadable", "This PDF has no pages.");
+      throw new ImportError("unreadable", "This PDF has no pages, or is damaged.");
     }
     return {
       pageCount,
       title: metadata(document, "info:Title"),
       author: metadata(document, "info:Author"),
       page: async (index) => readPage(document, index),
+      drawing: async (index) => drawPage(document, index),
       close: () => document.destroy(),
     } satisfies PdfDocument;
   },
 };
+
+/** 0 when the file is so damaged that its pages can't be found. */
+function countPages(document: mupdf.Document): number {
+  try {
+    return document.countPages();
+  } catch {
+    return 0;
+  }
+}
 
 function metadata(document: mupdf.Document, key: string): string | undefined {
   return document.getMetaData(key)?.trim() || undefined;
@@ -59,6 +69,23 @@ function readPage(document: mupdf.Document, index: number): PdfPage {
     return builder.page();
   } finally {
     text.destroy();
+    page.destroy();
+  }
+}
+
+function drawPage(document: mupdf.Document, index: number): string {
+  const page = document.loadPage(index);
+  const svg = new mupdf.Buffer();
+  const writer = new mupdf.DocumentWriter(svg, "svg", "text=path");
+  try {
+    const [left, top, right, bottom] = page.getBounds();
+    page.run(writer.beginPage([0, 0, right - left, bottom - top]), mupdf.Matrix.translate(-left, -top));
+    writer.endPage();
+    writer.close();
+    return svg.asString();
+  } finally {
+    writer.destroy();
+    svg.destroy();
     page.destroy();
   }
 }

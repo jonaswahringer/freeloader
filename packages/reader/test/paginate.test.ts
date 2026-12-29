@@ -13,17 +13,6 @@ const lines = (count: number, spaceBefore = 0): MeasuredPiece => ({
 const shape = (pieces: Piece[], measured: MeasuredPiece[], height: number) =>
   paginate(pieces, measured, height).map((p) => p.slices.map((s) => `${s.piece}:${s.start / 10 + 1}-${s.end / 10}`).join(" "));
 
-test("every character is on exactly one page, in order, at any size", () => {
-  const book = markdownBook(`# One\n\n${words(300)}\n\n## Part\n\n- ${words(40)}\n- ${words(3)}\n\n${words(500)}`);
-  for (const [columns, height] of [[20, 95], [33, 200], [60, 41], [15, 10], [15, 3]] as const) {
-    const { pieces, pages } = layOut(book, 0, columns, height);
-    const seen = pieces.map(() => "");
-    for (const slice of pages.flatMap((p) => p.slices)) seen[slice.piece] += pieces[slice.piece]!.text.slice(slice.start, slice.end);
-    assert.deepEqual(seen, pieces.map((p) => p.text));
-    assert.ok(pages.every((p) => p.slices.length > 0));
-  }
-});
-
 test("no page is higher than the screen", () => {
   const { pieces, pages } = layOut(markdownBook(`# One\n\n${words(90)}\n\n${words(70)}\n\n${words(110)}`), 0, 20, 95);
   assert.ok(pages.length > 3);

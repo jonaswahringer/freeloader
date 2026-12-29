@@ -1,4 +1,6 @@
+import type { DraftBlock } from "../format/draft.ts";
 import { slice, trim, type RichText } from "../format/rich-text.ts";
+import type { Picture } from "../format/schema.ts";
 
 const CAPTION = /^((?:figure|fig\.|table|listing|plate|example|exhibit|chart|diagram|map)\s+(?:(?:[A-Z][.\-–]?)?\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+))(?=[\s.:–—-]|$)[.:]?\s*(?:[-–—]\s+)?/i;
 
@@ -22,4 +24,9 @@ export function splitCaptionLabel(content: RichText): { label?: string; content:
   const match = CAPTION.exec(content.text);
   if (!match || match[0].length === content.text.length) return { content };
   return { label: match[1]!.replace(/\s+/g, " "), content: trim(slice(content, match[0].length)) };
+}
+
+export function captionBlock(text: RichText, picture?: Picture): DraftBlock {
+  const { label, content } = splitCaptionLabel(text);
+  return { kind: "caption", label, items: [{ content }], picture };
 }

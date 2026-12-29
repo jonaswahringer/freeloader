@@ -87,7 +87,7 @@ c.box(364,120,156,104,'PDF importer','[TypeScript]','Layout, columns, headings, 
 c.arrow([(176,150),(190,150)])
 c.box(16,272,334,66,'Outline','[TypeScript]','Splits text into chapters and sections')
 c.arrow([(96,224),(96,272)]); c.arrow([(270,224),(270,272)]); c.lab(104,252,'Text blocks')
-c.box(16,392,504,84,'Book format v1','[zod, JSON Schema]','Schema and validation. Gives every book stable block ids and a content hash.')
+c.box(16,392,504,84,'Book format v2','[zod, JSON Schema]','Schema and validation. Gives every book stable block ids and a content hash.')
 c.arrow([(183,338),(183,392)]); c.lab(191,369,'Draft book')
 c.arrow([(442,224),(442,392)]); c.lab(434,312,'Draft book',anchor='end')
 c.box(16,524,240,78,'Anchors','[TypeScript]','Find a note again: block id plus text offset')

@@ -1,6 +1,6 @@
 /** What the menu bar offers for a window. The menus themselves are native; this decides what is in them. */
 export type CommandId =
-  | "smallerText" | "biggerText" | "actualSize" | "toggleSidebar" | "toggleReactText"
+  | "smallerText" | "biggerText" | "actualSize" | "toggleSidebar"
   | "nextChapter" | "previousChapter" | "firstChapter" | "lastChapter";
 
 export interface Command {
@@ -19,11 +19,9 @@ export interface WindowState {
   book: { chapter: number; chapterCount: number } | null;
   textSize: { value: number; smallest: number; largest: number; standard: number };
   sidebar: boolean;
-  /** Text drawn by React Native instead of the native text view, to compare the two. */
-  reactText: boolean;
 }
 
-export function commandsFor({ book, textSize, sidebar, reactText }: WindowState): Command[] {
+export function commandsFor({ book, textSize, sidebar }: WindowState): Command[] {
   const open = book !== null;
   const command = (menu: Command["menu"], id: CommandId, title: string, key: string, enabled: boolean, more: Partial<Command> = {}): Command =>
     ({ id, menu, title, key, modifiers: ["command"], enabled, checked: false, ...more });
@@ -36,8 +34,6 @@ export function commandsFor({ book, textSize, sidebar, reactText }: WindowState)
     command("View", "actualSize", "Actual Size", "0", open && textSize.value !== textSize.standard),
     command("View", "biggerText", "Bigger Text", "+", open && textSize.value < textSize.largest),
     command("View", "smallerText", "Smaller Text", "-", open && textSize.value > textSize.smallest),
-    separator("View"),
-    command("View", "toggleReactText", "Draw Text with React Native", "r", open, { modifiers: ["command", "option"], checked: reactText }),
     separator("View"),
     command("Go", "nextChapter", "Next Chapter", "]", hasNext),
     command("Go", "previousChapter", "Previous Chapter", "[", hasPrevious),

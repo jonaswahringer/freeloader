@@ -2,11 +2,12 @@ import { finishBook, type DraftChapter } from "../../format/draft.ts";
 import { contentHash } from "../../format/hash.ts";
 import type { Book, Diagnostic } from "../../format/schema.ts";
 import { ImportError } from "../errors.ts";
+import { imageFinder, type FindImage, type ReadFile } from "../image/find-image.ts";
 import { firstTitle, outlineBook, outlineChapter, type Token } from "../text/outline.ts";
 import { anchorKey, decodeText, fileName, stem, type SourceFile } from "../text/source.ts";
 import { IMPORTER_VERSION } from "../version.ts";
 import { markdownTokens } from "./blocks.ts";
-import { chapterFiles } from "./order.ts";
+import { chapterFiles, isMarkdownFile } from "./order.ts";
 
 export interface MarkdownOptions {
   /** File or folder name: the title of last resort, and kept in the book as its source. */
@@ -20,9 +21,9 @@ interface Document {
   tokens: Token[];
 }
 
-/** One Markdown file that is a whole book. */
-export function importMarkdownFile(file: SourceFile, options: MarkdownOptions = {}): Book {
-  const document = read(file);
+/** One Markdown file that is a whole book. `readFile` gives the images beside it. */
+export function importMarkdownFile(file: SourceFile, options: MarkdownOptions & { readFile?: ReadFile | undefined } = {}): Book {
+  const document = read(file, imageFinder(options.readFile));
   const title = document.title ?? firstTitle(document.tokens) ?? stem(file.path);
   const chapters = outlineBook(document.tokens, title);
   chapters[0]?.anchors?.push(anchorKey(file.path));
@@ -37,9 +38,11 @@ export function importMarkdownFile(file: SourceFile, options: MarkdownOptions = 
   });
 }
 
-/** A folder of Markdown files, one chapter each. Pass every file; what is not a chapter is ignored. */
+/** A folder of Markdown files, one chapter each. Pass every file, also the images; what is not used is ignored. */
 export function importMarkdownFolder(files: readonly SourceFile[], options: MarkdownOptions = {}): Book {
-  const documents = chapterFiles(files).map(read);
+  const byPath = new Map(files.map((f) => [f.path, f.bytes]));
+  const findImage = imageFinder((path) => byPath.get(path));
+  const documents = chapterFiles(files).map((file) => read(file, findImage));
   const diagnostics: Diagnostic[] = [];
   const chapters: DraftChapter[] = [];
   for (const document of documents) {
@@ -52,7 +55,7 @@ export function importMarkdownFolder(files: readonly SourceFile[], options: Mark
   return finishBook({
     title: readme?.title ?? (readme && firstTitle(readme.tokens)) ?? options.name ?? chapters[0]!.title,
     author: readme?.author ?? documents.find((d) => d.author)?.author,
-    source: { format: "markdown", name: options.name, contentHash: contentHash(files.filter((f) => /\.(md|markdown|mdown|mkdn|ya?ml)$/i.test(f.path))) },
+    source: { format: "markdown", name: options.name, contentHash: contentHash(files.filter((f) => isMarkdownFile(f.path) || /\.ya?ml$/i.test(f.path))) },
     importer: { name: "markdown", version: IMPORTER_VERSION },
     chapters,
     diagnostics,
@@ -63,17 +66,25 @@ function requireText(chapters: readonly DraftChapter[], message: string): void {
   if (!chapters.some((c) => c.sections.some((s) => s.blocks.length > 0))) throw new ImportError("empty", message);
 }
 
-function read(file: SourceFile): Document {
+/**
+ * YAML between two lines of dashes. It opens with a name or a comment, and every line at
+ * the margin looks like YAML; anything else is text between two lines drawn across the page.
+ */
+const FRONT_MATTER = /^---[ \t]*\n((?:[ \t]*\n)*(?=#|["']?[\w-]+["']?[ \t]*:\s)(?:(?=[\s#\-\]}]|[^\n]*:\s)[^\n]*\n)*?)?(?:---|\.\.\.)[ \t]*(?:\n|$)/;
+
+function read(file: SourceFile, findImage: FindImage): Document {
   const text = decodeText(file);
-  const front = /^---[ \t]*\n(.*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/s.exec(text);
+  const front = FRONT_MATTER.exec(text);
   const field = (name: string): string | undefined => {
     const value = new RegExp(`^${name}:[ \\t]*(.+)$`, "im").exec(front?.[1] ?? "")?.[1]?.trim();
-    return value?.replace(/^(["'])(.*)\1$/, "$2") || undefined;
+    // After ">" or "|" the value stands on the lines below, which is more YAML than is read here.
+    if (value === undefined || /^[>|][+-]?\d?[+-]?$/.test(value)) return undefined;
+    return value.replace(/^(["'])(.*)\1$/, "$2") || undefined;
   };
   return {
     path: file.path,
     title: field("title"),
     author: field("author"),
-    tokens: markdownTokens(front ? text.slice(front[0].length) : text, file.path),
+    tokens: markdownTokens(front ? text.slice(front[0].length) : text, file.path, findImage),
   };
 }

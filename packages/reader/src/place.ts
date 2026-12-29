@@ -6,6 +6,8 @@ export interface Cursor {
   offset: number;
 }
 
+export const CHAPTER_START: Cursor = { piece: 0, offset: 0 };
+
 /**
  * Where the reader is. `end` is the last page of a chapter that may not be laid
  * out yet, which is where turning back from the next chapter leads.
@@ -37,7 +39,7 @@ export function turnPage(place: Place, pages: readonly Page[], direction: Direct
   const target = pageAt(pages, place.at) + (direction === "forward" ? 1 : -1);
   if (target < 0) return place.chapter > 0 ? { chapter: place.chapter - 1, at: "end" } : null;
   if (target >= pages.length) {
-    return place.chapter < chapterCount - 1 ? { chapter: place.chapter + 1, at: { piece: 0, offset: 0 } } : null;
+    return place.chapter < chapterCount - 1 ? { chapter: place.chapter + 1, at: CHAPTER_START } : null;
   }
   return { chapter: place.chapter, at: pageStart(pages[target]!) };
 }

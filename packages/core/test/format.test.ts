@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { blockText, bookJsonSchema, importMarkdownFile, InvalidBookError, parseBook, resolveAnchor, validateBook, type Book } from "../src/index.ts";
+import { blockText, bookJsonSchema, importMarkdownFile, parseBook, resolveAnchor, validateBook, type Book } from "../src/index.ts";
 import { blocksOf, file, valid } from "./helpers.ts";
 
 const SOURCE = `# A Book
@@ -28,7 +28,7 @@ Last **bold** paragraph.
 const make = (text = SOURCE) => valid(importMarkdownFile(file("book.md", text)));
 
 test("the committed JSON Schema matches the code", () => {
-  const committed = JSON.parse(readFileSync(new URL("../schema/book-v1.schema.json", import.meta.url), "utf8"));
+  const committed = JSON.parse(readFileSync(new URL("../schema/book.schema.json", import.meta.url), "utf8"));
   assert.deepEqual(committed, JSON.parse(JSON.stringify(bookJsonSchema())), "run: bun run schema");
 });
 
@@ -91,7 +91,23 @@ test("validation names the place and the rule", () => {
   assert.match(broken((b) => (block(b, "paragraph").language = "swift")), /only code/);
 });
 
-test("a book from a newer format is refused by name", () => {
-  assert.throws(() => parseBook({ ...make(), formatVersion: 2 }), (e: Error) => e instanceof InvalidBookError && /version 2 is not supported/.test(e.message));
-  assert.throws(() => parseBook(null), InvalidBookError);
+test("a picture belongs to a caption or an equation, and every picture is shown", () => {
+  const book = make();
+  const block = blocksOf(book).find((b) => b.kind === "paragraph")!;
+  const picture = { type: "image/svg+xml" as const, data: "<svg/>", width: 10, height: 4 };
+  const problems = (kind: "caption" | "paragraph", shown: string | undefined, pictures?: Book["pictures"]) => {
+    const copy = structuredClone({ ...book, ...(pictures ? { pictures } : {}) });
+    const same = blocksOf(copy).find((b) => b.id === block.id)!;
+    Object.assign(same, { kind, ...(shown ? { picture: shown } : {}) });
+    return validateBook(copy).map((p) => p.message);
+  };
+  assert.deepEqual(problems("caption", "p_1", { p_1: picture }), []);
+  assert.deepEqual(problems("paragraph", "p_1", { p_1: picture }), ["only an equation or a caption has a picture"]);
+  assert.deepEqual(problems("caption", "p_1"), ["picture p_1 does not exist"]);
+  assert.deepEqual(problems("caption", undefined, { p_1: picture }), ["no block shows this picture"]);
+});
+
+test("text that looks like a numbered copy of other text still gets its own id", () => {
+  make("x\n\nx\n\nx|2\n\nx|2\n\nx|2|2\n\nx");
+  assert.deepEqual(blocksOf(make("x\n\nx\n\ny")).map((b) => b.id), blocksOf(make("x\n\nx\n\ny\n\nx|2")).map((b) => b.id).slice(0, 3), "the ids of the others stay");
 });

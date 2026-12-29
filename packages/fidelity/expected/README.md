@@ -28,7 +28,7 @@ A person has not reviewed them yet.
   `&lt;` and `&amp;` escaped. Code blocks are plain text, one item per line.
 - A style that covers a whole quote, equation or caption is not marked.
 - Running heads, page numbers, rules and ornaments are left out. So is the text
-  drawn inside figures; the figure's caption stays.
+  drawn inside figures; the figure's caption stays. Pictures aren't listed here.
 - Labels stand apart from the text and lose their last full stop: `Figure 2.1`,
   `(3.1)`, `NOTE`. A quote's label is its attribution without the dash.
 - Words split at a line end are joined.

@@ -44,6 +44,8 @@ export interface Column {
   right: number;
   rows: Row[];
   graphics: PdfGraphic[];
+  /** Where running heads and page numbers stand on the page. They are not among the rows. */
+  furniture: readonly Box[];
 }
 
 export interface Metrics {
@@ -72,11 +74,12 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     // A contents page or a wide table can use the full width in a two-column book.
     const wide = content[p]!.filter((l) => l.box.x0 < page.width * 0.4 && l.box.x1 > page.width * 0.6).length;
     const of = twoColumns && wide < Math.max(3, content[p]!.length * 0.1) ? 2 : 1;
+    const heads = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
     for (let index = 0; index < of; index++) {
       const mine = (box: Box) => of === 1 || ((box.x0 + box.x1) / 2 < middle ? 0 : 1) === index;
       const lines = content[p]!.filter((l) => mine(l.box));
       const rows = toRows(lines, p + 1, index);
-      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: page.graphics.filter((g) => mine(g.box)) });
+      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: page.graphics.filter((g) => mine(g.box)), furniture: heads });
     }
   });
   setEdges(columns, bodySize);

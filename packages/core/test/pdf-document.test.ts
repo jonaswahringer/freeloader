@@ -10,7 +10,7 @@ const page: PdfPage = {
     runs: [{ text, starts: [...text].map((_, i) => 50 + i * 6), x0: 50, x1: 338, baseline: 100, size: 10, bold: false, italic: false, mono: false }],
   }],
 };
-const document = (closed: string[] = []): PdfDocument => ({ pageCount: 1, page: async () => page, close: () => void closed.push("closed") });
+const document = (closed: string[] = []): PdfDocument => ({ pageCount: 1, page: async () => page, drawing: async () => "<svg/>", close: () => void closed.push("closed") });
 
 test("a document the engine opened itself gives the same book as its bytes", async () => {
   const bytes = new TextEncoder().encode("abc");

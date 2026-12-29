@@ -1,7 +1,9 @@
 import { parseFragment, parse, type DefaultTreeAdapterTypes as T } from "parse5";
 import { anchorTarget, type DraftBlock, type DraftItem } from "../../format/draft.ts";
 import { collapseWhitespace, concat, EMPTY, mark, plain, slice, type RichText } from "../../format/rich-text.ts";
-import { splitCaptionLabel } from "../caption.ts";
+import type { Picture } from "../../format/schema.ts";
+import { captionBlock } from "../caption.ts";
+import { isIcon, type FindImage } from "../image/find-image.ts";
 import { anchorKey, isExternal, resolveReference } from "../text/source.ts";
 import type { Token } from "../text/outline.ts";
 
@@ -16,6 +18,8 @@ const BLOCKS = new Set([
   "figure", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "html", "li", "main", "ol", "p", "pre", "section",
   "summary", "table", "ul",
 ]);
+/** Inside a line of text these begin a new word. */
+const SEPARATE = new Set([...BLOCKS, "tr", "td", "th"]);
 const STYLES: Record<string, "strong" | "emphasis" | "code" | "superscript" | "subscript"> = {
   b: "strong", strong: "strong", em: "emphasis", i: "emphasis", cite: "emphasis", dfn: "emphasis", var: "emphasis",
   code: "code", kbd: "code", samp: "code", tt: "code", sup: "superscript", sub: "subscript",
@@ -26,8 +30,8 @@ export function parseDocument(html: string): T.Document {
 }
 
 /** Reads a piece of HTML, such as one found inside Markdown. */
-export function fragmentTokens(html: string, base: string): Token[] {
-  return readTokens(parseFragment(html), base);
+export function fragmentTokens(html: string, base: string, findImage: FindImage): Token[] {
+  return readTokens(parseFragment(html), base, findImage);
 }
 
 export function isElement(node: Node): node is Element {
@@ -47,6 +51,9 @@ export function find(node: Node, test: (e: Element) => boolean): Element | undef
   }
   return undefined;
 }
+export function findAll(node: Node, tag: string): Element[] {
+  return childrenOf(node).flatMap((child) => [...(isElement(child) && child.tagName === tag ? [child] : []), ...findAll(child, tag)]);
+}
 export function rawText(node: Node): string {
   if (node.nodeName === "#text") return (node as T.TextNode).value;
   if (isElement(node) && node.tagName === "br") return "\n";
@@ -60,8 +67,13 @@ export function isIgnored(e: Element): boolean {
   return IGNORED_CLASS.test(attribute(e, "class") ?? "");
 }
 
-export function readTokens(root: Node, base: string): Token[] {
-  const reader = new Reader(base);
+/** An image is a caption with a picture; its alt text is the caption until there is a better one. */
+export function imageBlock(picture: Picture | undefined, alt: string): DraftBlock {
+  return captionBlock(collapseWhitespace(plain(alt)), picture);
+}
+
+export function readTokens(root: Node, base: string, findImage: FindImage): Token[] {
+  const reader = new Reader(base, findImage);
   reader.children(root);
   reader.flush();
   return reader.tokens;
@@ -71,12 +83,18 @@ class Reader {
   readonly tokens: Token[] = [];
   readonly #base: string;
   /** Inline content waiting for the block boundary that ends its paragraph. */
-  #run: RichText = EMPTY;
+  #run: RichText[] = [];
   /** Ids seen since the last block: they name whatever comes next. */
   #anchors: string[] = [];
+  /** Images found inside a paragraph, list or table. They follow it. */
+  #images: DraftBlock[] = [];
+  /** Set inside a figure with a caption, which then speaks for its images. */
+  #captioned: { picture: Picture | undefined } | undefined;
+  readonly #findImage: FindImage;
 
-  constructor(base: string) {
+  constructor(base: string, findImage: FindImage) {
     this.#base = base;
+    this.#findImage = findImage;
   }
 
   children(node: Node): void {
@@ -85,7 +103,7 @@ class Reader {
 
   node(node: Node): void {
     if (node.nodeName === "#text") {
-      this.#run = concat(this.#run, plain((node as T.TextNode).value));
+      this.#run.push(plain((node as T.TextNode).value));
     } else if (isElement(node) && !isIgnored(node)) {
       if (BLOCKS.has(node.tagName) || find(node, (e) => BLOCKS.has(e.tagName))) {
         this.flush();
@@ -95,15 +113,15 @@ class Reader {
       } else if (node.tagName === "img") {
         this.#image(node);
       } else {
-        this.#run = concat(this.#run, this.#inline(node));
+        this.#run.push(this.#inline(node));
       }
     }
   }
 
   flush(): void {
-    const content = collapseWhitespace(this.#run);
-    this.#run = EMPTY;
+    const content = collapseWhitespace(concat(...this.#run.splice(0)));
     if (content.text) this.#push({ kind: "paragraph", items: [{ content }] });
+    for (const image of this.#images.splice(0)) this.#push(image);
   }
 
   #push(block: DraftBlock): void {
@@ -135,16 +153,14 @@ class Reader {
       case "table": return this.#table(e);
       case "blockquote": return this.#wrap(e, "quote");
       case "figcaption": {
-        const { label, content } = splitCaptionLabel(this.#text(e));
-        if (content.text) this.#push({ kind: "caption", label, items: [{ content }] });
+        const text = this.#text(e);
+        const picture = this.#captioned?.picture;
+        if (text.text || picture) this.#push(captionBlock(text, picture));
         return;
       }
       case "figure": {
         // The caption says what the picture shows; its alt text is the fallback.
-        const caption = find(e, (x) => x.tagName === "figcaption");
-        if (!caption) return this.children(e);
-        for (const child of childrenOf(e)) if (!(isElement(child) && child.tagName === "img")) this.node(child);
-        return;
+        return find(e, (x) => x.tagName === "figcaption") ? this.#figure(e) : this.children(e);
       }
       case "hr": return;
       case "aside": return this.#wrap(e, "box");
@@ -154,9 +170,20 @@ class Reader {
     }
   }
 
+  /** The caption goes with the last image; the ones before it have none of their own. */
+  #figure(e: Element): void {
+    const pictures = findAll(e, "img").flatMap((image) => this.#picture(image) ?? []);
+    const last = pictures.pop();
+    for (const picture of pictures) this.#push(imageBlock(picture, ""));
+    const outer = this.#captioned;
+    this.#captioned = { picture: last };
+    this.children(e);
+    this.#captioned = outer;
+  }
+
   /** A quote or box: its paragraphs become one block; anything else inside stays its own block. */
   #wrap(e: Element, kind: "quote" | "box"): void {
-    const inner = new Reader(this.#base);
+    const inner = new Reader(this.#base, this.#findImage);
     inner.children(e);
     inner.flush();
     let items: DraftItem[] = [];
@@ -190,38 +217,38 @@ class Reader {
       items = [];
     };
     const walk = (list: Element, depth: number) => {
-      let number = Number(attribute(list, "start") ?? 1) || 1;
-      for (const child of childrenOf(list)) {
-        if (!isElement(child)) continue;
-        // Old pages nest a list directly in the list instead of in an item.
-        if (child.tagName === "ul" || child.tagName === "ol") { walk(child, depth + 1); continue; }
-        if (child.tagName !== "li") continue;
-        const value = Number(attribute(child, "value"));
-        if (value) number = value;
-        let marker: string | undefined = list.tagName === "ol" ? `${number++}.` : "•";
-        const place = depth > 0 ? { depth } : {};
-        const add = (content: RichText) => {
-          items.push({ content, marker, ...place });
-          marker = undefined;
-        };
-        let line = EMPTY;
-        const endLine = () => {
-          const content = collapseWhitespace(line);
-          line = EMPTY;
-          if (content.text) add(content);
-        };
-        const read = (node: Node): void => {
-          if (!isElement(node)) { line = concat(line, this.#inline(node)); return; }
-          if (isIgnored(node)) return;
-          if (node.tagName === "ul" || node.tagName === "ol") { endLine(); walk(node, depth + 1); }
-          else if (node.tagName === "pre" || node.tagName === "table") { endLine(); close(); this.#name(node); this.#block(node); }
-          else if (BLOCKS.has(node.tagName) || find(node, (e) => BLOCKS.has(e.tagName))) { endLine(); this.#name(node); childrenOf(node).forEach(read); endLine(); }
-          else line = concat(line, this.#inline(node));
-        };
-        this.#name(child);
-        childrenOf(child).forEach(read);
-        endLine();
-      }
+      const place = depth > 0 ? { depth } : {};
+      let number = wholeNumber(attribute(list, "start")) ?? 1;
+      let marker: string | undefined;
+      let line: RichText[] = [];
+      const endLine = () => {
+        const content = collapseWhitespace(concat(...line));
+        line = [];
+        if (!content.text) return;
+        items.push({ content, marker, ...place });
+        marker = undefined;
+      };
+      // Text between the entries, against the rules, goes on from the entry before.
+      const read = (node: Node): void => {
+        if (!isElement(node)) { line.push(this.#inline(node)); return; }
+        if (isIgnored(node)) return;
+        const tag = node.tagName;
+        if (tag === "ul" || tag === "ol") { endLine(); walk(node, depth + 1); }
+        else if (tag === "pre" || tag === "table") { endLine(); close(); this.#name(node); this.#block(node); }
+        else if (BLOCKS.has(tag) || find(node, (e) => BLOCKS.has(e.tagName))) {
+          endLine();
+          this.#name(node);
+          if (tag === "li") {
+            number = wholeNumber(attribute(node, "value")) ?? number;
+            marker = list.tagName === "ol" ? `${number++}.` : "•";
+          }
+          childrenOf(node).forEach(read);
+          endLine();
+          if (tag === "li") marker = undefined;
+        } else line.push(this.#inline(node));
+      };
+      childrenOf(list).forEach(read);
+      endLine();
     };
     walk(root, 0);
     close();
@@ -230,15 +257,25 @@ class Reader {
   /** A definition reads as a paragraph that opens with its term in bold. */
   #definitions(e: Element): void {
     let term = EMPTY;
+    const endTerm = () => {
+      if (term.text) this.#push({ kind: "paragraph", items: [{ content: term }] });
+      term = EMPTY;
+    };
     const visit = (node: Node) => {
       for (const child of childrenOf(node)) {
-        if (!isElement(child)) continue;
-        if (child.tagName === "div") visit(child);
-        else if (child.tagName === "dt") {
+        const tag = isElement(child) ? child.tagName : undefined;
+        if (!isElement(child) || (tag !== "div" && tag !== "dt" && tag !== "dd")) {
+          if (rawText(child).trim()) endTerm();
+          this.node(child);
+          continue;
+        }
+        this.flush();
+        if (tag === "div") visit(child);
+        else if (tag === "dt") {
           this.#name(child);
           const next = mark(collapseWhitespace(this.#inlineChildren(child)), { type: "strong" });
           term = term.text ? concat(term, plain(", "), next) : next;
-        } else if (child.tagName === "dd") {
+        } else {
           const before = this.tokens.length;
           this.#name(child);
           this.children(child);
@@ -254,7 +291,8 @@ class Reader {
       }
     };
     visit(e);
-    if (term.text) this.#push({ kind: "paragraph", items: [{ content: term }] });
+    this.flush();
+    endTerm();
   }
 
   #code(e: Element): void {
@@ -266,25 +304,29 @@ class Reader {
   }
 
   #table(e: Element): void {
-    const rows: { cells: RichText[]; header: boolean }[] = [];
+    const found: { cells: Element[]; header: boolean }[] = [];
     const visit = (node: Node, inHead: boolean) => {
       for (const child of childrenOf(node)) {
         if (!isElement(child)) continue;
         if (child.tagName === "caption") {
-          const { label, content } = splitCaptionLabel(this.#text(child));
-          if (content.text) this.#push({ kind: "caption", label, items: [{ content }] });
+          const text = this.#text(child);
+          if (text.text) this.#push(captionBlock(text));
         } else if (child.tagName === "tr") {
           const cells = childrenOf(child).filter((c): c is Element => isElement(c) && (c.tagName === "td" || c.tagName === "th"));
-          if (cells.length > 0) rows.push({ cells: cells.map((c) => this.#text(c)), header: inHead || cells.every((c) => c.tagName === "th") });
+          if (cells.length > 0) found.push({ cells, header: inHead || cells.every((c) => c.tagName === "th") });
         } else visit(child, inHead || child.tagName === "thead");
       }
     };
     visit(e, false);
     // A table with one column holds layout, not data.
-    if (rows.length > 0 && rows.every((r) => r.cells.length === 1)) {
-      for (const r of rows) if (r.cells[0]!.text) this.#push({ kind: "paragraph", items: [{ content: r.cells[0]! }] });
+    if (found.every((r) => r.cells.length === 1)) {
+      for (const r of found) {
+        this.children(r.cells[0]!);
+        this.flush();
+      }
       return;
     }
+    const rows = found.map((r) => ({ cells: r.cells.map((c) => this.#text(c)), header: r.header }));
     const kept = rows.filter((r) => r.cells.some((c) => c.text));
     if (kept.length === 0) return;
     const firstBody = kept.findIndex((r) => !r.header);
@@ -296,10 +338,23 @@ class Reader {
   }
 
   #image(e: Element): void {
+    if (this.#captioned || this.#showImage(e)) return;
     const alt = (attribute(e, "alt") ?? "").trim();
-    if (!alt || collapseWhitespace(this.#run).text) return;
-    const { label, content } = splitCaptionLabel(plain(alt));
-    this.#push({ kind: "caption", label, items: [{ content: collapseWhitespace(content) }] });
+    if (!alt || this.#run.some(({ text }) => text.trim())) return;
+    this.#push(imageBlock(undefined, alt));
+  }
+
+  /** Puts the image after the text it is in. False when there is none to show, or only an icon. */
+  #showImage(e: Element): boolean {
+    const picture = this.#picture(e);
+    if (picture) this.#images.push(imageBlock(picture, attribute(e, "alt") ?? ""));
+    return picture !== undefined;
+  }
+
+  #picture(e: Element): Picture | undefined {
+    const address = attribute(e, "src")?.trim();
+    const picture = address ? this.#findImage(this.#base, address, Number(attribute(e, "width")) || undefined) : undefined;
+    return picture && !isIcon(picture) ? picture : undefined;
   }
 
   #text(e: Element): RichText {
@@ -309,7 +364,7 @@ class Reader {
   #inlineChildren(e: Node): RichText {
     return concat(...childrenOf(e).map((c) => {
       const inner = this.#inline(c);
-      return isElement(c) && BLOCKS.has(c.tagName) ? concat(plain(" "), inner, plain(" ")) : inner;
+      return isElement(c) && SEPARATE.has(c.tagName) ? concat(plain(" "), inner, plain(" ")) : inner;
     }));
   }
 
@@ -318,12 +373,17 @@ class Reader {
     if (!isElement(node) || isIgnored(node)) return EMPTY;
     this.#name(node);
     if (node.tagName === "br") return plain("\n");
+    if (node.tagName === "img" && !this.#captioned) this.#showImage(node);
     const inner = this.#inlineChildren(node);
     const style = STYLES[node.tagName];
     if (style) return markInside(inner, { type: style });
     const href = node.tagName === "a" ? attribute(node, "href")?.trim() : undefined;
     return href ? markInside(inner, linkMark(this.#base, href)) : inner;
   }
+}
+
+function wholeNumber(text: string | undefined): number | undefined {
+  return text !== undefined && /^\s*-?\d{1,9}\s*$/.test(text) ? Number(text) : undefined;
 }
 
 /** Marks the text but not the spaces around it. */

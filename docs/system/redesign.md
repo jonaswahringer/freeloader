@@ -162,6 +162,8 @@ sequenceDiagram
 
 ## 6. Book format v1
 
+Built, and since extended with pictures as v2: see [the format](../book-format.md).
+
 The book model becomes the contract between the core, the apps and the relay. Changes from today:
 
 | Today | v1 | Why |

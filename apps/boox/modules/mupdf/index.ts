@@ -14,6 +14,7 @@ interface OpenPdf {
   readonly title: string | null;
   readonly author: string | null;
   readPage(index: number): Promise<PageRecord>;
+  drawPage(index: number): Promise<string>;
   close(): void;
 }
 
@@ -35,6 +36,7 @@ export async function openPdf(uri: string): Promise<{ document: PdfDocument; has
       title: pdf.title?.trim() || undefined,
       author: pdf.author?.trim() || undefined,
       page: async (index) => replay(await pdf.readPage(index)),
+      drawing: (index) => pdf.drawPage(index),
       close: () => pdf.close(),
     },
   };

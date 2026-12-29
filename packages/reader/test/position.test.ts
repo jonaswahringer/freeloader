@@ -100,3 +100,16 @@ test("a scrolled place is saved without pages and found again", () => {
   const position = positionAt(BOOK, 0, pieces, { piece, offset: 7 });
   assert.deepEqual(restorePlace(BOOK, position), { chapter: 0, at: { piece, offset: 7 } });
 });
+
+test("a stored place that no longer fits the book opens near it, and never fails", () => {
+  const book = markdownBook("# One\n\nFirst.\n\n# Two\n\nSecond 😀.");
+  const block = book.chapters[1]!.sections[0]!.blocks[0]!;
+  const [chapterId, blockId] = [book.chapters[1]!.id, block.id];
+  for (const offset of [-5, 1e9]) {
+    const { chapter } = restorePlace(book, { chapterId, anchor: { blockId, offset } });
+    assert.equal(chapter, 1);
+  }
+  assert.equal(resolveAnchor(book, { blockId, offset: 1e9 })!.offset, blockText(block).length);
+  assert.deepEqual(restorePlace(book, { chapterId: "c_gone", anchor: { blockId, offset: 0 } }).chapter, 1, "the words count more than the chapter");
+  assert.equal(restorePlace(book, { chapterId: "c_gone" }).chapter, 0);
+});
