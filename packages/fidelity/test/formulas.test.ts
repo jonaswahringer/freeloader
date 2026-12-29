@@ -39,6 +39,7 @@ const FORMULAS = [
   "\\begin{aligned} a & = \\textstyle \\int_{M} b \\\\ c & = d \\end{aligned}",
   "\\tilde{\\phi}^{[ \\widetilde{\\jmath} , j ]}",
   "x + \\tfrac{\\rho_{( \\tilde{\\omega}^{[ \\widetilde{\\jmath} , j ]} ) \\eta}^{2}}{\\gamma^{2} + 1}",
+  "\\left[ \\left[ \\frac{a}{b} \\right]_{1 \\leq l \\leq k} \\right]_{k \\geq 1}",
 ];
 
 for (const latex of FORMULAS) {
@@ -133,6 +134,17 @@ for (const [latex, small] of SMALL) {
     assert.notEqual(faultIn(latex, page), undefined);
     assert.ok(isProvenButForSmallIndices(latex, page));
     assert.equal(formulaToLatex(page), latex);
+  });
+}
+
+for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", "x = \\left\\lfloor \\substack{a \\\\ b} \\right\\rceil y"]) {
+  test(`the reader reads ${latex} between brackets as low as TeX sets them`, () => {
+    const page = print(latex);
+    const signs = page.signs.map((s) => {
+      const middle = (s.box.y0 + s.box.y1) / 2;
+      return /[()⌊⌉]/.test(s.text) ? { ...s, box: { ...s.box, y0: middle - 6, y1: middle + 6 } } : s;
+    });
+    assert.equal(formulaToLatex({ ...page, signs }), latex);
   });
 }
 

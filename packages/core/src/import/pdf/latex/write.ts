@@ -98,7 +98,7 @@ function writeNode(node: Node, style: Style, partner?: "left" | "right"): string
       const label = node.label ? `${node.side === "over" ? "^" : "_"}{${writeLine(node.label, INDEX[style])}}` : "";
       return `${node.command}{${writeLine(node.body, style)}}${label}`;
     }
-    case "table": return writeTable(node);
+    case "table": return isSmall(node) ? writeSmallRows(node, style) : writeTable(node);
   }
 }
 
@@ -158,13 +158,26 @@ function writeFraction({ top, bottom }: Node & { kind: "fraction" }, style: Styl
 
 const MATRICES: Record<string, string> = { "( )": "pmatrix", "[ ]": "bmatrix", "\\{ \\}": "Bmatrix", "| |": "vmatrix", "\\| \\|": "Vmatrix", "\\{ ": "cases" };
 
-function writeTable({ rows, open, close, bars, rules }: Node & { kind: "table" }): string {
+type Table = Node & { kind: "table" };
+
+function writeTable({ rows, open, close, bars, rules }: Table): string {
   const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${startRow(row.map((cell) => writeLine(cell, "text")).join(" & "))}`).join(" \\\\ ");
   if (open === undefined) return `\\substack{${lines}}`;
   const matrix = MATRICES[`${open} ${close ?? ""}`];
   if (matrix && bars.length === 0 && rules.length === 0 && (matrix !== "cases" || rows[0]!.length < 3)) return `\\begin{${matrix}} ${lines} \\end{${matrix}}`;
   const columns = rows[0]!.map((_, i) => `${bars.includes(i) ? "|" : ""}c`).join("");
   return `\\left${open} \\begin{array}{${columns}} ${lines} \\end{array} \\right${close ?? "."}`;
+}
+
+/** Two rows in small type between brackets of the line's own size. */
+const isSmall = ({ rows, open, size }: Table): boolean => open !== undefined && rows.length === 2 && rows.every((row) => row.length === 1 && row[0]!.size < 0.85 * size);
+
+function writeSmallRows({ rows, open, close }: Table, style: Style): string {
+  const inner = HALF[style === "display" ? "text" : style];
+  const [top, bottom] = rows.map((row) => writeLine(row[0]!, inner)) as [string, string];
+  if (open !== "(" || close !== ")") return `\\left${open} \\substack{${startRow(top)} \\\\ ${startRow(bottom)}} \\right${close}`;
+  const binomial = `\\binom{${top}}{${bottom}}`;
+  return style === "display" ? `{\\textstyle ${binomial}}` : binomial;
 }
 
 // MARK: Letters

@@ -53,7 +53,7 @@ class Reader {
   /** Everything between two brackets, over a fraction line, in an index: any part of a formula is read with this. */
   readLine(nodes: readonly Node[]): Line {
     const readLine = (own: readonly Node[]) => this.readLine(own);
-    const list = this.#joinTables(joinStacks(joinLimits(joinBraces(nodes, readLine), readLine), readLine));
+    const list = this.#joinTables(joinStacks(joinLimits(this.#joinSmallRows(joinBraces(nodes, readLine)), readLine), readLine));
     const rows = splitRows(list);
     if (rows.length < 2) return toLine(list, readLine);
     const size = largest(list);
@@ -107,22 +107,38 @@ class Reader {
 
   // MARK: Tables
 
+  /** Where all signs between two tall brackets are small, none of them can be an index. So they are rows, as in a binomial in a line of text. */
+  #joinSmallRows(nodes: readonly Node[]): Node[] {
+    let list = [...nodes];
+    for (const open of byX(list.filter(isBracket).filter((n) => isOpening(n) && isTall(n)))) {
+      const close = list.includes(open) ? closeOf(open, list) : undefined;
+      if (!close) continue;
+      const inside = insideOf(open, close, list);
+      if (inside.length === 0 || largest(inside) > 0.85 * open.size) continue;
+      const rows = splitRows(inside);
+      const middle = centreOf(inside);
+      if (rows.length !== 2 || rows.some((row) => coverOf(row).x0 > middle || coverOf(row).x1 < middle)) continue;
+      const from = [open, ...inside, close];
+      list = [...without(list, from), { ...middleOf(from), kind: "table", rows: rows.map((row) => [this.readLine(row)]), open: open.latex, close: close.latex, bars: [], rules: [] }];
+    }
+    return list;
+  }
+
   /** What stands in several rows between two tall brackets is a matrix, and after a single one it is a list of cases. */
   #joinTables(nodes: readonly Node[]): Node[] {
     let list = [...nodes];
-    const isOpen = (n: Node) => n.kind === "bracket" && n.side !== "close" && heightOf(n) > 1.7 * n.size;
     // The innermost ones start last.
-    for (const open of byX(list.filter(isOpen)).reverse()) {
-      if (open.kind !== "bracket" || !list.includes(open)) continue;
-      const close = byX(list.filter((n) => n.kind === "bracket" && n !== open && n.box.x0 > open.box.x0 && (open.side === "open" ? n.side === "close" : n.latex === open.latex) && Math.abs(middleY(n) - middleY(open)) < 0.2 && Math.abs(heightOf(n) - heightOf(open)) < 0.4))[0];
+    for (const open of byX(list.filter(isBracket).filter((n) => isOpening(n) && heightOf(n) > 1.7 * n.size)).reverse()) {
+      if (!list.includes(open)) continue;
+      const close = closeOf(open, list);
       if (!close && open.latex !== "\\{") continue;
-      const beside = list.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
+      const beside = insideOf(open, close, list);
       const inside = close ? beside : withoutEnd(beside, middleY(open) + 0.25 * open.size);
       const rows = splitRows(inside);
       if (rows.length < 2) continue;
       const from = [open, ...inside, ...(close ? [close] : [])];
       const table = this.#readTable(rows, open.box.x1, close?.box.x0 ?? Infinity);
-      list = [...without(list, from), { ...middleOf(from), kind: "table", ...table, open: open.latex, ...(close?.kind === "bracket" ? { close: close.latex } : {}) }];
+      list = [...without(list, from), { ...middleOf(from), kind: "table", ...table, open: open.latex, ...(close ? { close: close.latex } : {}) }];
     }
     return list;
   }
@@ -146,6 +162,21 @@ class Reader {
     };
   }
 }
+
+type Bracket = Extract<Node, { readonly kind: "bracket" }>;
+
+const isBracket = (n: Node): n is Bracket => n.kind === "bracket";
+
+const isOpening = (n: Bracket): boolean => n.side !== "close";
+
+/** The next bracket that is as tall and as high as this one, and closes it. */
+function closeOf(open: Bracket, nodes: readonly Node[]): Bracket | undefined {
+  const closes = (n: Bracket): boolean => n !== open && n.box.x0 > open.box.x0 && (open.side === "open" ? n.side === "close" : n.latex === open.latex) && Math.abs(middleY(n) - middleY(open)) < 0.2 && Math.abs(heightOf(n) - heightOf(open)) < 0.4;
+  return byX(nodes.filter(isBracket).filter(closes))[0];
+}
+
+const insideOf = (open: Bracket, close: Bracket | undefined, nodes: readonly Node[]): Node[] =>
+  nodes.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
 
 /** The comma after a list of cases stands at the middle of the brace, where two cases have no line. */
 function withoutEnd(nodes: readonly Node[], middle: number): Node[] {
@@ -437,8 +468,8 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const before = items.at(-1);
     const next = sorted[i];
     const box = coverOf(small);
-    // Closer to the next sign than to the last one, it belongs in front of that.
-    const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
+    // Closer to the next sign than to the last one, it belongs in front of that. Nothing belongs in front of a closing bracket.
+    const isInFront = !before || (next !== undefined && !(next.kind === "bracket" && next.side === "close") && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
     // The prime of an index stands right on the line, and what is raised clearly above it.
     const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
