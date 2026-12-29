@@ -56,19 +56,19 @@ export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metr
     }
     if (watch.onFormula && document.signs && cut.length > 0) {
       const signs = new SignFinder(await document.signs(page - 1));
-      for (const marks of cut) watch.onFormula(printed(page, marks, signs));
+      for (const marks of cut) watch.onFormula(printed(page, marks, drawing, signs));
     }
   }
   return count;
 }
 
-function printed(page: number, marks: ReadonlySet<Mark>, signs: SignFinder): PrintedFormula {
+function printed(page: number, marks: ReadonlySet<Mark>, drawing: Drawing, signs: SignFinder): PrintedFormula {
   const all = [...marks];
   return {
     page,
     box: extent(all),
     signs: all.filter((m) => m.kind === "glyph").map((m) => signs.name(m)),
-    shapes: all.filter((m) => m.kind !== "glyph").map((m) => m.box),
+    shapes: all.filter((m) => m.kind !== "glyph").flatMap((m) => drawing.partsOf(m)),
   };
 }
 

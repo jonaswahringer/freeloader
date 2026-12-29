@@ -15,7 +15,7 @@ export interface Ink {
 /** Thicker than this, a shape is a drawing. */
 const LINE = 0.15;
 
-/** Names each sign, or gives undefined when there is one nobody can name, or a drawing. */
+/** Names each sign, or gives undefined when there is one nobody can name or see, or a drawing. */
 export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: PrintedFormula): Ink | undefined {
   // Brackets and sums come in sizes of their own, so the letters say how large the type is.
   const letters = signs.filter((s) => !isLarge(s));
@@ -29,7 +29,7 @@ export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: Printed
   const pieces: (Placed & { char: string })[] = [];
   for (const sign of signs) {
     const char = characterOf(sign);
-    if (char === undefined) return undefined;
+    if (char === undefined || sign.size === 0) return undefined;
     const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : sign.size / em };
     if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
     else nodes.push(...spell(char, placed).map(([letter, place]) => toNode(letter, place, faceOf(sign.font))));

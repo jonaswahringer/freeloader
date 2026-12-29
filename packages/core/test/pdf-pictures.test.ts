@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine, type PdfRun } from "../src/index.ts";
+import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine, type PdfRun, type PrintedFormula } from "../src/index.ts";
 import { blocksOf, valid } from "./helpers.ts";
 
 /** Pages whose drawing is made here too: each letter is a box as high as the letter, or a stated one. */
@@ -25,16 +25,17 @@ function draw(lines: readonly PdfLine[], shapes: readonly Shape[]): string {
 <g>${letters.join("\n")}${shapes.map((s) => s.svg).join("\n")}</g></svg>`;
 }
 
-async function read(pages: { lines: PdfLine[]; shapes?: Shape[] }[]): Promise<{ book: Book; blocks: Block[]; drawn: number[] }> {
-  const drawn: number[] = [];
+async function read(pages: { lines: PdfLine[]; shapes?: Shape[] }[]): Promise<{ book: Book; blocks: Block[]; drawn: number[]; formulas: PrintedFormula[] }> {
+  const drawn: number[] = [], formulas: PrintedFormula[] = [];
   const book = valid(await importPdf(new Uint8Array([1]), {
     open: async () => ({
       pageCount: pages.length, close: () => {},
       page: async (i) => ({ width: WIDTH, height: 600, lines: pages[i]!.lines, graphics: (pages[i]!.shapes ?? []).flatMap((s) => s.graphic ?? []) }),
       drawing: async (i) => { drawn.push(i); return draw(pages[i]!.lines, pages[i]!.shapes ?? []); },
+      signs: async () => [],
     }),
-  }));
-  return { book, blocks: blocksOf(book), drawn };
+  }, { onFormula: (formula) => formulas.push(formula) }));
+  return { book, blocks: blocksOf(book), drawn, formulas };
 }
 const kinds = (blocks: readonly Block[]) => blocks.map((b) => [b.kind, b.label, b.picture !== undefined]);
 /** How many letters and other shapes a picture has. */
@@ -118,4 +119,21 @@ test("a caption without a drawing is kept and reported, and pages without either
   assert.deepEqual(kinds(blocks).at(-1), ["caption", "Figure 9", false]);
   assert.equal(book.pictures, undefined);
   assert.equal(book.diagnostics.find((d) => d.code === "figure.missing")?.count, 1);
+});
+
+test("lines drawn in one go are told apart, and white paper under a formula is no ink", async () => {
+  const lines: Shape = { svg: '<path stroke-width="1" fill="none" stroke="#000000" d="M98 127H112M130 120V134"/>' };
+  const { formulas } = await read([{
+    lines: [prose(100), math("dx", 100, 124), math("y =", 80, 130), math("dt", 100, 138), prose(160)],
+    shapes: [box(78, 114, 140, 142, "#ffffff"), lines],
+  }]);
+  assert.deepEqual(formulas.map((f) => f.shapes), [[{ x0: 97.5, y0: 126.5, x1: 112.5, y1: 127.5 }, { x0: 129.5, y0: 119.5, x1: 130.5, y1: 134.5 }]]);
+});
+
+test("a coloured area behind a formula stays, and so does a white line on it", async () => {
+  const { formulas } = await read([{
+    lines: [prose(100), math("dx", 100, 124), math("y =", 80, 130), math("dt", 100, 138), prose(160)],
+    shapes: [box(78, 114, 140, 142, "#000080"), box(98, 127, 112, 128, "#ffffff")],
+  }]);
+  assert.equal(formulas[0]!.shapes.length, 2);
 });

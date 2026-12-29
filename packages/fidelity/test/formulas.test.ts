@@ -172,6 +172,11 @@ test("the reader gives nothing when a line is left over", () => {
   assert.equal(formulaToLatex({ ...page, shapes: [{ x0: 60, y0: 0, x1: 90, y1: 0.4 }] }), undefined);
 });
 
+test("the reader gives nothing when a sign has no size, as nobody can see it", () => {
+  const page = print("a = b");
+  for (const signs of [page.signs.map((s) => ({ ...s, size: 0 })), page.signs.map((s, i) => (i === 0 ? { ...s, size: 0 } : s))]) assert.equal(formulaToLatex({ ...page, signs }), undefined);
+});
+
 test("equal things are paired in the cheapest way there is", () => {
   const orders = (list: readonly number[]): number[][] => (list.length === 0 ? [[]] : list.flatMap((x) => orders(list.filter((y) => y !== x)).map((rest) => [x, ...rest])));
   for (let seed = 1; seed <= 60; seed++) {

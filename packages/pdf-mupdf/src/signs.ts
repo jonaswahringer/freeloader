@@ -1,6 +1,9 @@
 import { glyphNames, type PdfSign } from "@freeloader/core";
 import * as mupdf from "mupdf";
 
+/** MuPDF keeps this many letters of a font's own name. */
+const LONGEST_NAME = 31;
+
 /** The names the fonts embedded in a file give their letters. Read once, when the first formula asks. */
 export class FontNames {
   readonly #document: mupdf.Document;
@@ -25,7 +28,7 @@ export class FontNames {
       if (!name?.isName()) continue;
       const program = [object.get("FontFile"), object.get("FontFile3")].find((file) => file.isStream());
       const names = program && glyphNames(program.readStream().asUint8Array());
-      if (names) fonts.set(name.asName(), names);
+      if (names) fonts.set(name.asName().slice(0, LONGEST_NAME), names);
     }
     return fonts;
   }

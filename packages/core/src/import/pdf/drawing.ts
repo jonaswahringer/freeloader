@@ -47,6 +47,7 @@ export class Drawing {
   readonly #root: SvgNode;
   readonly #named = new Map<string, SvgNode>();
   readonly #nodes = new Map<Mark, SvgNode>();
+  readonly #places = new Map<Mark, Matrix>();
   readonly #groups = new Map<SvgNode, SvgNode>();
   readonly #extents = new Map<string, Box | undefined>();
 
@@ -91,6 +92,22 @@ export class Drawing {
     };
   }
 
+  /**
+   * The lines and areas of a shape one by one, as a file can draw all lines of a formula in one go.
+   * A white area is paper, such as the one Word lays under each formula. A white line may stand on something dark.
+   */
+  partsOf(mark: Mark): readonly Box[] {
+    const [node, matrix] = [this.#nodes.get(mark), this.#places.get(mark)];
+    if (node?.tag !== "path" || !matrix) return [mark.box];
+    const reach = node.attributes.has("stroke") ? Number(node.attributes.get("stroke-width") ?? 0) / 2 : 0;
+    const parts = (node.attributes.get("d") ?? "").split(/(?=M)/).flatMap((path) => {
+      const extent = pathExtent(path);
+      const box = extent && intersection(transform(grow(extent, reach), matrix), mark.box);
+      return box ? [box] : [];
+    });
+    return isWhite(node) ? parts.filter((box) => Math.min(box.x1 - box.x0, box.y1 - box.y0) < THICKEST_LINE) : parts;
+  }
+
   #collectNames(node: SvgNode): void {
     const id = node.attributes.get("id");
     if (id !== undefined) this.#named.set(id, node);
@@ -117,6 +134,7 @@ export class Drawing {
       ? { box, kind: "glyph", text: textOf(node), x: matrix[4], baseline: matrix[5], size: Math.hypot(matrix[2], matrix[3]) }
       : { box, kind: (target ?? node).tag === "image" ? "image" : "shape" };
     this.#nodes.set(mark, node);
+    if (mark.kind === "shape") this.#places.set(mark, matrix);
     out.push(mark);
   }
 
@@ -229,6 +247,14 @@ function rounded(path: string): string {
 
 function isDefinition(node: SvgNode): boolean {
   return node.tag === "defs" || node.tag === "clipPath" || node.tag === "mask" || node.tag === "pattern" || node.tag === "filter";
+}
+
+/** In points. */
+const THICKEST_LINE = 1.3;
+
+function isWhite(node: SvgNode): boolean {
+  const [fill, stroke] = [node.attributes.get("fill"), node.attributes.get("stroke") ?? "none"];
+  return fill === "#ffffff" && (stroke === "none" || stroke === "#ffffff");
 }
 
 function isInk(node: SvgNode): boolean {
