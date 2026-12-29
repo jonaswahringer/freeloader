@@ -148,6 +148,10 @@ for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", 
   });
 }
 
+for (const latex of ["{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c"]) {
+  test(`the reader keeps indices one after the other or above each other in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];

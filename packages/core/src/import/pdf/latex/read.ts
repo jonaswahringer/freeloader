@@ -495,18 +495,39 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
     const prime = isInFront ? undefined : primeOfGroup(allRaised);
-    const raised = allRaised.filter((n) => n !== prime);
     const readScript = (own: readonly Node[]) => ofIndexSize(readLine(own), size);
-    const scripts = { ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) };
-    if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...scripts });
-    else items[items.length - 1] = { ...before, ...scripts };
-    if (prime) {
+    const read = ({ raised, lowered }: Scripts) => ({ ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) });
+    const scripts = { raised: without(allRaised, prime ? [prime] : []), lowered };
+    // The upper limit of an integral always stands further right than the lower one.
+    const [first, ...further] = isInFront || (before.node && isIntegral(before.node)) ? [scripts] : inTurn(scripts);
+    if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...read(first!) });
+    else items[items.length - 1] = { ...before, ...read(first!) };
+    // What comes later stands at all that is before it.
+    const groupLast = (): Item => {
       const { gap, ...own } = items.at(-1)!;
-      items[items.length - 1] = { gap, node: { kind: "group", body: { size, items: [{ ...own, gap: 0 }] }, box: coverOf([...(own.node ? [own.node] : []), ...small]), y, size }, upper: readLine([prime]) };
-    }
+      return { gap, node: { kind: "group", body: { size, items: [{ ...own, gap: 0 }] }, box: coverOf([...(own.node ? [own.node] : []), ...small]), y, size } };
+    };
+    for (const next of further) items[items.length - 1] = { ...groupLast(), ...read(next) };
+    if (prime) items[items.length - 1] = { ...groupLast(), upper: readLine([prime]) };
     end = Math.max(end, box.x1);
   }
   return { items, size };
+}
+
+interface Scripts { readonly raised: readonly Node[]; readonly lowered: readonly Node[] }
+
+/** Raised and lowered signs that stand one after the other and not above each other, as those of tensors do. */
+function inTurn({ raised, lowered }: Scripts): Scripts[] {
+  if (raised.length === 0 || lowered.length === 0) return [{ raised, lowered }];
+  const [first, other] = coverOf(raised).x0 < coverOf(lowered).x0 ? [raised, lowered] : [lowered, raised];
+  const start = coverOf(other).x0;
+  const before = first.filter((n) => middleX(n) < start);
+  const rest = without(first, before);
+  const isAfter = (own: readonly Node[], x1: number) => own.every((n) => n.box.x0 > x1 - 0.02);
+  // Two that stand above each other can start with one sign beside the other index.
+  const goesOn = !isAfter(rest, Math.min(...other.map((n) => n.box.x1)));
+  if (before.length === 0 || goesOn || !isAfter(other, coverOf(before).x1)) return [{ raised, lowered }];
+  return first === raised ? [{ raised: before, lowered: [] }, ...inTurn({ raised: rest, lowered })] : [{ raised: [], lowered: before }, ...inTurn({ raised, lowered: rest })];
 }
 
 /** A prime that stands higher than what is raised before it belongs to all of it, as in {A^{+}}'. */
