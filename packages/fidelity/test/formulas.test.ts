@@ -126,6 +126,7 @@ const SMALL: [latex: string, small: string[]][] = [
   ["H_{W} ( r )", ["W"]],
   ["x_{a b} + y_{c}", ["a", "b"]],
   ["\\sum_{i} x_{j}", ["i"]],
+  ["x_{a}^{b c}", ["a"]],
 ];
 
 for (const [latex, small] of SMALL) {
@@ -148,9 +149,15 @@ for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", 
   });
 }
 
-for (const latex of ["{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c"]) {
+for (const latex of ["x_{a'} + x'_{a}", "{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c"]) {
   test(`the reader keeps indices one after the other or above each other in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
+
+test("the real part from the symbol font of TeX is no letter", () => {
+  const page = print("A z = x");
+  const signs = page.signs.map((s) => (s.text === "A" ? { ...s, text: "ℜ", font: "CMSY10" } : s));
+  assert.equal(formulaToLatex({ ...page, signs }), "\\Re z = x");
+});
 
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {

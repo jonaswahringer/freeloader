@@ -64,7 +64,7 @@ export const COMMANDS: Record<string, string> = {
   α: "\\alpha", β: "\\beta", γ: "\\gamma", δ: "\\delta", ϵ: "\\epsilon", "ǫ": "\\epsilon", ε: "\\varepsilon", ζ: "\\zeta", η: "\\eta", θ: "\\theta", ϑ: "\\vartheta", ι: "\\iota", κ: "\\kappa", ϰ: "\\varkappa",
   λ: "\\lambda", μ: "\\mu", "µ": "\\mu", ν: "\\nu", ξ: "\\xi", ο: "o", π: "\\pi", ϖ: "\\varpi", ρ: "\\rho", ϱ: "\\varrho", σ: "\\sigma", ς: "\\varsigma", τ: "\\tau", υ: "\\upsilon",
   ϕ: "\\phi", φ: "\\varphi", χ: "\\chi", ψ: "\\psi", ω: "\\omega", Γ: "\\Gamma", Δ: "\\Delta", "∆": "\\Delta", Θ: "\\Theta", Λ: "\\Lambda", Ξ: "\\Xi", Π: "\\Pi", Σ: "\\Sigma", Υ: "\\Upsilon",
-  Φ: "\\Phi", Ψ: "\\Psi", Ω: "\\Omega", "\u2126": "\\Omega", ℓ: "\\ell", ℏ: "\\hbar", "℘": "\\wp", ı: "\\imath", ȷ: "\\jmath", ℵ: "\\aleph", "∂": "\\partial", "∇": "\\nabla", "∞": "\\infty", "∅": "\\emptyset",
+  Φ: "\\Phi", Ψ: "\\Psi", Ω: "\\Omega", "\u2126": "\\Omega", ℓ: "\\ell", ℏ: "\\hbar", "℘": "\\wp", ı: "\\imath", ȷ: "\\jmath", ℵ: "\\aleph", ℜ: "\\Re", ℑ: "\\Im", "∂": "\\partial", "∇": "\\nabla", "∞": "\\infty", "∅": "\\emptyset",
   "−": "-", "–": "-", "′": "\\prime", "±": "\\pm", "∓": "\\mp", "×": "\\times", "÷": "\\div", "·": "\\cdot", "⋅": "\\cdot", "∗": "*", "⋆": "\\star", "∘": "\\circ", "◦": "\\circ", "•": "\\bullet", "⋄": "\\diamond",
   "⊕": "\\oplus", "⊖": "\\ominus", "⊗": "\\otimes", "⊘": "\\oslash", "⊙": "\\odot", "◯": "\\bigcirc", "∪": "\\cup", "∩": "\\cap", "⊎": "\\uplus", "⊔": "\\sqcup", "⊓": "\\sqcap", "∧": "\\wedge", "∨": "\\vee",
   "∖": "\\setminus", "≀": "\\wr", "†": "\\dagger", "‡": "\\ddagger", "≤": "\\leq", "≥": "\\geq", "⩽": "\\leqslant", "⩾": "\\geqslant", "≪": "\\ll", "≫": "\\gg", "≺": "\\prec", "≻": "\\succ", "⪯": "\\preceq", "⪰": "\\succeq",

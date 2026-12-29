@@ -1,6 +1,6 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
-import { byX, coverOf, heightOf, isPrime, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, heightOf, isPrime, isPrimeSign, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
@@ -201,7 +201,7 @@ export function baseline(nodes: readonly Node[]): number {
   const main = nodes.filter((n) => n.size > size * 0.85);
   const isLetter = (n: Node) => n.kind === "sign" || n.kind === "word" || (n.kind === "operator" && n.isWord === true);
   // In the smallest type most of them can be in an index, which is as large as its letter. The letter stands further left.
-  const first = size > 0.6 ? undefined : byX(main).find((n) => (isLetter(n) && !(n.kind === "sign" && n.latex === "\\prime")) || n.kind === "covered");
+  const first = size > 0.6 ? undefined : byX(main).find((n) => (isLetter(n) && !isPrimeSign(n)) || n.kind === "covered");
   if (first) return first.y;
   const sure = main.filter(isLetter);
   return mostAgreed((sure.length > 0 ? byX(sure) : main).map((n) => n.y), 0.05);
@@ -423,7 +423,7 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   const main = nodes.filter((n) => n.size > size * 0.85);
   const rows: { y: number; nodes: Node[] }[] = [];
   // Brackets and fractions can be a little off, and primes are raised, so letters set the rows.
-  const isSure = (n: Node) => (n.kind === "sign" && n.latex !== "\\prime") || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
+  const isSure = (n: Node) => (n.kind === "sign" && !isPrimeSign(n)) || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
   // There is no type smaller than the smallest, so there an index is as large as its letter.
   const reach = (n: Node) => (isSure(n) && size > 0.6 ? 0.3 : 0.6);
   // Its letter then stands further left than its indices, one of which may be raised.
@@ -491,9 +491,9 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const box = coverOf(small);
     // Closer to the next sign than to the last one, it belongs in front of that. Nothing belongs in front of a closing bracket.
     const isInFront = !before || (next !== undefined && !(next.kind === "bracket" && next.side === "close") && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
-    // The prime of an index stands right on the line, and what is raised clearly above it.
-    const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
-    const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
+    // The prime of a lowered index stands about on the line, and what is raised above it.
+    const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - (isPrimeSign(n) ? 0.2 : 0.05) * size : middleY(n) < y - 0.25 * size));
+    const { raised: allRaised, lowered } = splitScripts(small, isRaised, { y, size });
     const prime = isInFront ? undefined : primeOfGroup(allRaised);
     const readScript = (own: readonly Node[]) => ofIndexSize(readLine(own), size);
     const read = ({ raised, lowered }: Scripts) => ({ ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) });
@@ -533,7 +533,7 @@ function inTurn({ raised, lowered }: Scripts): Scripts[] {
 /** A prime that stands higher than what is raised before it belongs to all of it, as in {A^{+}}'. */
 function primeOfGroup(raised: readonly Node[]): Node | undefined {
   const last = byX(raised).at(-1);
-  if (raised.length < 2 || last?.kind !== "sign" || last.latex !== "\\prime") return undefined;
+  if (raised.length < 2 || !last || !isPrimeSign(last)) return undefined;
   const others = raised.filter((n) => n !== last);
   return Math.abs(last.size - largest(others)) < 0.05 && baseline(others) - last.y > 0.1 ? last : undefined;
 }
@@ -541,16 +541,17 @@ function primeOfGroup(raised: readonly Node[]): Node | undefined {
 /** A prime of the smallest type is an index of an index, as in x^{{}'}. Anything else is an index that is printed small. */
 const ofIndexSize = (line: Line, size: number): Line => (line.size < 0.6 * size && isPrime(line) ? { size: 0.7 * size, items: [{ gap: 0, upper: line }] } : line);
 
-/** The smallest signs go where the index goes that they stand at. Above `top` nothing belongs to a lowered one. */
-function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean, top: number): { raised: Node[]; lowered: Node[] } {
+/** The smallest signs go where the index goes that they stand at. But nothing far above the line belongs to a lowered one, and nothing right on it or below to a raised one. */
+function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean, line: { readonly y: number; readonly size: number }): { raised: Node[]; lowered: Node[] } {
   const size = largest(small);
+  const [top, bottom] = [line.y - 0.4 * line.size, line.y - 0.08 * line.size];
   const raised: Node[] = [], lowered: Node[] = [];
   const direct = small.filter((n) => n.size > size * 0.85);
   for (const n of direct) (isRaised(n) ? raised : lowered).push(n);
   for (const n of small.filter((s) => !direct.includes(s))) {
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.2) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
     const base = direct.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-    (raised.includes(base) || n.y < top ? raised : lowered).push(n);
+    (n.y < top || (raised.includes(base) && n.y < bottom) ? raised : lowered).push(n);
   }
   return { raised, lowered };
 }
