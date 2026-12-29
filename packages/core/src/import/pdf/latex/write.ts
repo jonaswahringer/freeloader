@@ -108,7 +108,10 @@ function writeNode(node: Node, style: Style, partner?: "left" | "right"): string
       const label = node.label ? `${node.side === "over" ? "^" : "_"}{${writeLine(node.label, INDEX[style])}}` : "";
       return `${node.command}{${writeLine(node.body, style)}}${label}`;
     }
-    case "table": return isSmall(node) ? writeSmallRows(node, style) : writeTable(node);
+    case "table": {
+      if (node.open === undefined && node.size > 0.85) return writeRows(node.rows.map((row) => row[0]!));
+      return isSmall(node) ? writeSmallRows(node, style) : writeTable(node);
+    }
   }
 }
 

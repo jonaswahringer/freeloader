@@ -160,7 +160,7 @@ for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", 
   });
 }
 
-for (const latex of ["x_{a'} + x'_{a}", "{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c", "Y_{l}^{m} + W_{i}^{1}", "X_{n} \\overset{d}{\\to} Y \\overset{\\mathrm{def}}{=} Z"]) {
+for (const latex of ["x_{a'} + x'_{a}", "{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c", "Y_{l}^{m} + W_{i}^{1}", "X_{n} \\overset{d}{\\to} Y \\overset{\\mathrm{def}}{=} Z", "( 2 . 1 ) \\qquad \\begin{aligned} x & = a + b \\\\ & = \\frac{a}{b} \\end{aligned}"]) {
   test(`the reader keeps what stands one after the other or above each other in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 

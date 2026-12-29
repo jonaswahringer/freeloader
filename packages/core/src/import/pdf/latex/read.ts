@@ -60,6 +60,12 @@ class Reader {
   #readPart(nodes: readonly Node[]): { line: Line; y: number } {
     const readLine = (own: readonly Node[]) => this.readLine(own);
     const list = this.#joinTables(joinStacks(joinLimits(this.#joinSmallRows(joinBraces(nodes, readLine)), readLine), readLine));
+    const beside = numberBeside(list);
+    if (beside) {
+      const { line, y } = this.#readPart(without(list, beside));
+      const rows = line.items.flatMap(({ node }) => (node ? [node] : []));
+      return { line: toLine([...beside.map((n) => ({ ...n, y })), ...rows], readLine), y };
+    }
     const rows = splitRows(list);
     if (rows.length < 2) return { line: toLine(list, readLine), y: baseline(list) };
     const middle = middleOf(list);
@@ -469,6 +475,23 @@ function splitRows(nodes: readonly Node[]): Node[][] {
     best.line.all.push(...index);
   }
   return lines.map((l) => l.all).sort((a, b) => baseline(a) - baseline(b));
+}
+
+/** The number of several rows stands far beside them, at a height that is none of theirs. */
+function numberBeside(nodes: readonly Node[]): Node[] | undefined {
+  const list = byX(nodes);
+  const ends = list.map((_, i) => Math.max(...list.slice(0, i + 1).map((n) => n.box.x1)));
+  const isWide = (i: number) => i > 0 && list[i]!.box.x0 - ends[i - 1]! > 1;
+  const first = list.findIndex((_, i) => isWide(i));
+  if (first < 0) return undefined;
+  const last = list.length - 1 - [...list].reverse().findIndex((_, i) => isWide(list.length - 1 - i));
+  for (const own of [list.slice(0, first), list.slice(last)]) {
+    const y = own[0]!.y;
+    const isNumber = own.length > 2 && own[0]!.kind === "bracket" && own.at(-1)!.kind === "bracket" && own.every((n) => Math.abs(n.y - y) < 0.05);
+    const rows = splitRows(without(list, own)).map(baseline);
+    if (isNumber && rows.length > 1 && rows[0]! < y && rows.at(-1)! > y && rows.every((row) => Math.abs(row - y) > 0.05)) return own;
+  }
+  return undefined;
 }
 
 /** Small signs on one line that all but touch are one index, and it stands at the letter before its first sign. Indices of its own can stand between them. */
