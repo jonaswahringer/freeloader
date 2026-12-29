@@ -37,7 +37,7 @@ struct ContentView: View {
                 Button(showStoreDetail ? "Hide Details" : "Details") {
                     withAnimation(.easeOut(duration: 0.15)) { showStoreDetail.toggle() }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.borderless)
                 #if os(macOS)
                 Button("Reveal in Finder") { revealStore() }
                     .buttonStyle(.link)
