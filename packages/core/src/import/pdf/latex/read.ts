@@ -393,7 +393,7 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
   const size = largest(nodes);
   const isMain = (n: Node) => n.size > 0.85 * size;
-  for (const first of byX(nodes.filter((n) => n.kind === "sign" && isMain(n)))) {
+  for (const first of byX(nodes.filter((n) => (n.kind === "sign" || n.kind === "word") && isMain(n)))) {
     if (!list.includes(first)) continue;
     const line = byX(list.filter((n) => isMain(n) && Math.abs(n.y - first.y) < 0.3 && n.box.x0 >= first.box.x0));
     for (const side of ["under", "over"] as const) {
@@ -412,11 +412,12 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   return list;
 }
 
-/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index, but a relation has neither. */
+/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index, but a relation has neither, and a word such as "argmin" none at its middle. */
 function isLabel(label: readonly Node[], body: readonly Node[], small: readonly Node[], others: readonly Node[]): boolean {
   const { x0, x1, y0, y1 } = coverOf(label);
-  const isRelation = body.length === 1 && body[0]!.kind === "sign" && RELATIONS.has(body[0]!.latex);
-  if (label.length === 1 && !isRelation && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
+  const [only] = body.length === 1 ? body : [];
+  const hasNoIndex = only?.kind === "word" || (only?.kind === "sign" && RELATIONS.has(only.latex));
+  if (label.length === 1 && !hasNoIndex && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
   const isNear = ({ box }: Node) => box.x0 < x1 + 0.25 && box.x1 > x0 - 0.25 && box.y0 < y1 + 0.2 && box.y1 > y0 - 0.2;
   return !small.some((n) => !label.includes(n) && isNear(n)) && !others.some((n) => isNear(n) || (n.box.x0 < x0 && n.box.x1 > x0 - 1 && isNear({ ...n, box: { ...n.box, x1: x0 } })));
 }

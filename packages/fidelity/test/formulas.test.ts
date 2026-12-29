@@ -50,6 +50,7 @@ const FORMULAS = [
   "\\underbrace{x + y + z}_{k} + \\underbrace{a + b + c}_{n}",
   "\\frac{\\displaystyle \\int_{0}^{1} x d x}{y} = \\int_{0}^{1} x + {\\textstyle \\int_{0}^{1}} x",
   "\\frac{a}{b} \\bigg|_{x} = \\frac{a}{c} \\bigg|_{y} + \\left| \\frac{a}{b} \\right|_{z}",
+  "\\textstyle x = \\underset{g \\in V}{\\mathrm{argmin}} \\ \\frac{1}{2} f + \\underset{g}{\\mathrm{argmax}} \\ f",
 ];
 
 for (const latex of FORMULAS) {
