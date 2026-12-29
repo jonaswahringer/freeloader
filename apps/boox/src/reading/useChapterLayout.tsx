@@ -44,8 +44,8 @@ export function useChapterLayout({ book, pictures }: LibraryBook, chapter: numbe
         key={keyOf(wanted)}
         pieces={pieces}
         setting={setting}
-        onMeasured={(measured) => {
-          const layout = { setting, pieces, pages: paginate(pieces, measured, area.height) };
+        onMeasured={(measured, setPieces) => {
+          const layout = { setting, pieces: setPieces, pages: paginate(setPieces, measured, area.height) };
           setDone((old) => new Map([...old].filter(([key]) => key.startsWith(`${settingKey}/`))).set(keyOf(wanted), layout));
         }}
       />

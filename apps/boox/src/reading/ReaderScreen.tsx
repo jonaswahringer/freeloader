@@ -1,4 +1,4 @@
-import { CHAPTER_START, pageAt, positionOf, restorePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
+import { CHAPTER_START, pageAt, positionOf, restorePlace, settlePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { usePageKeys } from "../../modules/page-keys/index.ts";
@@ -21,6 +21,12 @@ export function ReaderScreen({ book, pictures, library, onClose }: Props) {
   const [area, setArea] = useState<PageArea | null>(null);
   const [panel, setPanel] = useState<"none" | "menu" | "contents">("none");
   const { layout, measurer } = useChapterLayout({ book, pictures }, place.chapter, textSize, area);
+
+  // Before the first drawing, so that no other text size or rotation can move the place.
+  if (layout) {
+    const settled = settlePlace(place, layout.pages);
+    if (settled !== place) setPlace(settled);
+  }
 
   // Until a new layout is ready the old page stays, rather than flashing an empty one.
   const shown = useRef<{ layout: ChapterLayout; place: Place } | null>(null);

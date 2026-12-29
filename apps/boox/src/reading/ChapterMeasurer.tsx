@@ -1,4 +1,4 @@
-import type { Line, MeasuredPiece, Piece } from "@freeloader/reader";
+import { rowOnPage, type Line, type MeasuredPiece, type Piece } from "@freeloader/reader";
 import { useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { pictureBox } from "./PictureView.tsx";
@@ -12,13 +12,15 @@ const BATCH = 60;
 interface Props {
   pieces: readonly Piece[];
   setting: PageSetting;
-  onMeasured: (measured: MeasuredPiece[]) => void;
+  /** `pieces` as they were set: a row too high for a page has lost its columns. */
+  onMeasured: (measured: MeasuredPiece[], pieces: Piece[]) => void;
 }
 
 /** Sets a chapter outside the screen, batch by batch, and reports where its lines break. */
 export function ChapterMeasurer({ pieces, setting, onMeasured }: Props) {
   const { textSize, area } = setting;
   const [first, setFirst] = useState(0);
+  const [split, setSplit] = useState<ReadonlyMap<number, Piece>>(new Map());
   const measured = useRef<MeasuredPiece[]>([]);
   const waiting = useRef(new Set<number>());
   const batch = pieces.slice(first, first + BATCH);
@@ -29,13 +31,20 @@ export function ChapterMeasurer({ pieces, setting, onMeasured }: Props) {
     measured.current[index] = { lines, spaceBefore };
     if (waiting.current.size > 0) return;
     if (first + BATCH < pieces.length) setFirst(first + BATCH);
-    else onMeasured(measured.current);
+    else onMeasured(measured.current, pieces.map((piece, i) => split.get(i) ?? piece));
+  };
+
+  const reportRow = (index: number, row: Piece, height: number, spaceBefore: number) => {
+    const fitting = rowOnPage(row, height, area.height);
+    if (fitting === row) report(index, [{ end: row.text.length, height }], spaceBefore);
+    else setSplit((old) => new Map(old).set(index, fitting)); // set again, now as lines
   };
 
   return (
     <View style={[styles.offscreen, { width: area.width, left: -2 * area.width }]} pointerEvents="none" importantForAccessibility="no-hide-descendants">
-      {batch.map((piece, i) => {
+      {batch.map((original, i) => {
         const index = first + i;
+        const piece = split.get(index) ?? original;
         const style = pieceStyle(piece, textSize);
         const end = piece.text.length;
         // A picture's size is known, so only its room is set here, and nothing is loaded.
@@ -48,7 +57,7 @@ export function ChapterMeasurer({ pieces, setting, onMeasured }: Props) {
             key={index}
             collapsable={false}
             {...(piece.cells && {
-              onLayout: (e) => report(index, [{ end, height: Math.ceil(e.nativeEvent.layout.height) }], style.spaceBefore),
+              onLayout: (e) => reportRow(index, piece, Math.ceil(e.nativeEvent.layout.height), style.spaceBefore),
             })}
           >
             <PieceView

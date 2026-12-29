@@ -36,7 +36,9 @@ export interface Piece {
 /** Up to this many columns, cells may hold whole sentences. */
 const TEXT_COLUMNS = 4;
 const MAX_CELL_LENGTH = 120;
-/** With more columns, their longest words have to fit next to each other. */
+/** More columns are narrower, so the same text would make the row higher. */
+const MAX_COLUMNS_TIMES_CELL = TEXT_COLUMNS * MAX_CELL_LENGTH;
+/** With more columns, also their longest words have to fit next to each other. */
 const MAX_ROW_LENGTH = 50;
 
 export function chapterPieces(chapter: Chapter): Piece[] {
@@ -78,10 +80,9 @@ function textPieces(block: Block): Piece[] {
   let offset = 0;
   block.items.forEach((item, index) => {
     const header = index < (block.headerRows ?? 0);
-    pieces.push({
+    const piece: Piece = {
       role: block.kind,
-      // One cell per line. The length stays the same, so offsets still hold.
-      text: block.kind === "table" && !columns ? item.text.replaceAll("\t", "\n") : item.text,
+      text: item.text,
       spans: item.spans ?? [],
       source: { blockId: block.id, offset },
       depth: item.depth ?? 0,
@@ -90,10 +91,24 @@ function textPieces(block: Block): Piece[] {
       ...(item.marker ? { marker: item.marker } : {}),
       ...(header ? { header } : {}),
       ...(columns && item.cells ? { cells: item.cells } : {}),
-    });
+    };
+    pieces.push(block.kind === "table" && !columns ? oneCellPerLine(piece) : piece);
     offset += item.text.length + 1; // the line feed `blockText` puts between items
   });
   return pieces;
+}
+
+/**
+ * A row in columns can't be split, so one that turns out higher than a page is
+ * set as one cell per line. Only the screen knows its height at a text size.
+ */
+export function rowOnPage(row: Piece, height: number, pageHeight: number): Piece {
+  return height > pageHeight ? oneCellPerLine(row) : row;
+}
+
+/** The length of the text stays the same, so offsets still hold. */
+function oneCellPerLine({ cells, ...row }: Piece): Piece {
+  return { ...row, text: row.text.replaceAll("\t", "\n") };
 }
 
 /** A table that doesn't fit gets one cell per line instead. */
@@ -101,7 +116,9 @@ function fitsColumns(rows: readonly Item[]): boolean {
   if (rows.some((row) => !row.cells?.length)) return false;
   const columns = Math.max(...rows.map((row) => row.cells!.length));
   const cells = rows.flatMap((row) => row.cells!.map((c) => row.text.slice(c.start, c.end)));
-  if (columns <= TEXT_COLUMNS) return cells.every((cell) => cell.length <= MAX_CELL_LENGTH);
+  const longestCell = Math.max(...cells.map((cell) => cell.length));
+  if (longestCell > MAX_CELL_LENGTH || columns * longestCell > MAX_COLUMNS_TIMES_CELL) return false;
+  if (columns <= TEXT_COLUMNS) return true;
   const longestWord = Math.max(...cells.flatMap((cell) => cell.split(/\s+/).map((word) => word.length)));
   return columns * longestWord <= MAX_ROW_LENGTH;
 }
