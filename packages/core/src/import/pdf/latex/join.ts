@@ -153,12 +153,31 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !list.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.
     const closest = under.filter((n) => n.box.x0 < middleX(accent) + 0.1 && n.box.x1 > middleX(accent) - 0.3).sort((a, b) => Math.abs(middleX(a) + 0.05 - middleX(accent)) - Math.abs(middleX(b) + 0.05 - middleX(accent)))[0];
-    const body = inside.length > 1 ? inside : closest ? [closest] : [];
+    const body = inside.length > 1 ? centredUnder(accent, inside, list) : closest ? [closest] : [];
     if (body.length === 0) continue;
     const main = body.reduce((a, b) => (b.size > a.size ? b : a));
     list = [...without(list, [accent, ...body]), { kind: "covered", command: isWide ? wide : latex, side: "over", body: readLine(body), box: coverOf([accent, ...body]), y: main.y, size: main.size }];
   }
   return list;
+}
+
+/** An accent is no wider than what it covers and stands over the middle of it. Where that isn't so with the letters under it, their neighbours are covered too. */
+function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly Node[]): readonly Node[] {
+  const off = (own: readonly Node[]) => Math.abs(middleX({ ...accent, box: coverOf(own) }) - middleX(accent));
+  const isWideEnough = (own: readonly Node[]) => coverOf(own).x0 < accent.box.x0 + 0.15 && coverOf(own).x1 > accent.box.x1 - 0.15;
+  if (off(letters) < 0.15 && isWideEnough(letters)) return letters;
+  const { y, size } = letters.reduce((a, b) => (b.size > a.size ? b : a));
+  const isSmall = (n: Node | undefined) => n !== undefined && n.size < 0.85 * size;
+  const row = byX(nodes.filter((n) => n.kind !== "piece" && n.box.y0 > accent.box.y0 && n.box.y0 < y + 0.2 && n.box.y1 < y + 0.6));
+  const [first, last] = [row.indexOf(byX(letters)[0]!), row.indexOf(byX(letters).at(-1)!)];
+  let best: readonly Node[] | undefined;
+  for (let from = first; from >= 0 && row[from]!.kind !== "bracket"; from--) for (let to = last; to < row.length && row[to]!.kind !== "bracket"; to++) {
+    const run = row.slice(from, to + 1);
+    // All indices of a letter are covered, or none of them.
+    const isWhole = !isSmall(run[0]) && !(isSmall(run.at(-1)) && isSmall(row[to + 1]));
+    if (isWhole && isWideEnough(run) && off(run) < (best ? off(best) : 0.08)) best = run;
+  }
+  return best ?? letters;
 }
 
 /** A comma or a colon stands beside what an accent covers. Over a narrow letter the accent only reaches out to it. */
