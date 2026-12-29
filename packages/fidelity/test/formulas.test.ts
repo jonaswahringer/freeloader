@@ -42,6 +42,9 @@ const FORMULAS = [
   "\\left[ \\left[ \\frac{a}{b} \\right]_{1 \\leq l \\leq k} \\right]_{k \\geq 1}",
   "( \\widetilde{b_{-} b_{+} b_{-}^{- 1}} )_{+} = \\widehat{x y}_{i}",
   "\\sup_{f_{1} , \\ldots , f_{n}} \\sum_{i = 1}^{n} f_{i}",
+  "\\frac{x}{\\frac{f_{k}^{2} 1}{x}} + M_{\\frac{1}{2}}^{!}",
+  "\\frac{\\sum\\limits_{i = 1}^{n} x_{i}}{n} = \\frac{x}{1 + \\sum\\limits_{i = 1}^{n} y}",
+  "\\overline{\\bigcup_{i = 1}^{n} x} + \\prod_{\\frac{i}{n}} x",
 ];
 
 for (const latex of FORMULAS) {
@@ -151,7 +154,7 @@ for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", 
   });
 }
 
-for (const latex of ["x_{a'} + x'_{a}", "{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c"]) {
+for (const latex of ["x_{a'} + x'_{a}", "{R^{a}}_{b c} = {{T_{b}}^{a}}_{c}", "H_{a b c}^{( \\sigma )} x_{i}^{2}", "x = \\int_{a}^{b} c", "Y_{l}^{m} + W_{i}^{1}"]) {
   test(`the reader keeps indices one after the other or above each other in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 

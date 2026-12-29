@@ -229,13 +229,27 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
   const isOnSide = (n: Node) => (side === "over" ? middleY(n) < y : middleY(n) > y) && distance(n) > -0.12 && distance(n) < wall;
   const inside = nodes.filter((n) => isOnSide(n) && middleX(n) > rule.x0 - 0.05 && middleX(n) < rule.x1 + 0.05).sort((a, b) => distance(a) - distance(b));
   if (inside.length === 0 || distance(inside[0]!) > 0.75) return [];
-  const own = hangingAt(inside[0]!, inside, 0.22);
+  const own = withLimits(hangingAt(inside[0]!, inside, 0.22), inside.filter((n) => n.box.x0 > rule.x0 - 0.1 && n.box.x1 < rule.x1 + 0.1), side);
   // A fraction in an index has halves of the smallest size. Around the lower one there can be the other index of the same letter.
   if (inside[0]!.size < 0.6 && largest(own) > 0.6 && largest(own) < 0.85) {
     const small = hangingAt(inside[0]!, inside.filter((n) => n.size < 0.6), 0.08);
-    if (Math.abs(centreOf(small) - (rule.x0 + rule.x1) / 2) < 0.08) return small;
+    const off = (half: readonly Node[]) => Math.abs(centreOf(half) - (rule.x0 + rule.x1) / 2);
+    // An index can happen to stand at the middle too. Then its letter is at its left, and the whole row is at the middle.
+    const isIndex = off(own) < off(small) && own.some((n) => n.size > 0.6 && n.box.x1 < coverOf(small).x0 + 0.05);
+    if (off(small) < 0.08 && !isIndex) return small;
   }
   return own;
+}
+
+/** The limits of a sum are further from its line than an index is, on both sides. So the closest signs can be limits, whose sum is still to come. */
+function withLimits(closest: readonly Node[], nodes: readonly Node[], side: "over" | "under"): Node[] {
+  const isSum = (n: Node) => n.kind === "operator" && !n.isPlain;
+  const area = coverOf(closest);
+  const gap = ({ box }: Node) => (side === "over" ? area.y0 - box.y1 : box.y0 - area.y1);
+  const sum = largest(closest) > 0.85 ? undefined : nodes.find((n) => isSum(n) && !closest.includes(n) && gap(n) > -0.12 && gap(n) < 0.45 && area.x0 < n.box.x1 && area.x1 > n.box.x0);
+  const row = sum ? [...closest, ...hangingAt(sum, nodes, 0.22)] : closest;
+  const small = nodes.filter((n) => n.size < 0.85);
+  return [...new Set([...row, ...row.filter(isSum).flatMap((n) => limitsOf(n, side, small))])];
 }
 
 /** All that is about as high as this sign, or as what is as high as it. Small signs can be `slack` further up or down. */
@@ -501,7 +515,7 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const read = ({ raised, lowered }: Scripts) => ({ ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) });
     const scripts = { raised: without(allRaised, prime ? [prime] : []), lowered };
     // The upper limit of an integral always stands further right than the lower one.
-    const [first, ...further] = isInFront || (before.node && isIntegral(before.node)) ? [scripts] : inTurn(scripts);
+    const [first, ...further] = isInFront || (before.node && isIntegral(before.node)) ? [scripts] : inTurn(scripts, before.node?.box.x1);
     if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...read(first!) });
     else items[items.length - 1] = { ...before, ...read(first!) };
     // What comes later stands at all that is before it.
@@ -519,8 +533,10 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
 interface Scripts { readonly raised: readonly Node[]; readonly lowered: readonly Node[] }
 
 /** Raised and lowered signs that stand one after the other and not above each other, as those of tensors do. */
-function inTurn({ raised, lowered }: Scripts): Scripts[] {
-  if (raised.length === 0 || lowered.length === 0) return [{ raised, lowered }];
+function inTurn({ raised, lowered }: Scripts, letterEnd = -Infinity): Scripts[] {
+  // A slanted letter has room for a narrow index under it. The raised one starts at the letter all the same.
+  const isAtLetter = raised.length > 0 && coverOf(raised).x0 - letterEnd < 0.16;
+  if (raised.length === 0 || lowered.length === 0 || (isAtLetter && coverOf(lowered).x0 < coverOf(raised).x0)) return [{ raised, lowered }];
   const [first, other] = coverOf(raised).x0 < coverOf(lowered).x0 ? [raised, lowered] : [lowered, raised];
   const start = coverOf(other).x0;
   const before = first.filter((n) => middleX(n) < start);
