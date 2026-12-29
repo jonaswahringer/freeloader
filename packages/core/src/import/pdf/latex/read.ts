@@ -168,7 +168,11 @@ function middleOf(nodes: readonly Node[]): { box: Box; y: number; size: number }
 export function baseline(nodes: readonly Node[]): number {
   const size = largest(nodes);
   const main = nodes.filter((n) => n.size > size * 0.85);
-  const sure = main.filter((n) => n.kind === "sign" || n.kind === "word" || (n.kind === "operator" && n.isWord));
+  const isLetter = (n: Node) => n.kind === "sign" || n.kind === "word" || (n.kind === "operator" && n.isWord === true);
+  // In the smallest type most of them can be in an index, which is as large as its letter. The letter stands further left.
+  const first = size > 0.6 ? undefined : byX(main).find((n) => (isLetter(n) && !(n.kind === "sign" && n.latex === "\\prime")) || n.kind === "covered");
+  if (first) return first.y;
+  const sure = main.filter(isLetter);
   return mostAgreed((sure.length > 0 ? byX(sure) : main).map((n) => n.y), 0.05);
 }
 
@@ -413,7 +417,9 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
   const y = baseline(nodes);
   const sorted = byX(nodes);
   // In the smallest type an index is as large as its letter, and stands only a hair off the line.
-  const reach = (n: Node) => (n.kind === "sign" || n.kind === "word" ? (size > 0.6 ? 0.12 : 0.05) : 0.6);
+  const isSmallest = size < 0.6;
+  const isExact = (n: Node) => n.kind === "sign" || n.kind === "word" || (isSmallest && (n.kind === "covered" || (n.kind === "bracket" && !isTall(n))));
+  const reach = (n: Node) => (!isExact(n) ? 0.6 : isSmallest ? 0.05 : 0.12);
   const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < reach(n);
   const items: Item[] = [];
   let end = sorted[0]!.box.x0;

@@ -38,6 +38,7 @@ const FORMULAS = [
   "q = \\begin{cases} 0 & x < 0 \\\\ x^{2} & x > 0 \\end{cases} ,",
   "\\begin{aligned} a & = \\textstyle \\int_{M} b \\\\ c & = d \\end{aligned}",
   "\\tilde{\\phi}^{[ \\widetilde{\\jmath} , j ]}",
+  "x + \\tfrac{\\rho_{( \\tilde{\\omega}^{[ \\widetilde{\\jmath} , j ]} ) \\eta}^{2}}{\\gamma^{2} + 1}",
 ];
 
 for (const latex of FORMULAS) {
