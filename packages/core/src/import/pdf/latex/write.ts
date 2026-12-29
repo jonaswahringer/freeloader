@@ -116,7 +116,7 @@ function writeNode(node: Node, style: Style, partner?: "left" | "right"): string
 function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
   const partners = new Map<number, "left" | "right">();
   const open: number[] = [];
-  items.forEach(({ node }, i) => {
+  items.forEach(({ node, lower, upper }, i) => {
     if (node?.kind !== "bracket" || !isTall(node)) return;
     const last = open.at(-1);
     const other = last === undefined ? undefined : items[last]!.node!;
@@ -124,7 +124,8 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
     if (closes) {
       const at = open.pop()!;
       if (isGrown(node, items.slice(at + 1, i))) partners.set(at, "left").set(i, "right");
-    } else if (node.side !== "close") open.push(i);
+      // A bar with an index stands behind something, as in "the derivative at x = 0", and opens nothing.
+    } else if (node.side === "open" || (node.side === "either" && !lower && !upper)) open.push(i);
   });
   return partners;
 }

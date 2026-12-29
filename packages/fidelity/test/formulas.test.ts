@@ -49,6 +49,7 @@ const FORMULAS = [
   "\\| u \\|_{\\frac{i}{j}}^{\\frac{1}{2}} + \\int_{\\frac{1}{n}}^{\\frac{x}{y}} a",
   "\\underbrace{x + y + z}_{k} + \\underbrace{a + b + c}_{n}",
   "\\frac{\\displaystyle \\int_{0}^{1} x d x}{y} = \\int_{0}^{1} x + {\\textstyle \\int_{0}^{1}} x",
+  "\\frac{a}{b} \\bigg|_{x} = \\frac{a}{c} \\bigg|_{y} + \\left| \\frac{a}{b} \\right|_{z}",
 ];
 
 for (const latex of FORMULAS) {
