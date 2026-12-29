@@ -35,6 +35,9 @@ const FORMULAS = [
   "\\bigcup_{\\substack{\\tau \\subseteq \\sigma \\\\ \\tau \\ \\mathrm{finite}}} C",
   "e^{- \\frac{r_{H}^{2}}{4 \\theta}}",
   "\\begin{gathered} ( a )_{( m' - v_{m'} - w_{m'} )} + b \\\\ \\left( \\frac{\\frac{1}{2}}{x} \\right) + c + d + e + f \\end{gathered}",
+  "q = \\begin{cases} 0 & x < 0 \\\\ x^{2} & x > 0 \\end{cases} ,",
+  "\\begin{aligned} a & = \\textstyle \\int_{M} b \\\\ c & = d \\end{aligned}",
+  "\\tilde{\\phi}^{[ \\widetilde{\\jmath} , j ]}",
 ];
 
 for (const latex of FORMULAS) {

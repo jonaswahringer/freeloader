@@ -116,7 +116,8 @@ class Reader {
       if (open.kind !== "bracket" || !list.includes(open)) continue;
       const close = byX(list.filter((n) => n.kind === "bracket" && n !== open && n.box.x0 > open.box.x0 && (open.side === "open" ? n.side === "close" : n.latex === open.latex) && Math.abs(middleY(n) - middleY(open)) < 0.2 && Math.abs(heightOf(n) - heightOf(open)) < 0.4))[0];
       if (!close && open.latex !== "\\{") continue;
-      const inside = list.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
+      const beside = list.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
+      const inside = close ? beside : withoutEnd(beside, middleY(open) + 0.25 * open.size);
       const rows = splitRows(inside);
       if (rows.length < 2) continue;
       const from = [open, ...inside, ...(close ? [close] : [])];
@@ -144,6 +145,15 @@ class Reader {
       rules: rules.map((r) => rows.filter((row) => baseline(row) < r.y0).length),
     };
   }
+}
+
+/** The comma after a list of cases stands at the middle of the brace, where two cases have no line. */
+function withoutEnd(nodes: readonly Node[], middle: number): Node[] {
+  const list = byX(nodes);
+  const end = list.at(-1);
+  if (end?.kind !== "sign" || !/^[,.;]$/.test(end.latex) || Math.abs(end.y - middle) > 0.15) return list;
+  const others = without(list, [end]);
+  return others.some((n) => n.kind === "sign" && n.size > 0.85 * end.size && Math.abs(n.y - end.y) < 0.3) ? list : others;
 }
 
 /** Columns are at least this far apart, and the parts of a line never are, but for a quad. */
@@ -424,7 +434,7 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     // Closer to the next sign than to the last one, it belongs in front of that.
     const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
     // The prime of an index stands right on the line, and what is raised clearly above it.
-    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
+    const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
     const prime = isInFront ? undefined : primeOfGroup(allRaised);
     const raised = allRaised.filter((n) => n !== prime);

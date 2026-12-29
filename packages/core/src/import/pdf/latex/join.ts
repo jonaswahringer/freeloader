@@ -144,9 +144,11 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     if (accent.kind !== "piece") continue;
     const { latex, wide } = ACCENTS[accent.piece]!;
     const [x0, x1] = [accent.box.x0 - 0.12, accent.box.x1 + 0.12];
-    const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < 0.35 && n.size > accent.size * 0.6);
     const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.56 * accent.size;
-    const covered = isWide ? under.filter((n) => middleX(n) > x0 && middleX(n) < x1) : [];
+    // A wide one is above the indices of what it covers.
+    const reach = isWide ? 0.45 : 0.35;
+    const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < reach && n.size > accent.size * 0.6);
+    const covered = isWide ? withoutMarksAround(under.filter((n) => middleX(n) > x0 && middleX(n) < x1)) : [];
     // An index that goes on past the accent is not under it.
     const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !list.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.
@@ -157,6 +159,14 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     list = [...without(list, [accent, ...body]), { kind: "covered", command: isWide ? wide : latex, side: "over", body: readLine(body), box: coverOf([accent, ...body]), y: main.y, size: main.size }];
   }
   return list;
+}
+
+/** A comma or a colon stands beside what an accent covers. Over a narrow letter the accent only reaches out to it. */
+function withoutMarksAround(nodes: readonly Node[]): Node[] {
+  const list = byX(nodes);
+  const isLetter = (n: Node) => !(n.kind === "sign" && /^[,:;.]$/.test(n.latex));
+  const letters = list.filter(isLetter);
+  return letters.length === 0 ? [] : list.slice(list.indexOf(letters[0]!), list.indexOf(letters.at(-1)!) + 1);
 }
 
 /** Braces that lie, with what they span and the small label at their tip. */

@@ -10,8 +10,15 @@ const HALF: Record<Style, Style> = { display: "text", text: "script", script: "s
 export function writeFormula(line: Line): string {
   const only = line.items.length === 1 ? line.items[0]! : undefined;
   if (only?.node?.kind === "table" && only.node.open === undefined && !only.lower && !only.upper) return writeRows(only.node.rows.map((r) => r[0]!));
-  const style = isInText(line) ? "text" : "display";
-  return `${style === "text" ? "\\textstyle " : ""}${writeLine(line, style)}`;
+  return writeOwnLine(line);
+}
+
+/** A line of its own is set large, unless its signs say something else. */
+function writeOwnLine(line: Line, mark?: Item): string {
+  if (!isInText(line)) return writeLine(line, "display", mark);
+  // A command for the size only holds up to the next "&".
+  const text = writeLine(line, "text", mark, "& \\textstyle ");
+  return mark !== undefined && mark === line.items[0] ? text : `\\textstyle ${text}`;
 }
 
 /** In a line of text, sums and integrals are about as tall as the letters around them. */
@@ -31,7 +38,7 @@ function writeRows(rows: readonly Line[]): string {
   const at = rows.map((row) => row.items.find((item) => isRelation(item)));
   const places = at.flatMap((item) => (item?.node ? [item.node.box.x0] : []));
   const isAligned = places.length > 1 && Math.max(...places) - Math.min(...places) < 0.15;
-  const lines = rows.map((row, i) => (isAligned ? writeLine(row, "display", at[i] ?? row.items[0]) : writeLine(row, "display"))).map(startRow);
+  const lines = rows.map((row, i) => writeOwnLine(row, isAligned ? (at[i] ?? row.items[0]) : undefined)).map(startRow);
   const name = isAligned ? "aligned" : "gathered";
   return `\\begin{${name}} ${lines.join(" \\\\ ")} \\end{${name}}`;
 }
@@ -41,11 +48,12 @@ const startRow = (row: string): string => (row.startsWith("[") ? `{} ${row}` : r
 
 const isRelation = ({ node }: Item): boolean => node?.kind === "sign" && RELATIONS.has(node.latex);
 
-function writeLine({ items }: Line, style: Style, mark?: Item): string {
+/** In front of the item `mark`, the lines of a formula are lined up. */
+function writeLine({ items }: Line, style: Style, mark?: Item, start = "& "): string {
   const partners = pairBrackets(items);
   const parts = items.map((item, i) => {
     const space = i === 0 ? "" : item.gap < 0.9 ? (isSpaced(items[i - 1]!, item) ? "\\ " : "") : item.gap < 1.9 ? "\\quad " : "\\qquad ";
-    return `${space}${item === mark ? "& " : ""}${writeItem(item, style, partners.get(i))}`;
+    return `${space}${item === mark ? start : ""}${writeItem(item, style, partners.get(i))}`;
   });
   return joinWords(parts);
 }
