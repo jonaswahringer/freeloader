@@ -204,8 +204,10 @@ export function joinBraces(nodes: readonly Node[], readLine: ReadLine): Node[] {
       const tips = byX(list.filter((n) => n.kind === "piece" && (n.piece === "⏞" || n.piece === "⏟")));
       const first = tips.find((n) => isPiece(n, piece));
       if (!first) break;
-      const own = tips.filter((t) => t.box.x0 >= first.box.x0 && Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
-      if (tips[0] !== first && middleX(tips[0]!) < middleX(first) && own.length < 4) break;
+      // TeX draws a brace as four tips. Other fonts have one that is a single sign.
+      const isWhole = first.box.x1 - first.box.x0 > first.size;
+      const own = isWhole ? [first] : tips.filter((t) => t.box.x0 >= first.box.x0 && Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
+      if (tips[0] !== first && middleX(tips[0]!) < middleX(first) && !isWhole && own.length < 4) break;
       const box = coverOf(own);
       const isInside = (n: Node) => !own.includes(n) && middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1;
       const rest = list.filter(isInside);

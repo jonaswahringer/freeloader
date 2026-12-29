@@ -45,6 +45,9 @@ const FORMULAS = [
   "\\frac{x}{\\frac{f_{k}^{2} 1}{x}} + M_{\\frac{1}{2}}^{!}",
   "\\frac{\\sum\\limits_{i = 1}^{n} x_{i}}{n} = \\frac{x}{1 + \\sum\\limits_{i = 1}^{n} y}",
   "\\overline{\\bigcup_{i = 1}^{n} x} + \\prod_{\\frac{i}{n}} x",
+  "x = \\sqrt{\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}} + 1",
+  "\\| u \\|_{\\frac{i}{j}}^{\\frac{1}{2}} + \\int_{\\frac{1}{n}}^{\\frac{x}{y}} a",
+  "\\underbrace{x + y + z}_{k} + \\underbrace{a + b + c}_{n}",
 ];
 
 for (const latex of FORMULAS) {

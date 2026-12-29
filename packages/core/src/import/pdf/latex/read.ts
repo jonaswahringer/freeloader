@@ -52,12 +52,17 @@ class Reader {
 
   /** Everything between two brackets, over a fraction line, in an index: any part of a formula is read with this. */
   readLine(nodes: readonly Node[]): Line {
+    return this.#readPart(nodes).line;
+  }
+
+  /** A part of a formula and its baseline. That of a matrix or of several rows is known once they are read. */
+  #readPart(nodes: readonly Node[]): { line: Line; y: number } {
     const readLine = (own: readonly Node[]) => this.readLine(own);
     const list = this.#joinTables(joinStacks(joinLimits(this.#joinSmallRows(joinBraces(nodes, readLine)), readLine), readLine));
     const rows = splitRows(list);
-    if (rows.length < 2) return toLine(list, readLine);
-    const size = largest(list);
-    return { size, items: [{ gap: 0, node: { ...middleOf(list), kind: "table", rows: rows.map((row) => [this.readLine(row)]), bars: [], rules: [] } }] };
+    if (rows.length < 2) return { line: toLine(list, readLine), y: baseline(list) };
+    const middle = middleOf(list);
+    return { line: { size: middle.size, items: [{ gap: 0, node: { ...middle, kind: "table", rows: rows.map((row) => [this.readLine(row)]), bars: [], rules: [] } }] }, y: middle.y };
   }
 
   // MARK: Lines that lie
@@ -80,7 +85,8 @@ class Reader {
     const size = largest(body);
     const index = nodes.filter((n) => !pieces.includes(n) && n.size < 0.65 * size && middleX(n) < rule.x0 && n.box.x0 > box.x0 - 0.35 && n.box.y1 < middleY({ ...hook, box }) + 0.1 && n.box.y1 > box.y0 - 0.3);
     const from = [...pieces, ...body, ...index];
-    return { from, node: { kind: "root", body: this.readLine(body), ...(index.length > 0 ? { index: this.readLine(index) } : {}), box: { ...coverOf(from), x1: rule.x1 }, y: baseline(body), size } };
+    const { line, y } = this.#readPart(body);
+    return { from, node: { kind: "root", body: line, ...(index.length > 0 ? { index: this.readLine(index) } : {}), box: { ...coverOf(from), x1: rule.x1 }, y, size } };
   }
 
   #readFraction(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
@@ -100,7 +106,8 @@ class Reader {
       if (body.length === 0) continue;
       const box = coverOf(body);
       if (Math.abs(box.x0 - rule.x0) > 0.25 || Math.abs(box.x1 - rule.x1) > 0.25) continue;
-      return { from: body, node: { kind: "covered", command, side: side === "under" ? "over" : "under", body: this.readLine(body), box: coverOf([...body, { box: rule, y: 0, size: 0 }]), y: baseline(body), size: largest(body) } };
+      const { line, y } = this.#readPart(body);
+      return { from: body, node: { kind: "covered", command, side: side === "under" ? "over" : "under", body: line, box: coverOf([...body, { box: rule, y: 0, size: 0 }]), y, size: largest(body) } };
     }
     return undefined;
   }
@@ -231,11 +238,11 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
   if (inside.length === 0 || distance(inside[0]!) > 0.75) return [];
   const own = withLimits(hangingAt(inside[0]!, inside, 0.22), inside.filter((n) => n.box.x0 > rule.x0 - 0.1 && n.box.x1 < rule.x1 + 0.1), side);
   // A fraction in an index has halves of the smallest size. Around the lower one there can be the other index of the same letter.
-  if (inside[0]!.size < 0.6 && largest(own) > 0.6 && largest(own) < 0.85) {
+  if (inside[0]!.size < 0.6 && largest(own) < 0.85) {
     const small = hangingAt(inside[0]!, inside.filter((n) => n.size < 0.6), 0.08);
     const off = (half: readonly Node[]) => Math.abs(centreOf(half) - (rule.x0 + rule.x1) / 2);
     // An index can happen to stand at the middle too. Then its letter is at its left, and the whole row is at the middle.
-    const isIndex = off(own) < off(small) && own.some((n) => n.size > 0.6 && n.box.x1 < coverOf(small).x0 + 0.05);
+    const isIndex = off(own) < off(small) && own.some((n) => !small.includes(n) && n.box.x1 < coverOf(small).x0 + 0.05);
     if (off(small) < 0.08 && !isIndex) return small;
   }
   return own;
@@ -243,7 +250,7 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
 
 /** The limits of a sum are further from its line than an index is, on both sides. So the closest signs can be limits, whose sum is still to come. */
 function withLimits(closest: readonly Node[], nodes: readonly Node[], side: "over" | "under"): Node[] {
-  const isSum = (n: Node) => n.kind === "operator" && !n.isPlain;
+  const isSum = (n: Node) => n.kind === "operator" && !n.isPlain && !isIntegral(n);
   const area = coverOf(closest);
   const gap = ({ box }: Node) => (side === "over" ? area.y0 - box.y1 : box.y0 - area.y1);
   const sum = largest(closest) > 0.85 ? undefined : nodes.find((n) => isSum(n) && !closest.includes(n) && gap(n) > -0.12 && gap(n) < 0.45 && area.x0 < n.box.x1 && area.x1 > n.box.x0);
