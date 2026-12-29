@@ -148,6 +148,26 @@ for (const latex of ["\\sum_{l = 1}^{k} {\\textstyle \\binom{k}{l}} x_{k - l}", 
   });
 }
 
+/** Two rows on one page, the second as many points below the first. */
+function printRows(first: string, second: string, below: number): PrintedFormula {
+  const [a, b] = [print(first), print(second)];
+  const down = (box: Box): Box => ({ ...box, y0: box.y0 + below, y1: box.y1 + below });
+  const signs = b.signs.map((s) => ({ ...s, baseline: s.baseline + below, box: down(s.box) }));
+  return { page: 1, box: { ...a.box, y1: b.box.y1 + below }, signs: [...a.signs, ...signs], shapes: [...a.shapes, ...b.shapes.map(down)] };
+}
+
+const CLOSE_ROWS: [what: string, first: string, second: string, below: number][] = [
+  ["the limit of a sum in the next row", "x = \\sum_{l = 1}^{k} a", "x = \\sum_{l = 0}^{k - 1} b", 29],
+  ["the index of a letter in the next row", "x = \\sum_{l \\in P} a", "x = c^{[ j ]} b", 22],
+];
+
+for (const [what, first, second, below] of CLOSE_ROWS) {
+  test(`a sum leaves ${what} alone`, () => {
+    const read = formulaToLatex(printRows(first, second, below));
+    assert.equal(read?.replaceAll("& ", ""), `\\begin{aligned} ${first} \\\\ ${second} \\end{aligned}`);
+  });
+}
+
 const NOT_ONLY_SMALL: [what: string, page: PrintedFormula, latex: string][] = [
   ["what is proven as it is", print("x_{a}"), "x_{a}"],
   ["an index that is small in part", inSmallestType(print("x_{a b}"), "b"), "x_{a b}"],

@@ -261,7 +261,9 @@ function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
   for (const operator of operators) {
     if (operator.kind !== "operator") continue;
     const others = operators.filter((o) => o !== operator);
-    const small = list.filter((n) => n.size < 0.85 * operator.size && !others.some((o) => isAtOther(n, o, operator)));
+    const near = list.filter((n) => n.size < 0.85 * operator.size && !others.some((o) => isAtOther(n, o, operator)));
+    const large = list.filter((n) => n.size >= 0.85 * operator.size);
+    const small = without(near, [...others.flatMap((o) => limitsInNextRow(o, operator, near)), ...indicesInNextRow(large, operator, near)]);
     const [under, over] = (["under", "over"] as const).map((side) => limitsOf(operator, side, small)) as [Node[], Node[]];
     if (under.length + over.length === 0) continue;
     const from = [operator, ...under, ...over];
@@ -278,8 +280,27 @@ function isAtOther(n: Node, other: Node, operator: Node): boolean {
   return isIntegral(other) && n.box.y0 < other.box.y1 && n.box.y1 > other.box.y0 && n.box.x0 > other.box.x0 && n.box.x0 < other.box.x1 + 0.3;
 }
 
+/** How far a sign is over or under an operator. */
+const gapTo = (operator: Node, side: "under" | "over", n: Node): number => (side === "under" ? n.box.y0 - operator.box.y1 : operator.box.y0 - n.box.y1);
+
+/** The limits of a sum in the row above or below, right at that sum and further from this one. */
+function limitsInNextRow(other: Node, operator: Node, small: readonly Node[]): Node[] {
+  if (isIntegral(other)) return [];
+  const [side, back] = middleY(other) > middleY(operator) ? (["over", "under"] as const) : (["under", "over"] as const);
+  const isAtIt = (n: Node) => middleX(n) > other.box.x0 && middleX(n) < other.box.x1 && gapTo(other, side, n) > -0.12 && gapTo(other, side, n) < Math.min(0.45, gapTo(operator, back, n));
+  return hangingTogether(small.filter(isAtIt), small);
+}
+
+/** The indices of letters in the row above or below. No limit stands that close behind a letter that is as far away. */
+function indicesInNextRow(letters: readonly Node[], operator: Node, small: readonly Node[]): Node[] {
+  const isFar = (n: Node) => gapTo(operator, "under", n) > 0.3 || gapTo(operator, "over", n) > 0.3;
+  const isAt = (n: Node, letter: Node) => n.box.x0 - letter.box.x1 > -0.2 && n.box.x0 - letter.box.x1 < 0.15 && n.box.y0 < letter.box.y1 && n.box.y1 > letter.box.y0;
+  const next = letters.filter(isFar);
+  return hangingTogether(small.filter((n) => next.some((letter) => isAt(n, letter))), small);
+}
+
 function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]): Node[] {
-  const gap = (n: Node) => (side === "under" ? n.box.y0 - operator.box.y1 : operator.box.y0 - n.box.y1);
+  const gap = (n: Node) => gapTo(operator, side, n);
   const closest = isIntegral(operator) ? -0.02 : -0.12;
   const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && gap(n) < 0.55);
   if (seeds.length === 0) return [];
