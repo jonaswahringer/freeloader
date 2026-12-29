@@ -34,6 +34,7 @@ const FORMULAS = [
   "\\mathrm{Inv} ( \\mathrm{Pol} ( A ) )",
   "\\bigcup_{\\substack{\\tau \\subseteq \\sigma \\\\ \\tau \\ \\mathrm{finite}}} C",
   "e^{- \\frac{r_{H}^{2}}{4 \\theta}}",
+  "\\begin{gathered} ( a )_{( m' - v_{m'} - w_{m'} )} + b \\\\ \\left( \\frac{\\frac{1}{2}}{x} \\right) + c + d + e + f \\end{gathered}",
 ];
 
 for (const latex of FORMULAS) {

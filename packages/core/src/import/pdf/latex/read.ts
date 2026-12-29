@@ -368,23 +368,25 @@ function splitRows(nodes: readonly Node[]): Node[][] {
     else rows.push({ y: n.y, nodes: [n] });
   }
   if (rows.length < 2) return [[...nodes]];
-  const lines = rows.map((r) => ({ main: [...r.nodes], all: [...r.nodes] }));
-  for (const index of runsOf(nodes.filter((n) => !main.includes(n)))) {
+  const lines = rows.map((r) => ({ all: [...r.nodes] }));
+  // The larger indices first, as the smaller ones can stand at them.
+  for (const index of runsOf(nodes.filter((n) => !main.includes(n))).sort((a, b) => b[0]!.size - a[0]!.size)) {
     const n = index[0]!;
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.3) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
-    const best = lines.map((line) => ({ line, cost: Math.min(...line.main.map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!;
+    const best = lines.map((line) => ({ line, cost: Math.min(...line.all.filter((m) => m.size > n.size + 0.05).map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!;
     best.line.all.push(...index);
   }
   return lines.map((l) => l.all).sort((a, b) => baseline(a) - baseline(b));
 }
 
-/** Small signs on one line that all but touch are one index, and it stands at the letter before its first sign. */
+/** Small signs on one line that all but touch are one index, and it stands at the letter before its first sign. Indices of its own can stand between them. */
 function runsOf(small: readonly Node[]): Node[][] {
   const runs: Node[][] = [];
+  const endOf = (last: Node, next: Node) => Math.max(last.box.x1, ...small.filter((n) => n.size < last.size - 0.05 && n.box.x0 > middleX(last) && n.box.x1 < next.box.x0 + 0.05 && n.box.y0 < last.box.y1 + 0.1 && n.box.y1 > last.box.y0 - 0.2).map((n) => n.box.x1));
   for (const n of byX(small)) {
     const run = runs.find((r) => {
       const last = r.at(-1)!;
-      return Math.abs(last.y - n.y) < 0.03 && Math.abs(last.size - n.size) < 0.05 && n.box.x0 - last.box.x1 < 0.2;
+      return Math.abs(last.y - n.y) < 0.03 && Math.abs(last.size - n.size) < 0.05 && n.box.x0 - endOf(last, n) < 0.25;
     });
     if (run) run.push(n);
     else runs.push([n]);
@@ -421,7 +423,8 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const box = coverOf(small);
     // Closer to the next sign than to the last one, it belongs in front of that.
     const isInFront = !before || (next !== undefined && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
-    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y + 0.05 * size : middleY(n) < y - 0.25 * size));
+    // The prime of an index stands right on the line, and what is raised clearly above it.
+    const isRaised = (n: Node) => (before?.node && !isInFront && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - 0.05 * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, y - 0.4 * size);
     const prime = isInFront ? undefined : primeOfGroup(allRaised);
     const raised = allRaised.filter((n) => n !== prime);
