@@ -139,8 +139,9 @@ function isBeside(a: Node, b: Node, from: number, to: number): boolean {
 
 function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
+  const accents = nodes.filter((n) => n.kind === "piece" && ACCENTS[n.piece]);
   // The lowest first, as an accent can stand on another.
-  for (const accent of nodes.filter((n) => n.kind === "piece" && ACCENTS[n.piece]).sort((a, b) => b.box.y1 - a.box.y1)) {
+  for (const accent of [...accents].sort((a, b) => b.box.y1 - a.box.y1)) {
     if (accent.kind !== "piece") continue;
     const { latex, wide } = ACCENTS[accent.piece]!;
     const [x0, x1] = [accent.box.x0 - 0.12, accent.box.x1 + 0.12];
@@ -148,7 +149,10 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     // A wide one is above the indices of what it covers.
     const reach = isWide ? 0.45 : 0.35;
     const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < reach && n.size > accent.size * 0.6);
-    const covered = isWide ? withoutMarksAround(under.filter((n) => middleX(n) > x0 && middleX(n) < x1)) : [];
+    // Of accents side by side, each has the letters it is closest to.
+    const beside = accents.filter((a) => a !== accent && Math.abs(a.box.y0 - accent.box.y0) < 0.1);
+    const isOwn = (n: Node) => middleX(n) > x0 && middleX(n) < x1 && !beside.some((a) => Math.abs(middleX(n) - middleX(a)) < Math.abs(middleX(n) - middleX(accent)));
+    const covered = isWide ? withoutMarksAround(under.filter(isOwn)) : [];
     // An index that goes on past the accent is not under it.
     const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !list.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.

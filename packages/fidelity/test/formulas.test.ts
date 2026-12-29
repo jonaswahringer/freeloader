@@ -160,6 +160,15 @@ test("the real part from the symbol font of TeX is no letter", () => {
   assert.equal(formulaToLatex({ ...page, signs }), "\\Re z = x");
 });
 
+test("each of two wide hats side by side has its own letter", () => {
+  const page = print("C_{\\widehat{i} \\widehat{j}} x");
+  const signs = page.signs.map((s) => {
+    const middle = (s.box.x0 + s.box.x1) / 2;
+    return s.text === "^" ? { ...s, box: { ...s.box, x0: middle - 2.1, x1: middle + 2.1 } } : s;
+  });
+  assert.equal(formulaToLatex({ ...page, signs }), "C_{\\widehat{i} \\widehat{j}} x");
+});
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];
