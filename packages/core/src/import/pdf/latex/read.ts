@@ -492,7 +492,7 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const next = sorted[i];
     const box = coverOf(small);
     // Closer to the next sign than to the last one, it belongs in front of that. Nothing belongs in front of a closing bracket.
-    const isInFront = !before || (next !== undefined && !(next.kind === "bracket" && next.side === "close") && box.x0 - end > 0.3 && next.box.x0 - box.x1 < 0.12);
+    const isInFront = !before || (next !== undefined && !(next.kind === "bracket" && next.side === "close") && box.x0 - end > 0.35 && next.box.x0 - box.x1 < 0.12);
     // The prime of a lowered index stands about on the line, and what is raised above it.
     const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - (isPrimeSign(n) ? 0.2 : 0.05) * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, { y, size });

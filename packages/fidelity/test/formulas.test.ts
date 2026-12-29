@@ -161,13 +161,22 @@ test("the real part from the symbol font of TeX is no letter", () => {
   assert.equal(formulaToLatex({ ...page, signs }), "\\Re z = x");
 });
 
-test("each of two wide hats side by side has its own letter", () => {
-  const page = print("C_{\\widehat{i} \\widehat{j}} x");
+/** The same page with an accent as wide as TeX has it, over the same middle. */
+function withAccents(page: PrintedFormula, text: string, width: number): PrintedFormula {
   const signs = page.signs.map((s) => {
     const middle = (s.box.x0 + s.box.x1) / 2;
-    return s.text === "^" ? { ...s, box: { ...s.box, x0: middle - 2.1, x1: middle + 2.1 } } : s;
+    return s.text === text ? { ...s, box: { ...s.box, x0: middle - width / 2, x1: middle + width / 2 } } : s;
   });
-  assert.equal(formulaToLatex({ ...page, signs }), "C_{\\widehat{i} \\widehat{j}} x");
+  return { ...page, signs };
+}
+
+for (const latex of ["C_{\\widehat{i} \\widehat{j}} x", "{C_{\\widehat{i} \\widehat{j}}}^{\\widehat{k}} x"]) {
+  test(`the reader keeps hats that are wider than their letters apart in ${latex}`, () => assert.equal(formulaToLatex(withAccents(print(latex), "^", 4.8)), latex));
+}
+
+test("a wide accent covers no more than it needs to, though a longer part of the line is centred under it too", () => {
+  const latex = "O = \\widetilde{W x y} = O";
+  assert.equal(formulaToLatex(withAccents(print(latex), "~", 14)), latex);
 });
 
 /** Two rows on one page, the second as many points below the first. */

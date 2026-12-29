@@ -160,7 +160,9 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const body = inside.length > 1 ? centredUnder(accent, inside, list) : closest ? [closest] : [];
     if (body.length === 0) continue;
     const main = body.reduce((a, b) => (b.size > a.size ? b : a));
-    list = [...without(list, [accent, ...body]), { kind: "covered", command: isWide ? wide : latex, side: "over", body: readLine(body), box: coverOf([accent, ...body]), y: main.y, size: main.size }];
+    // An accent can reach out over its neighbours, but takes no place in the line.
+    const letters = coverOf(body);
+    list = [...without(list, [accent, ...body]), { kind: "covered", command: isWide ? wide : latex, side: "over", body: readLine(body), box: { ...coverOf([accent, ...body]), x0: letters.x0, x1: letters.x1 }, y: main.y, size: main.size }];
   }
   return list;
 }
@@ -174,12 +176,14 @@ function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly No
   const isSmall = (n: Node | undefined) => n !== undefined && n.size < 0.85 * size;
   const row = byX(nodes.filter((n) => n.kind !== "piece" && n.box.y0 > accent.box.y0 && n.box.y0 < y + 0.2 && n.box.y1 < y + 0.6));
   const [first, last] = [row.indexOf(byX(letters)[0]!), row.indexOf(byX(letters).at(-1)!)];
+  // A longer run can happen to be centred too, so what sticks out counts against it.
+  const cost = (own: readonly Node[]) => off(own) + 0.05 * (coverOf(own).x1 - coverOf(own).x0);
   let best: readonly Node[] | undefined;
   for (let from = first; from >= 0 && row[from]!.kind !== "bracket"; from--) for (let to = last; to < row.length && row[to]!.kind !== "bracket"; to++) {
     const run = row.slice(from, to + 1);
     // All indices of a letter are covered, or none of them.
     const isWhole = !isSmall(run[0]) && !(isSmall(run.at(-1)) && isSmall(row[to + 1]));
-    if (isWhole && isWideEnough(run) && off(run) < (best ? off(best) : 0.08)) best = run;
+    if (isWhole && isWideEnough(run) && off(run) < 0.08 && (!best || cost(run) < cost(best))) best = run;
   }
   return best ?? letters;
 }
