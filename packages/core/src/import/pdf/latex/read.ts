@@ -214,6 +214,11 @@ class Reader {
       else columns.push({ x0: box.x0, x1: box.x1 });
     }
     const isIn = (n: Node, { x0, x1 }: { x0: number; x1: number }) => middleX(n) >= x0 && middleX(n) <= x1;
+    const cellsOf = (column: { x0: number; x1: number }) => rows.map((row) => row.filter((n) => isIn(n, column))).filter((cell) => cell.length > 0);
+    // In a list of cases, the "if" is a part of its condition however wide the space behind it is, and so is what goes on behind a space in one row only.
+    const isGoingOn = (column: { x0: number; x1: number }, next: { x0: number; x1: number }) =>
+      (column !== columns[0] && cellsOf(column).every(([first, ...more]) => first?.kind === "word" && more.length === 0)) || (cellsOf(next).length === 1 && next.x0 - column.x1 < 0.8);
+    for (let i = columns.length - 2; right === Infinity && i >= 0; i--) if (isGoingOn(columns[i]!, columns[i + 1]!)) columns.splice(i, 2, { x0: columns[i]!.x0, x1: columns[i + 1]!.x1 });
     const area = coverOf(rows.flat());
     const isInside = (b: Box) => b.x0 > left - 0.2 && b.x1 < right + 0.2 && b.y0 > area.y0 - 0.5 && b.y1 < area.y1 + 0.5;
     const [bars, rules] = [this.#bars.filter(isInside), this.leftRules.filter(isInside)];
