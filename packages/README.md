@@ -84,7 +84,8 @@ was cut out. It knows the name, the size and the exact place of every sign from 
 follows the rules TeX sets formulas by, backwards. No picture is looked at and no model is asked.
 It returns nothing when it doesn't know a sign, when ink is left over, or when the result would make
 no sense. The importer doesn't use it yet: the [book format](../docs/book-format.md) has no place for
-LaTeX. To get the formulas of a PDF, pass `onFormula` to `importPdf`.
+LaTeX. To get the formulas of a PDF, pass `onFormula` to `importPdf`. A formula with `isUnsure` may
+lack a part, so its LaTeX can be right for less than what is printed.
 
 Images in Markdown and HTML come from the text itself (`data:` addresses) or from files beside
 it, which the app gives through `readFile`. Nothing is fetched from the web.

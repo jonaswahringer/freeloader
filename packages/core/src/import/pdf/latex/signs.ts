@@ -73,7 +73,7 @@ function characterOf({ name, text, font }: Sign): string | undefined {
   return text !== "" && !/[\uFFFD\uE000-\uF8FF\0-\x1F]/.test(text) ? text : undefined;
 }
 
-export function faceOf(font: string): Face {
+function faceOf(font: string): Face {
   if (/^(?:RSFS|rsfs|EUSM|EUSB)/.test(font)) return "script";
   if (/^(?:CMSY|CMBSY|LMMathSymbols|txsy|pxsy|MTSY|NewTXSY)/.test(font)) return "calligraphic";
   if (/^(?:MSBM|BBOLD|DSROM|BBM|DSSS|tx[sm]yb|LMMathBB)|blackboard|doublestruck/i.test(font)) return "blackboard";

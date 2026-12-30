@@ -123,3 +123,11 @@ export function spreadFrom(seeds: readonly Node[], nodes: readonly Node[], slack
   }
   return own;
 }
+
+export const width = (box: Box): number => box.x1 - box.x0;
+
+export const centreOf = (nodes: readonly Node[]): number => middleX({ box: coverOf(nodes), y: 0, size: 0 });
+
+export type Bracket = Extract<Node, { readonly kind: "bracket" }>;
+
+export const isBracket = (n: Node): n is Bracket => n.kind === "bracket";
