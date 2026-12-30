@@ -134,18 +134,21 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
   return partners;
 }
 
-/** Whether a bracket is as tall as TeX makes it for what it holds. A taller one was asked for by its size. */
+/** Whether a bracket is as tall as TeX makes it for what it holds. A taller or a lower one was asked for by its size. */
 function isGrown(bracket: Node, items: readonly Item[]): boolean {
   const height = heightOf(bracket) / bracket.size;
-  if (height > 3.2) return true;
   // A bar grows in finer steps in some fonts than in others, so a bar of the first size says its size.
   if (bracket.kind === "bracket" && bracket.side === "either" && height < 1.5) return false;
   const axis = middleY(bracket);
   const nodes = items.flatMap(nodesOf);
-  if (nodes.length === 0) return false;
+  if (nodes.length === 0) return height > LARGEST;
   const box = coverOf(nodes);
-  return height < (2 * Math.max(axis - box.y0, box.y1 - axis)) / bracket.size + 0.75;
+  const needed = (2 * Math.max(axis - box.y0, box.y1 - axis)) / bracket.size;
+  return height > 0.7 * needed && (height > LARGEST || height < needed + 0.75);
 }
+
+/** No command for the size gives a bracket as tall as this. */
+const LARGEST = 3.2;
 
 const nodesOf = ({ node, lower, upper }: Item): Node[] => [...(node ? [node] : []), ...[lower, upper].flatMap((line) => line?.items.flatMap(nodesOf) ?? [])];
 

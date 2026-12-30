@@ -229,6 +229,11 @@ test("a wide limit can have only its indices right under the sum, and stand a li
   assert.equal(formulaToLatex({ ...page, signs }), latex);
 });
 
+test("brackets lower than what stands between them say their size", () => {
+  const latex = "E \\big[ \\prod_{j = 1}^{n} x_{j} \\big] = \\left[ \\frac{a}{b} \\right]";
+  assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };
