@@ -1,4 +1,5 @@
 import type { Box } from "../engine.ts";
+import { plainLetter } from "./alphabets.ts";
 import { ACCENTS, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
 import { cover, heightOf, type Face, type Node, type Placed } from "./node.ts";
 import type { PrintedFormula, Sign } from "./printed.ts";
@@ -28,11 +29,12 @@ export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: Printed
   const nodes: Node[] = [];
   const pieces: (Placed & { char: string })[] = [];
   for (const sign of signs) {
-    const char = characterOf(sign);
-    if (char === undefined || sign.size === 0) return undefined;
+    const printed = characterOf(sign);
+    if (printed === undefined || sign.size === 0) return undefined;
+    const { letter: char, face } = plainLetter(printed) ?? { letter: printed, face: faceOf(sign.font) };
     const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : sign.size / em };
     if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
-    else nodes.push(...spell(char, placed).map(([letter, place]) => toNode(letter, place, faceOf(sign.font))));
+    else nodes.push(...spell(char, placed).map(([letter, place]) => toNode(letter, place, face)));
   }
   const rules: Box[] = [], bars: Box[] = [];
   for (const shape of shapes.map(scale)) {

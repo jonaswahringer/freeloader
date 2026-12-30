@@ -170,6 +170,18 @@ test("the real part from the symbol font of TeX is no letter", () => {
   assert.equal(formulaToLatex({ ...page, signs }), "\\Re z = x");
 });
 
+test("a letter from Unicode's mathematical alphabets is the plain letter in a face of its own", () => {
+  const page = print("Q_{m i x} = \\lambda \\phi + \\varphi \\mathbb{R} \\mathbf{v}");
+  const printed: Record<string, string> = { Q: "𝑄", m: "𝑚", i: "𝑖", x: "𝑥", λ: "𝜆", ϕ: "𝜙", φ: "𝜑", R: "ℝ", v: "𝐯" };
+  const signs = page.signs.map((s) => ({ ...s, text: printed[s.text] ?? s.text, font: "NewCMMath-Regular" }));
+  assert.equal(formulaToLatex({ ...page, signs }), "Q_{m i x} = \\lambda \\phi + \\varphi \\mathbb{R} \\mathbf{v}");
+});
+
+test("a sign that has a command in LaTeX is written with it", () => {
+  const latex = "A^{\\intercal} \\rightsquigarrow b \\twoheadrightarrow c \\lhd d \\sqsubseteq e \\ltimes f \\boxtimes g";
+  assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same page with an accent as wide as TeX has it, over the same middle. */
 function withAccents(page: PrintedFormula, text: string, width: number): PrintedFormula {
   const signs = page.signs.map((s) => {

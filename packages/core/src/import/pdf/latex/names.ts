@@ -74,7 +74,11 @@ export const COMMANDS: Record<string, string> = {
   "→": "\\to", "←": "\\leftarrow", "↔": "\\leftrightarrow", "⇒": "\\Rightarrow", "⇐": "\\Leftarrow", "⇔": "\\Leftrightarrow", "↑": "\\uparrow", "↓": "\\downarrow", "⇑": "\\Uparrow", "⇓": "\\Downarrow",
   "↗": "\\nearrow", "↖": "\\nwarrow", "↘": "\\searrow", "↙": "\\swarrow", "⇀": "\\rightharpoonup", "↼": "\\leftharpoonup", "⇁": "\\rightharpoondown", "↽": "\\leftharpoondown", "⇌": "\\rightleftharpoons",
   "⟶": "\\longrightarrow", "⟵": "\\longleftarrow", "⟹": "\\Longrightarrow", "⟸": "\\Longleftarrow", "⟺": "\\Longleftrightarrow", "⟷": "\\longleftrightarrow", "↦": "\\mapsto", "⟼": "\\longmapsto", "↪": "\\hookrightarrow", "↩": "\\hookleftarrow",
-  "…": "\\ldots", "⋯": "\\cdots", "⋮": "\\vdots", "⋱": "\\ddots", "%": "\\%", "#": "\\#", "&": "\\&", "$": "\\$", "_": "\\_", "\\": "\\backslash", "§": "\\S", "¶": "\\P", "°": "{}^{\\circ}",
+  "…": "\\ldots", "⋯": "\\cdots", "⋮": "\\vdots", "⋱": "\\ddots", 
+  "⇝": "\\rightsquigarrow", "↠": "\\twoheadrightarrow", "⇉": "\\rightrightarrows", "⇢": "\\dashrightarrow", "⇠": "\\dashleftarrow", "⇕": "\\Updownarrow", "↕": "\\updownarrow", "⊲": "\\lhd", "⊳": "\\rhd", "⊴": "\\trianglelefteq", "⊵": "\\trianglerighteq",
+  "⋐": "\\Subset", "⋑": "\\Supset", "⊑": "\\sqsubseteq", "⊒": "\\sqsupseteq", "≶": "\\lessgtr", "≷": "\\gtrless", "≑": "\\doteqdot", "⊩": "\\Vdash", "≾": "\\precsim", "≿": "\\succsim", "⋘": "\\lll", "⋙": "\\ggg", "⋔": "\\pitchfork", "⌣": "\\smile", "⌢": "\\frown",
+  "⋉": "\\ltimes", "⋊": "\\rtimes", "⊠": "\\boxtimes", "⊛": "\\circledast", "⨿": "\\amalg", "⊺": "\\intercal", "‵": "\\backprime", "∵": "\\because", "∁": "\\complement", "℧": "\\mho",
+  "%": "\\%", "#": "\\#", "&": "\\&", "$": "\\$", "_": "\\_", "\\": "\\backslash", "§": "\\S", "¶": "\\P", "°": "{}^{\\circ}",
 };
 
 /** Names of functions that LaTeX knows, and whether something can stand under them. */
@@ -85,4 +89,4 @@ export const FUNCTIONS: Record<string, "plain" | "limits"> = {
 };
 
 /** What a new part of a formula starts with, and what the rows of one are lined up at. */
-export const RELATIONS = new Set(["=", "<", ">", ":", ..."≤≥⩽⩾≪≫≺≻⪯⪰≼≽≲≳≡∼≃≈≅≍∝≜≐≠∈∉∋⊂⊃⊆⊇⊊→←↔⇒⇐⇔⟶⟵⟹⟸⟺⟷↦⟼↪↩"].map((c) => COMMANDS[c] ?? c));
+export const RELATIONS = new Set(["=", "<", ">", ":", ..."≤≥⩽⩾≪≫≺≻⪯⪰≼≽≲≳≡∼≃≈≅≍∝≜≐≠∈∉∋⊂⊃⊆⊇⊊→←↔⇒⇐⇔⟶⟵⟹⟸⟺⟷↦⟼↪↩⇝↠⇉⇢⇠⋐⋑⊑⊒≶≷≑⊩≾≿⋘⋙⊴⊵"].map((c) => COMMANDS[c] ?? c));
