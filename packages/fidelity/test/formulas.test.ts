@@ -358,6 +358,10 @@ for (const latex of ["\\limsup_{n \\to \\infty} a_{n}", "\\liminf_{n \\to \\inft
   test(`a limit under the middle of both words belongs to both, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+for (const latex of ["\\underbrace{\\sum_{j \\in J} C ( \\theta_{j} )}_{k}", "\\underbrace{\\prod_{j = 1}^{n} C + D}_{k}", "\\overbrace{\\sum_{j = 1}^{n} C + D}^{k}"]) {
+  test(`a brace covers the letters beside a sum with limits too, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 for (const latex of ["\\overbrace{\\underbrace{s + 1 + 1}_{n}}^{k}", "\\underbrace{\\overbrace{a + b}^{k} + \\overbrace{c + d}^{m}}_{n}"]) {
   test(`each of the braces in another one keeps its own label, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }

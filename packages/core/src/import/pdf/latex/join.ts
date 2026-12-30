@@ -1,6 +1,6 @@
 import type { Box } from "../engine.ts";
 import { ACCENTS, FUNCTIONS } from "./names.ts";
-import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, topOf, without, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, spreadFrom, topOf, without, type Line, type Node } from "./node.ts";
 
 export type ReadLine = (nodes: readonly Node[]) => Line;
 
@@ -259,7 +259,9 @@ export function joinBraces(nodes: readonly Node[], readLine: ReadLine): Node[] {
     if (!brace) return list;
     const { side, pieces: own, box } = brace;
     const rest = without(list, [brace, ...others].flatMap((b) => b.pieces)).filter((n) => middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1);
-    const body = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 && n.box.y0 < box.y1 + 1.2 : n.box.y1 < box.y1 && n.box.y1 > box.y0 - 1.2));
+    const inside = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 : n.box.y1 < box.y1));
+    // Beside a sum with limits, the letters of its line and its other limit are further away from the brace.
+    const body = spreadFrom(inside.filter((n) => (side === "over" ? n.box.y0 < box.y1 + 1.2 : n.box.y1 > box.y0 - 1.2)), inside, 0.2);
     const beyond = rest.filter((n) => n.size < 0.85 && (side === "over" ? n.box.y1 < box.y0 + 0.2 : n.box.y0 > box.y1 - 0.2));
     const near = beyond.filter((n) => (side === "over" ? n.box.y1 > box.y0 - 0.7 : n.box.y0 < box.y1 + 0.7));
     // With a sign on top of another, the rest of the label is further away.

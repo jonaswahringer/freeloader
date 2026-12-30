@@ -107,8 +107,12 @@ export function mostAgreed(values: readonly number[], reach: number): number {
 }
 
 /** All that is about as high as this sign, or as what is as high as it. Small signs can be `slack` further up or down. */
-export function hangingAt(first: Node, nodes: readonly Node[], slack: number): Node[] {
-  const own = [first];
+export const hangingAt = (first: Node, nodes: readonly Node[], slack: number): Node[] => spreadFrom([first], nodes, slack);
+
+/** Some signs and all that hangs at them without a gap, one after the other. */
+export function spreadFrom(seeds: readonly Node[], nodes: readonly Node[], slack: number): Node[] {
+  const own = [...seeds];
+  if (own.length === 0) return own;
   for (let before = 0; before !== own.length; ) {
     before = own.length;
     const area = coverOf(own);
