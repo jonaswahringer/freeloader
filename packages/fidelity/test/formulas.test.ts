@@ -356,7 +356,6 @@ for (const latex of ["e^{- \\tfrac{x^{2}}{4 a}} + 1", "\\left( \\frac{a}{k} \\ri
 
 const WORD: [what: string, page: PrintedFormula, right: string, wrong: string][] = [
   ["an italic letter of a font that says nothing about it", withFonts(print("T = 1"), { T: ["𝑇", "CambriaMath"] }), "T = 1", "\\mathrm{T} = 1"],
-  ["a bold Delta that has the code of the sign for a difference", withFonts(print("\\Delta = 1"), { Δ: ["∆", "CMBX10"] }), "\\boldsymbol{\\Delta} = 1", "\\Delta = 1"],
   ["a bold one", withFonts(print("\\boldsymbol{T} = 1"), { T: ["𝑻", "CambriaMath,Bold"] }), "\\boldsymbol{T} = 1", "\\mathbf{T} = 1"],
   ["brackets and sums from larger type", fromWord(print("\\sum_{i = 1}^{n} ( x_{i} + 1 )")), "\\sum_{i = 1}^{n} ( x_{i} + 1 )", "\\sum_{i = 1}^{n} ( x i + 1 )"],
   ["a sum alone, with nothing but its limits to say how large the type is", print("\\sum_{i = 1}^{n}"), "\\sum_{i = 1}^{n}", "\\begin{gathered} n \\\\ \\sum \\\\ i = 1 \\end{gathered}"],
@@ -377,6 +376,10 @@ for (const [what, page, right, wrong] of WORD) {
 test("the reader knows the prime that its font has raised, and the two forms of phi by their names", () => {
   assert.equal(formulaToLatex(withRaisedPrimes(print("f' + 1"))), "f' + 1");
   assert.equal(formulaToLatex(withFonts(print("\\phi = 1"), { ϕ: ["φ", "Symbol"] })), "\\phi = 1");
+});
+
+test("a bold Delta that has the code of the sign for a difference stays bold", () => {
+  assert.equal(formulaToLatex(withFonts(print("\\Delta = 1"), { Δ: ["∆", "CMBX10"] })), "\\boldsymbol{\\Delta} = 1");
 });
 
 /** The same page with some signs from other fonts. */
