@@ -190,7 +190,9 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const inside = covered.filter((n) => !covered.some((m) => m.size > n.size * 1.2) || !list.some((o) => !covered.includes(o) && isBeside(n, o, -0.1, 0.3)));
     // A slanted letter leans out from under its accent.
     const closest = under.filter((n) => n.box.x0 < middleX(accent) + 0.1 && n.box.x1 > middleX(accent) - 0.3).sort((a, b) => Math.abs(middleX(a) + 0.05 - middleX(accent)) - Math.abs(middleX(b) + 0.05 - middleX(accent)))[0];
-    const body = inside.length > 1 ? centredUnder(accent, inside, list) : closest ? [closest] : [];
+    // Over a single letter a wide accent can reach out a little.
+    const isOfMore = inside.length > 1 || (inside.length === 1 && accent.box.x1 - accent.box.x0 > inside[0]!.box.x1 - inside[0]!.box.x0 + 0.5);
+    const body = isOfMore ? centredUnder(accent, inside, list) : closest ? [closest] : [];
     if (body.length === 0) continue;
     const main = body.reduce((a, b) => (b.size > a.size ? b : a));
     // An accent can reach out over its neighbours, but takes no place in the line.
@@ -232,21 +234,31 @@ function withoutMarksAround(nodes: readonly Node[]): Node[] {
   return letters.length === 0 ? [] : list.slice(list.indexOf(letters[0]!), list.indexOf(letters.at(-1)!) + 1);
 }
 
+interface Brace { readonly side: "over" | "under"; readonly pieces: readonly Node[]; readonly box: Box }
+
+/** The braces that lie, the narrowest first. TeX draws one as four tips, and other fonts have it as a single sign. */
+function bracesIn(nodes: readonly Node[]): Brace[] {
+  const braces: Brace[] = [];
+  let tips = byX(nodes.filter((n) => isPiece(n, "⏞") || isPiece(n, "⏟")));
+  for (let first = tips[0]; first; first = tips[0]) {
+    const isWhole = first.box.x1 - first.box.x0 > first.size;
+    const pieces = isWhole ? [first] : tips.filter((t) => Math.abs(middleY(t) - middleY(first!)) < 0.5).slice(0, 4);
+    // The left end says which way a brace opens.
+    braces.push({ side: isPiece(first, "⏞") ? "over" : "under", pieces, box: coverOf(pieces) });
+    tips = without(tips, pieces);
+  }
+  const width = ({ box }: Brace) => box.x1 - box.x0;
+  return braces.sort((a, b) => width(a) - width(b));
+}
+
 /** Braces that lie, with what they span and the small label at their tip. */
 export function joinBraces(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
   for (;;) {
-    // The left end says which way a brace opens.
-    const tips = byX(list.filter((n) => isPiece(n, "⏞") || isPiece(n, "⏟")));
-    const [first] = tips;
-    if (!first) return list;
-    const side = isPiece(first, "⏞") ? "over" : "under";
-    // TeX draws a brace as four tips. Other fonts have one that is a single sign.
-    const isWhole = first.box.x1 - first.box.x0 > first.size;
-    const own = isWhole ? [first] : tips.filter((t) => Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
-    const box = coverOf(own);
-    const isInside = (n: Node) => !own.includes(n) && middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1;
-    const rest = list.filter(isInside);
+    const [brace, ...others] = bracesIn(list);
+    if (!brace) return list;
+    const { side, pieces: own, box } = brace;
+    const rest = without(list, [brace, ...others].flatMap((b) => b.pieces)).filter((n) => middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1);
     const body = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 && n.box.y0 < box.y1 + 1.2 : n.box.y1 < box.y1 && n.box.y1 > box.y0 - 1.2));
     const beyond = rest.filter((n) => n.size < 0.85 && (side === "over" ? n.box.y1 < box.y0 + 0.2 : n.box.y0 > box.y1 - 0.2));
     const near = beyond.filter((n) => (side === "over" ? n.box.y1 > box.y0 - 0.7 : n.box.y0 < box.y1 + 0.7));

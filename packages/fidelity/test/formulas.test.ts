@@ -210,8 +210,8 @@ test("a wide accent covers no more than it needs to, though a longer part of the
   assert.equal(formulaToLatex(withAccents(print(latex), "~", 14)), latex);
 });
 
-for (const latex of ["\\| \\widehat{\\psi_{G , m}^{j}} | B \\|", "\\widehat{x_{i , j}} = b", "\\widetilde{X_{n , k}} = b"]) {
-  test(`a wide accent also covers the comma between two indices, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+for (const latex of ["\\| \\widehat{\\psi_{G , m}^{j}} | B \\|", "\\widehat{x_{i , j}} = b", "\\widetilde{X_{n , k}} = b", "\\widetilde{S_{1 A}}"]) {
+  test(`a wide accent covers a letter with all of its indices, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
 test("a wide accent over one letter stays wide, and the height of a prime says whether it is under it too", () => {
@@ -356,6 +356,10 @@ for (const latex of ["x^{2} \\tfrac{a}{b} c", "K_{\\theta}^{- 1} \\tfrac{\\parti
 
 for (const latex of ["\\limsup_{n \\to \\infty} a_{n}", "\\liminf_{n \\to \\infty} \\frac{1}{n} \\sum_{i = 1}^{n} a_{i}", "\\lim_{n \\to \\infty} \\sup_{x \\in K} f", "\\lim_{n} \\sup_{x} f"]) {
   test(`a limit under the middle of both words belongs to both, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
+for (const latex of ["\\overbrace{\\underbrace{s + 1 + 1}_{n}}^{k}", "\\underbrace{\\overbrace{a + b}^{k} + \\overbrace{c + d}^{m}}_{n}"]) {
+  test(`each of the braces in another one keeps its own label, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
 const BEHIND_CASES = [
