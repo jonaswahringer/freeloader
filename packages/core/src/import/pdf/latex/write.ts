@@ -238,7 +238,7 @@ function writeBinomial(table: Table, style: Style): string {
 // MARK: Letters
 
 const FACES: Record<Face, string> = {
-  italic: "", upright: "\\mathrm", bold: "\\mathbf", "bold italic": "\\boldsymbol", calligraphic: "\\mathcal", script: "\\mathscr", fraktur: "\\mathfrak", blackboard: "\\mathbb", sans: "\\mathsf", mono: "\\mathtt",
+  italic: "", "text italic": "\\mathit", upright: "\\mathrm", bold: "\\mathbf", "bold italic": "\\boldsymbol", calligraphic: "\\mathcal", script: "\\mathscr", fraktur: "\\mathfrak", blackboard: "\\mathbb", sans: "\\mathsf", mono: "\\mathtt",
 };
 
 function dress(latex: string, face: Face | undefined): string {
@@ -251,5 +251,6 @@ function dress(latex: string, face: Face | undefined): string {
 
 function writeWord(text: string, face: Face): string {
   if (!/[ -]/.test(text)) return `${FACES[face]}{${text}}`;
+  if (face === "text italic") return `\\textit{${text}}`;
   return face === "upright" ? `\\text{${text}}` : `${FACES[face]}{${text.replaceAll(" ", "\\ ")}}`;
 }

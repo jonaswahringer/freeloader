@@ -665,6 +665,26 @@ test("a table keeps the lines between its rows and at its sides", () => {
   for (const latex of ["\\left( \\begin{array}{cc} a & b \\\\ \\hline c & d \\end{array} \\right)", "\\left( \\begin{array}{cc|} a & b \\\\ c & d \\end{array} \\right)", "\\left( \\begin{array}{c|c} A & B \\\\ \\hline C & D \\end{array} \\right)"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("slanted letters of a text font are words, and those of a math font variables", () => {
+  const page = print("where \\ x = 1");
+  const isWord = (x: number) => x < 3 * page.signs[0]!.size;
+  const words = { ...page, signs: page.signs.map((s) => (isWord(s.x) ? { ...s, font: "CMTI10" } : s)) };
+  assert.equal(formulaToLatex(words), "\\mathit{where} \\ x = 1");
+  assert.equal(formulaToLatex(withFonts(print("x = 1"), { x: ["x", "CMTI10"] })), "x = 1");
+});
+
+test("an arrow over letters belongs to them, but one in a row of its own doesn't", () => {
+  for (const latex of ["\\overrightarrow{A B} + \\vec{v}", "\\overrightarrow{x} y", "\\begin{gathered} \\to \\\\ a \\end{gathered}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
+test("indices in front of a letter stay there after a relation or a plus, also lowered ones", () => {
+  for (const latex of ["a = {}_{6}^{14} \\mathrm{C}", "a + {}_{2} F_{1}", "a \\to_{1} b", "a \\equiv_{2} b"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
+test("a sign can have a label on both sides", () => {
+  for (const latex of ["\\overset{d}{\\underset{n \\to \\infty}{\\to}}", "\\overset{a}{\\underset{b}{=}} c", "\\overset{( 3 )}{\\underset{( 2 )}{R}}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same numbers between 0 and 1 in every run. */
 function* numbers(seed: number): Generator<number, never> {
   for (let n = seed; ; ) yield (n = (n * 48271) % 2147483647) / 2147483647;

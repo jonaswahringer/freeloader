@@ -6,7 +6,7 @@ export type ReadLine = (nodes: readonly Node[]) => Line;
 
 /** Puts together what is drawn as several signs but is one: arrows, strokes, dots, words, accents. */
 export function joinSigns(nodes: readonly Node[], readLine: ReadLine): Node[] {
-  return joinAccents(joinWords(joinDots(joinArrows(nodes))), readLine);
+  return joinAccents(joinArrowsOver(joinWords(joinDots(joinArrows(nodes))), readLine), readLine);
 }
 
 const isPiece = (node: Node, piece: string): boolean => node.kind === "piece" && node.piece === piece;
@@ -46,6 +46,8 @@ const TOGETHER: readonly { left: string; right: string; latex: string }[] = [
   { left: "\ue010", right: "\\longrightarrow", latex: "\\longmapsto" }, { left: "\ue010", right: "\\to", latex: "\\mapsto" }, { left: "\ue011", right: "\\to", latex: "\\hookrightarrow" }, { left: "\\leftarrow", right: "\ue012", latex: "\\hookleftarrow" },
   { left: "=", right: "\\Rightarrow", latex: "\\Longrightarrow" }, { left: "\\Leftarrow", right: "=", latex: "\\Longleftarrow" }, { left: "\\Leftarrow", right: "\\Rightarrow", latex: "\\Longleftrightarrow" },
   { left: "\\leftarrow", right: "\\to", latex: "\\longleftrightarrow" },
+  // An arrow that grows has as many lines in it as it needs.
+  { left: "-", right: "\\longrightarrow", latex: "\\longrightarrow" }, { left: "\\longleftarrow", right: "-", latex: "\\longleftarrow" },
 ];
 
 /** Signs that have a command of their own when a stroke goes through them. */
@@ -71,9 +73,15 @@ function joinArrows(nodes: readonly Node[]): Node[] {
     list = [...without(list, [stroke, struck]), { ...struck, kind: "sign", latex, box: coverOf([struck, stroke]) }];
   }
   for (const { left, right, latex } of TOGETHER) {
-    for (const a of list.filter((n) => isPiece(n, left) || isSign(n, left))) {
-      const b = list.find((n) => n !== a && isSign(n, right) && Math.abs(n.y - a.y) < 0.02 && n.box.x0 < a.box.x1 + 0.02 && middleX(n) > middleX(a));
-      if (b && list.includes(a)) list = [...without(list, [a, b]), { ...b, kind: "sign", latex, box: coverOf([a, b]) }];
+    const isLeft = (n: Node) => isPiece(n, left) || isSign(n, left);
+    for (const first of byX(list.filter(isLeft)).reverse()) {
+      for (let a: Node | undefined = first; a && isLeft(a) && list.includes(a); ) {
+        const { box, y }: Node = a;
+        const b: Node | undefined = list.find((n) => n !== a && isSign(n, right) && Math.abs(n.y - y) < 0.02 && n.box.x0 < box.x1 + 0.02 && middleX(n) > (box.x0 + box.x1) / 2);
+        const both: Node | undefined = b && { ...b, kind: "sign", latex, box: coverOf([a, b]) };
+        if (b && both) list = [...without(list, [a, b]), both];
+        a = both;
+      }
     }
   }
   // "≳" is often set by hand: a sign over a tilde.
@@ -90,6 +98,27 @@ function joinArrows(nodes: readonly Node[]): Node[] {
   for (const tilde of list.filter((n) => isSign(n, "\\sim"))) {
     const equal = list.find((n) => isSign(n, "=") && Math.abs(middleX(n) - middleX(tilde)) < 0.08 && n.box.y0 > tilde.box.y0 && n.box.y0 - tilde.box.y1 < 0.2);
     if (equal) list = [...without(list, [tilde, equal]), { ...equal, kind: "sign", latex: "\\cong", box: coverOf([tilde, equal]) }];
+  }
+  return list;
+}
+
+const ARROWS_OVER: Record<string, string> = { "\\to": "\\overrightarrow", "\\longrightarrow": "\\overrightarrow", "\\leftarrow": "\\overleftarrow", "\\longleftarrow": "\\overleftarrow" };
+
+/** An arrow right on top of some letters, as wide as they are and alone in its line, belongs to them. */
+function joinArrowsOver(nodes: readonly Node[], readLine: ReadLine): Node[] {
+  let list = [...nodes];
+  for (const arrow of nodes) {
+    const command = arrow.kind === "sign" ? ARROWS_OVER[arrow.latex] : undefined;
+    if (!command) continue;
+    const { x0, x1, y1 } = arrow.box;
+    const body = list.filter((n) => n !== arrow && middleX(n) > x0 && middleX(n) < x1 && middleY(n) > y1 && n.box.y0 < y1 + 0.9);
+    const isAlone = !list.some((n) => n !== arrow && !body.includes(n) && Math.abs(n.y - arrow.y) < 0.3 && Math.max(n.box.x0 - x1, x0 - n.box.x1) < 1);
+    if (body.length === 0 || !isAlone) continue;
+    const letters = coverOf(body);
+    const main = body.reduce((a, b) => (b.size > a.size ? b : a));
+    const isAsWide = Math.abs(letters.x0 - x0) < 0.25 && Math.abs(letters.x1 - x1) < 0.25;
+    if (!isAsWide || Math.abs(letters.y0 - y1) > 0.3 || main.size < 0.85 * Math.min(1, arrow.size)) continue;
+    list = [...without(list, [arrow, ...body]), { kind: "covered", command, side: "over", body: readLine(body), box: { ...letters, y0: arrow.box.y0 }, y: main.y, size: main.size }];
   }
   return list;
 }
@@ -132,7 +161,7 @@ function joinColons(nodes: readonly Node[]): Node[] {
 
 // MARK: Words
 
-/** Upright letters that touch are a word, but not one with an accent of its own. So are two words with the space of a sentence between. */
+/** Letters of a text font that touch are a word, but not one with an accent of its own. So are two words with the space of a sentence between. */
 function joinWords(nodes: readonly Node[]): Node[] {
   type Letter = Node & { kind: "sign" };
   const isLetter = (n: Node): n is Letter => n.kind === "sign" && n.face !== undefined && n.face !== "italic" && n.face !== "bold italic" && /^[A-Za-z-]$/.test(n.latex);
@@ -157,7 +186,9 @@ function joinWords(nodes: readonly Node[]): Node[] {
     else phrases[i] = { ...phrases[i]!, text: `${phrases[i]!.text} ${word.text}`, box: coverOf([phrases[i]!, word]) };
   }
   const named = phrases.map((p): Node => (p.face === "upright" && FUNCTIONS[p.text] ? { kind: "operator", latex: `\\${p.text}`, isWord: true, ...(FUNCTIONS[p.text] === "plain" ? { isPlain: true } : {}), box: p.box, y: p.y, size: p.size } : p));
-  return [...nodes.filter((n) => !isLetter(n) || single.has(n)), ...named];
+  // One slanted letter is a variable, whatever font it is from.
+  const letter = (n: Node): Node => (n.kind === "sign" && n.face === "text italic" ? { ...n, face: "italic" } : n);
+  return [...nodes.filter((n) => !isLetter(n) || single.has(n)).map(letter), ...named];
 }
 
 /** A letter with an accent stands alone. One accent over the middle of all letters is that of the word. */

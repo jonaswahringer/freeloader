@@ -1,7 +1,7 @@
 import type { Box } from "../engine.ts";
 
-/** How a letter is drawn, where that is a part of what it means. */
-export type Face = "italic" | "upright" | "bold" | "bold italic" | "calligraphic" | "script" | "fraktur" | "blackboard" | "sans" | "mono";
+/** How a letter is drawn, where that is a part of what it means. Only the italic of a text font makes words: in that of a math font, each letter is a variable. */
+export type Face = "italic" | "text italic" | "upright" | "bold" | "bold italic" | "calligraphic" | "script" | "fraktur" | "blackboard" | "sans" | "mono";
 
 /**
  * A part of a formula and its place. Lengths are in em of the formula, and y goes down.

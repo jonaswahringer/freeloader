@@ -79,6 +79,7 @@ export function faceOf(font: string): Face {
   if (/^(?:MSBM|BBOLD|DSROM|BBM|DSSS|tx[sm]yb|LMMathBB)|blackboard|doublestruck/i.test(font)) return "blackboard";
   if (/^EUF|fraktur/i.test(font)) return "fraktur";
   if (/^(?:CMTT|LMMono|SFTT)|mono|courier/i.test(font)) return "mono";
+  if (/^(?:CMTI|SFTI|LMRoman\d+-Italic)/.test(font)) return "text italic";
   const isBold = /^(?:CMBX|CMB\d|CMMIB|SFBX|SFBI|txbmi)|bold|medi|-bd|MIB/i.test(font);
   const isItalic = /^(?:CMMI|CMTI|CMBXTI|CMSL|CMBXSL|CMU|LMMathItalic|SFTI|SFSL|SFBI)|ital|obl|slant|math?mi|mmi|^(?:r?tx|r?px|zpl)?mi[ab]?\d*$|MI\d*$/i.test(font);
   if (isBold) return isItalic ? "bold italic" : "bold";

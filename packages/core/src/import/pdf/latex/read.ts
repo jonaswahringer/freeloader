@@ -558,18 +558,20 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   const isMain = (n: Node) => n.size > 0.85 * size;
   for (const first of byX(nodes.filter((n) => (n.kind === "sign" || n.kind === "word") && isMain(n)))) {
     if (!list.includes(first)) continue;
-    const line = byX(list.filter((n) => isMain(n) && Math.abs(n.y - first.y) < 0.3 && n.box.x0 >= first.box.x0));
+    // Once it has a label on one side, both together are looked at for the other.
+    let start: Node = first;
     for (const side of ["under", "over"] as const) {
       const gap = (n: Node) => (side === "under" ? n.box.y0 - first.box.y1 : first.box.y0 - n.box.y1);
       const small = list.filter((n) => !isMain(n) && gap(n) > -0.02 && gap(n) < 0.8);
       const seeds = small.filter((n) => middleX(n) > first.box.x0 && middleX(n) < first.box.x1);
       if (seeds.length === 0) continue;
+      const line = byX(list.filter((n) => isMain(n) && Math.abs(n.y - first.y) < 0.3 && n.box.x0 >= start.box.x0));
       const beside = list.filter((n) => !isMain(n) && !small.includes(n) && middleY(n) > first.box.y0 && n.box.x0 > first.box.x0);
-      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length > 1 ? 0.06 : hasNoIndex(first) ? 0.15 : 0.1) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
+      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length > 1 ? 0.06 : hasNoIndex(first) ? 0.15 : 0.1) })).find(({ body, label }) => label && isLabel(label, body.map((n) => (n === start ? first : n)), small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
       if (!stack?.label) continue;
       const { body, label } = stack;
-      list = [...without(list, [...body, ...label]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size }];
-      break;
+      start = { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size };
+      list = [...without(list, [...body, ...label]), start];
     }
   }
   return list;
@@ -738,9 +740,11 @@ function belongsToNext(small: readonly Node[], { before, gap }: { before: Node |
   if (next.kind === "bracket" && next.side === "close") return false;
   if (gap > 0.35 && gapAfter < 0.12) return true;
   if (next.kind !== "word" && !(next.kind === "sign" && /^[A-Za-z]$/.test(next.latex))) return false;
+  // Relations do have an index below. One that is closer to the next letter is not theirs.
+  const isAtNext = (n: Node) => n.y < next.y - 0.2 * next.size || (n.y > next.y + 0.1 * next.size && gapAfter < 0.2 && gap > gapAfter + 0.1);
   // No relation, sum or comma is raised to a power.
   const hasNoPower = before?.kind === "sign" && (/^[,;+-]$/.test(before.latex) || (RELATIONS.has(before.latex) && !/^[<>]$/.test(before.latex)));
-  return hasNoPower && small.every((n) => n.y < next.y - 0.2 * next.size && (n.kind === "bracket" || (n.kind === "sign" && /^[0-9]$/.test(n.latex))));
+  return hasNoPower && small.every((n) => isAtNext(n) && (n.kind === "bracket" || (n.kind === "sign" && /^[0-9]$/.test(n.latex))));
 }
 
 interface Scripts { readonly raised: readonly Node[]; readonly lowered: readonly Node[] }
