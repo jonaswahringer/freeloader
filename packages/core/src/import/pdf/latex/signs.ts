@@ -108,7 +108,8 @@ function toNode(char: string, placed: Placed, face: Face): Node {
   if (char === "-") return { ...placed, kind: "sign", latex, face };
   // The prime of a text font is raised already, that of a math font is a small sign on a raised line.
   if (/^[′']$/.test(char) && placed.y - placed.box.y1 > 0.3 * placed.size) return { ...placed, y: placed.box.y1, size: 0.7 * placed.size, kind: "sign", latex: "\\prime" };
-  if (/^\p{L}$/u.test(char) || /^[0-9]$/.test(char)) return { ...placed, kind: "sign", latex, face };
+  // Fonts often have the Greek letter as the sign for a difference.
+  if (/^[\p{L}∆]$/u.test(char) || /^[0-9]$/.test(char)) return { ...placed, kind: "sign", latex, face };
   return { ...placed, kind: "sign", latex };
 }
 
