@@ -1,6 +1,6 @@
 import type { Box } from "../engine.ts";
 import { ACCENTS, FUNCTIONS } from "./names.ts";
-import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, topOf, without, type Line, type Node } from "./node.ts";
 
 export type ReadLine = (nodes: readonly Node[]) => Line;
 
@@ -181,7 +181,7 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.5 * accent.size;
     // A wide one is above the indices of what it covers.
     const reach = isWide ? 0.45 : 0.35;
-    const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < reach && n.size > accent.size * 0.6);
+    const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && topOf(n) - accent.box.y1 < reach && n.size > accent.size * 0.6);
     // Of accents side by side, each has the letters it is closest to.
     const beside = accents.filter((a) => a !== accent && Math.abs(a.box.y0 - accent.box.y0) < 0.1);
     const isOwn = (n: Node) => middleX(n) > x0 && middleX(n) < x1 && !beside.some((a) => Math.abs(middleX(n) - middleX(a)) < Math.abs(middleX(n) - middleX(accent)));
@@ -204,12 +204,14 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
 function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly Node[]): readonly Node[] {
   const off = (own: readonly Node[]) => Math.abs(middleX({ ...accent, box: coverOf(own) }) - middleX(accent));
   const isWideEnough = (own: readonly Node[]) => coverOf(own).x0 < accent.box.x0 + 0.15 && coverOf(own).x1 > accent.box.x1 - 0.15;
-  if (off(letters) < 0.15 && isWideEnough(letters)) return letters;
   const { y, size } = letters.reduce((a, b) => (b.size > a.size ? b : a));
   const isSmall = (n: Node | undefined) => n !== undefined && n.size < 0.85 * size;
-  const row = byX(nodes.filter((n) => n.kind !== "piece" && n.box.y0 > accent.box.y0 && n.box.y0 < y + 0.2 && n.box.y1 < y + 0.6));
+  const row = byX(nodes.filter((n) => n.kind !== "piece" && n.box.y0 > accent.box.y0 && topOf(n) < y + 0.2 && n.box.y1 < y + 0.6));
   const [first, last] = [row.indexOf(byX(letters)[0]!), row.indexOf(byX(letters).at(-1)!)];
   if (first < 0 || last < 0) return letters;
+  // Something low between two letters is covered as well.
+  const whole = row.slice(first, last + 1);
+  if (off(whole) < 0.15 && isWideEnough(whole)) return whole;
   // A longer run can happen to be centred too, so what sticks out counts against it.
   const cost = (own: readonly Node[]) => off(own) + 0.05 * (coverOf(own).x1 - coverOf(own).x0);
   let best: readonly Node[] | undefined;
@@ -219,7 +221,7 @@ function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly No
     const isWhole = !isSmall(run[0]) && !(isSmall(run.at(-1)) && isSmall(row[to + 1]));
     if (isWhole && isWideEnough(run) && off(run) < 0.08 && (!best || cost(run) < cost(best))) best = run;
   }
-  return best ?? letters;
+  return best ?? whole;
 }
 
 /** A comma or a colon stands beside what an accent covers. Over a narrow letter the accent only reaches out to it. A prime does too when it is raised as far as it is without an accent. */

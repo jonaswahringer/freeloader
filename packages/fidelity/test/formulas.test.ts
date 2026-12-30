@@ -210,6 +210,10 @@ test("a wide accent covers no more than it needs to, though a longer part of the
   assert.equal(formulaToLatex(withAccents(print(latex), "~", 14)), latex);
 });
 
+for (const latex of ["\\| \\widehat{\\psi_{G , m}^{j}} | B \\|", "\\widehat{x_{i , j}} = b", "\\widetilde{X_{n , k}} = b"]) {
+  test(`a wide accent also covers the comma between two indices, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 test("a wide accent over one letter stays wide, and the height of a prime says whether it is under it too", () => {
   const latex = "\\widetilde{\\mathbf{P}} = \\widetilde{x}' + \\widetilde{m'}^{2} + \\tilde{x} + \\hat{x}";
   assert.equal(formulaToLatex(print(latex)), latex);
@@ -323,6 +327,14 @@ for (const latex of ["\\alpha_{i} = \\sum_{i = 1}^{\\infty} ( x_{i} + 1 ) - \\fr
 test("private codes of a font with pictures stay unknown", () => {
   const page = print("a = b");
   assert.equal(formulaToLatex({ ...page, signs: page.signs.map((s) => (s.text === "=" ? { ...s, text: "\uf03d", font: "Wingdings" } : s)) }), undefined);
+});
+
+test("a limit over a sum can have an exponent, which is further away than it", () => {
+  const latex = "T = \\bigcup_{j = 1}^{2^{n + k + 1}} ( b + U )";
+  const page = print(latex);
+  // TeX can leave 1.5 points more over a sum than MathJax.
+  const signs = page.signs.map((s) => (s.baseline < -5 ? { ...s, baseline: s.baseline - 1.5, box: { ...s.box, y0: s.box.y0 - 1.5, y1: s.box.y1 - 1.5 } } : s));
+  assert.equal(formulaToLatex({ ...page, box: { ...page.box, y0: page.box.y0 - 1.5 }, signs }), latex);
 });
 
 test("a limit that starts right behind the index of an integral keeps its first letter", () => {

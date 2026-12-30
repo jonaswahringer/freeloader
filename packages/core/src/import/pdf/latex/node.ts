@@ -79,6 +79,8 @@ function linesIn(node: Node): (Line | undefined)[] {
 export const middleX = ({ box }: Placed): number => (box.x0 + box.x1) / 2;
 export const middleY = ({ box }: Placed): number => (box.y0 + box.y1) / 2;
 export const heightOf = ({ box }: Placed): number => box.y1 - box.y0;
+/** Where a letter would start at its place. Dots and commas are low in their row, and it starts further up. */
+export const topOf = ({ box, y, size }: Placed): number => Math.min(box.y0, y - 0.43 * size);
 
 export function cover(boxes: readonly Box[]): Box {
   return {

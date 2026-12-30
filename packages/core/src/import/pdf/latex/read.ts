@@ -1,7 +1,7 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
 import { RELATIONS } from "./names.ts";
-import { byX, coverOf, hangingAt, heightOf, isPrime, isPrimeSign, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hangingAt, heightOf, isPrime, isPrimeSign, isSenseless, largest, middleX, middleY, mostAgreed, topOf, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
@@ -401,7 +401,7 @@ function limitsInNextRow(other: Node, operator: Node, small: readonly Node[]): N
 /** The indices of letters in the row above or below. No limit stands that close behind a letter that is as far away. */
 function indicesInNextRow(letters: readonly Node[], operator: Node, small: readonly Node[]): Node[] {
   const isFar = (n: Node) => gapTo(operator, "under", n) > 0.3 || gapTo(operator, "over", n) > 0.3;
-  const isAt = (n: Node, letter: Node) => n.box.x0 - letter.box.x1 > -0.2 && n.box.x0 - letter.box.x1 < 0.15 && n.box.y0 < letter.box.y1 && n.box.y1 > letter.box.y0;
+  const isAt = (n: Node, letter: Node) => n.box.x0 - letter.box.x1 > -0.2 && n.box.x0 - letter.box.x1 < 0.2 && n.box.y0 < letter.box.y1 && n.box.y1 > letter.box.y0;
   const next = letters.filter(isFar);
   return hangingTogether(small.filter((n) => next.some((letter) => isAt(n, letter))), small);
 }
@@ -409,10 +409,9 @@ function indicesInNextRow(letters: readonly Node[], operator: Node, small: reado
 function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]): Node[] {
   const gap = (n: Node) => gapTo(operator, side, n);
   const closest = isIntegral(operator) ? -0.02 : -0.12;
-  // Dots and commas are low in their row, which is as close as a letter of theirs would be.
-  const rowGap = (n: Node) => (side === "under" ? Math.min(gap(n), n.y - 0.43 * n.size - operator.box.y1) : gap(n));
-  // Only indices of a wide limit can stand right under the sum, and they hang lower than it.
-  const reach = (n: Node) => (side === "under" && n.size < 0.6 * operator.size ? 0.7 : 0.55);
+  const rowGap = (n: Node) => (side === "under" ? topOf(n) - operator.box.y1 : gap(n));
+  // Only indices of a wide limit can stand right under or over the sum, and they are further away than it.
+  const reach = (n: Node) => (n.size < 0.6 * operator.size ? 0.7 : 0.55);
   const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && rowGap(n) < reach(n));
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
