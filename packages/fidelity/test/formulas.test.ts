@@ -257,6 +257,46 @@ for (const latex of ["e^{- \\tfrac{x^{2}}{4 a}} + 1", "\\left( \\frac{a}{k} \\ri
   test(`the halves of a fraction in an index can be as large as the index, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+const WORD: [what: string, page: PrintedFormula, right: string, wrong: string][] = [
+  ["an italic letter of a font that says nothing about it", withFonts(print("T = 1"), { T: ["𝑇", "CambriaMath"] }), "T = 1", "\\mathrm{T} = 1"],
+  ["a bold one", withFonts(print("\\boldsymbol{T} = 1"), { T: ["𝑻", "CambriaMath,Bold"] }), "\\boldsymbol{T} = 1", "\\mathbf{T} = 1"],
+  ["brackets and sums from larger type", fromWord(print("\\sum_{i = 1}^{n} ( x_{i} + 1 )")), "\\sum_{i = 1}^{n} ( x_{i} + 1 )", "\\sum_{i = 1}^{n} ( x i + 1 )"],
+  ["a sum alone, with nothing but its limits to say how large the type is", print("\\sum_{i = 1}^{n}"), "\\sum_{i = 1}^{n}", "\\begin{gathered} n \\\\ \\sum \\\\ i = 1 \\end{gathered}"],
+  ["a bracket with two indices and no letter", print("]_{0}^{1}"), "]_{0}^{1}", "\\begin{gathered} 1 \\\\ ] \\\\ 0 \\end{gathered}"],
+  ["the straight phi of the Symbol font, by its code", fromWord(print("\\phi = 1")), "\\phi = 1", "\\varphi = 1"],
+  ["and by its name in Adobe's table", withFonts(print("\\phi = 1"), { ϕ: ["φ", "Symbol"] }), "\\phi = 1", "\\varphi = 1"],
+  ["a root whose line is a sign", withRootLine(print("\\sqrt{x} + 1")), "\\sqrt{x} + 1", "\\overline{x} + 1"],
+  ["a prime that its font has raised", withRaisedPrimes(print("f' + 1")), "f' + 1", "f \\prime + 1"],
+];
+
+for (const [what, page, right, wrong] of WORD) {
+  test(`the judge knows ${what}`, () => {
+    assert.equal(faultIn(right, page), undefined);
+    assert.notEqual(faultIn(wrong, page), undefined);
+  });
+}
+
+test("the reader knows the prime that its font has raised, and the two forms of phi by their names", () => {
+  assert.equal(formulaToLatex(withRaisedPrimes(print("f' + 1"))), "f' + 1");
+  assert.equal(formulaToLatex(withFonts(print("\\phi = 1"), { ϕ: ["φ", "Symbol"] })), "\\phi = 1");
+});
+
+/** The same page with some signs from other fonts. */
+function withFonts(page: PrintedFormula, others: Record<string, [text: string, font: string]>): PrintedFormula {
+  return { ...page, signs: page.signs.map((s) => (others[s.text] ? { ...s, text: others[s.text]![0], font: others[s.text]![1] } : s)) };
+}
+
+/** The Symbol font has the line of a root as a sign. */
+function withRootLine(page: PrintedFormula): PrintedFormula {
+  const line = page.shapes[0]!;
+  return { ...page, shapes: [], signs: [...page.signs, { text: "\uf060", font: "SymbolMT", x: line.x0, baseline: line.y1 + 8, size: 10, box: line }] };
+}
+
+/** A prime of a text font is as large as the letters and stands on their line, with its ink far above it. */
+function withRaisedPrimes(page: PrintedFormula): PrintedFormula {
+  return { ...page, signs: page.signs.map((s) => (s.text === "′" ? { ...s, font: "TimesNewRomanPSMT", size: 10, baseline: 0 } : s)) };
+}
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];

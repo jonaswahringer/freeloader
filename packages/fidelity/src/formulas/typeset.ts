@@ -6,7 +6,7 @@ import "mathjax-full/js/input/tex/AllPackages.js";
 import { TeX } from "mathjax-full/js/input/tex.js";
 import { mathjax } from "mathjax-full/js/mathjax.js";
 import { SVG } from "mathjax-full/js/output/svg.js";
-import { ACCENT, assemble, cover, plainStyle, spell, styleOfCode, type Sign, type Style } from "./sign.ts";
+import { ACCENT, assemble, cover, plainStyle, spell, styleOfCode, withRaisedPrime, type Sign, type Style } from "./sign.ts";
 
 /** A sign and the rows of tables it stands in, from the outermost one in. */
 export interface TypesetSign extends Sign {
@@ -243,7 +243,7 @@ class Page {
   }
 
   done(): Typeset {
-    const signs = (assemble(this.#signs) as TypesetSign[]).map((s) => (s.index !== undefined && this.#sized.has(s.index) ? { ...s, index: undefined } : s));
+    const signs = (assemble(this.#signs) as TypesetSign[]).map(withRaisedPrime).map((s) => (s.index !== undefined && this.#sized.has(s.index) ? { ...s, index: undefined } : s));
     const left = [...this.#tips].sort((a, b) => a.box.x0 - b.box.x0);
     while (left.length > 0) {
       const own = left.filter((t) => Math.abs((t.box.y0 + t.box.y1) / 2 - (left[0]!.box.y0 + left[0]!.box.y1) / 2) < 0.5).slice(0, 4);

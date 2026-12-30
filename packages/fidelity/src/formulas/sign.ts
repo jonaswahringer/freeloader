@@ -93,6 +93,11 @@ export function plainStyle(char: string, style: Style): Style {
   return "";
 }
 
+/** The prime of a text font is raised already. It stands where TeX puts its own, which is a small sign on a raised line. */
+export function withRaisedPrime<S extends Sign>(sign: S): S {
+  return sign.char === "'" && sign.y - sign.box.y1 > 0.3 * sign.size ? { ...sign, y: sign.box.y1, size: 0.7 * sign.size } : sign;
+}
+
 // MARK: Pieces
 
 /** The pieces tall brackets and roots are put together from, by the bracket they make. */
@@ -103,6 +108,8 @@ const PIECES: Record<string, { of: string; part: "top" | "more" | "middle" | "bo
   "⎫": { of: "}", part: "top" }, "⎬": { of: "}", part: "middle" }, "⎭": { of: "}", part: "bottom" },
   "|": { of: "|", part: "more" }, "‖": { of: "‖", part: "more" }, "⎷": { of: "√", part: "bottom" }, "\ue001": { of: "√", part: "more" }, "\ue000": { of: "√", part: "top" },
 };
+
+export const isPiece = (char: string): boolean => PIECES[char] !== undefined;
 
 /** Puts the pieces of tall signs together to one sign each. */
 export function assemble(signs: readonly Sign[]): Sign[] {

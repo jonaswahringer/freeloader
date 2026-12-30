@@ -1,5 +1,6 @@
 import type { Box, PrintedFormula, Sign as PrintedSign } from "@freeloader/core";
-import { assemble, BAR_OF_ARROW, cover, HOOK_LEFT, HOOK_RIGHT, middleX, middleY, plainStyle, spell, type Sign, type Style } from "./sign.ts";
+import { assemble, BAR_OF_ARROW, BIG_OPERATOR, cover, DELIMITER, HOOK_LEFT, HOOK_RIGHT, isPiece, middleX, middleY, plainStyle, spell, styleOfCode, withRaisedPrime, type Sign, type Style } from "./sign.ts";
+import { privateCharacter, ROOT_LINE } from "./symbol.ts";
 
 /** What the judge knows of the page. The signs' lengths are in em of the formula. */
 export interface Printed {
@@ -47,32 +48,33 @@ const MATHABX_LARGE: Record<string, string> = { ydieresis: "∑", Abreve: "~", r
 const TIPS = /^bracehtip(down|up)(left|right)$/;
 
 export function readPrinted(formula: PrintedFormula): Printed {
-  // Brackets and sums come in sizes of their own, so the letters say how large the formula is.
-  const letters = formula.signs.filter((s) => !isLarge(s));
-  const em = Math.max(...(letters.length > 0 ? letters : formula.signs).map((s) => s.size));
+  const em = sizeOf(formula.signs);
   const origin = { x: formula.box.x0, y: formula.box.y0 };
   const scale = ({ x0, y0, x1, y1 }: Box): Box => ({ x0: (x0 - origin.x) / em, y0: (y0 - origin.y) / em, x1: (x1 - origin.x) / em, y1: (y1 - origin.y) / em });
 
   let unknown: string | undefined;
   const signs: Sign[] = [];
   const tips: { box: Box; tip: string }[] = [];
+  const lines: Box[] = formula.shapes.map(scale);
   for (const sign of formula.signs) {
     const box = scale(sign.box);
     const tip = TIPS.exec(sign.name ?? "");
     if (tip) { tips.push({ box, tip: `${tip[1]} ${tip[2]}` }); continue; }
     const char = charOf(sign);
     if (char === undefined) { unknown ??= `nobody knows the sign ${sign.name ?? sign.text} of ${sign.font}`; continue; }
+    if (char === ROOT_LINE) { lines.push(box); continue; }
     const chars = spell(char);
+    // A bracket or a sum taken from larger type stands in the line like any other.
+    const size = isLarge(sign) ? sign.size / em : Math.min(1, sign.size / em);
     const width = (box.x1 - box.x0) / chars.length;
     chars.forEach((c, i) => signs.push({
-      char: c, style: plainStyle(c, styleOf(sign)), x: (sign.x - origin.x) / em + width * i, y: (sign.baseline - origin.y) / em, size: sign.size / em,
+      char: c, style: plainStyle(c, styleOf(sign, char)), x: (sign.x - origin.x) / em + width * i, y: (sign.baseline - origin.y) / em, size,
       box: chars.length > 1 ? { ...box, x0: box.x0 + width * i, x1: box.x0 + width * (i + 1) } : box, ...(chars.length > 1 ? { isPart: true } : {}),
     }));
   }
   let rules: Box[] = [];
   const bars: Box[] = [];
-  for (const shape of formula.shapes) {
-    const box = scale(shape);
+  for (const box of lines) {
     const [width, height] = [box.x1 - box.x0, box.y1 - box.y0];
     if (Math.min(width, height) > 0.15) unknown ??= "a drawing";
     else (width > height ? rules : bars).push(box);
@@ -81,11 +83,37 @@ export function readPrinted(formula: PrintedFormula): Printed {
     signs.push(brace);
     rules = rules.filter((r) => !(r.y0 > brace.box.y0 - 0.1 && r.y1 < brace.box.y1 + 0.1 && r.x0 > brace.box.x0 - 0.1 && r.x1 < brace.box.x1 + 0.1));
   }
-  return { signs: joinHandmade(assemble(signs)), rules: joined(rules), bars, ...(unknown === undefined ? {} : { unknown }) };
+  return { signs: joinHandmade(assemble(signs).map(withRaisedPrime)), rules: joined(rules), bars, ...(unknown === undefined ? {} : { unknown }) };
 }
+
+/** How far above its baseline the middle of a line of signs is, in em. */
+const AXIS = 0.25;
+
+/**
+ * How large the type of a formula is. Brackets and sums come in sizes of their own, so the letters
+ * say it. But when none of them stands in line with a larger sign, they may all be its indices.
+ */
+function sizeOf(signs: readonly PrintedSign[]): number {
+  const largest = (list: readonly PrintedSign[]) => Math.max(...(list.length > 0 ? list : signs).map((s) => s.size));
+  const plain = signs.filter((s) => !isLarge(s));
+  const letters = plain.filter((s) => !isStretched(charOf(s) ?? ""));
+  const em = largest(letters);
+  const larger = plain.filter((s) => s.size > em);
+  const isInLine = (letter: PrintedSign) => larger.some(({ box }) => Math.abs((box.y0 + box.y1) / 2 - (letter.baseline - AXIS * em)) < 0.2 * em);
+  const isSure = larger.length === 0 || larger.some((s) => HAS_NO_INDEX.test(charOf(s) ?? "")) || letters.some((s) => s.size > 0.85 * em && isInLine(s));
+  return isSure ? em : largest(plain);
+}
+
+/** A root and the pieces of tall brackets always have letters of the line inside. */
+const HAS_NO_INDEX = /^[√‾⎛⎜⎝⎞⎟⎠⎡⎢⎣⎤⎥⎦⎧⎨⎩⎪⎫⎬⎭]$/u;
 
 function isLarge({ font, name }: PrintedSign): boolean {
   return /EX|ex\d*$/.test(font) || /(?:display|text|big+|Big+|tp|bt|ex|mid|vertex)$/.test(name ?? "");
+}
+
+/** Fonts without large signs lend them from larger type. */
+function isStretched(char: string): boolean {
+  return char === ROOT_LINE || BIG_OPERATOR.test(char) || DELIMITER.test(char) || isPiece(char);
 }
 
 function charOf({ name, text, font }: PrintedSign): string | undefined {
@@ -97,6 +125,9 @@ function charOf({ name, text, font }: PrintedSign): string | undefined {
     if (known !== undefined && (!/^[\p{L}\p{N}]/u.test(text) || text.length === 0)) return /(?:display|text)$/.test(name) ? (LARGE[known] ?? known) : known;
     if (/^[A-Za-z]$/.test(name)) return name;
   }
+  if (/^[\uE000-\uF8FF]$/u.test(text)) return privateCharacter(text, font);
+  // Without private codes, the engine gives the two by the names of Adobe's old table.
+  if (/^[φϕ]$/.test(text) && /^symbol/i.test(font)) return text === "φ" ? "ϕ" : "φ";
   return text !== "" && !/[\uFFFD\uE000-\uF8FF\u0000-\u001F]/u.test(text) ? text : undefined;
 }
 
@@ -104,7 +135,12 @@ function isTexMath(font: string): boolean {
   return /^(?:CMMI|CMMIB|LMMath|LMMathItalic|MSBM|EUEX|[a-z]?(?:rtx|r?px|ntx)?mi)/.test(font);
 }
 
-function styleOf({ font }: PrintedSign): Style {
+/** A letter of a mathematical alphabet says its style itself, whatever its font is called. */
+function styleOf({ font }: PrintedSign, char: string): Style {
+  return styleOfCode(char.codePointAt(0)!) ?? styleOfFont(font);
+}
+
+function styleOfFont(font: string): Style {
   if (/^(?:CMSY|CMBSY|LMMathSymbols|EUSM|EUSB|RSFS|txsy|pxsy|rsfs|MTSY|NewTXSY)|[Ss]cript/.test(font)) return "script";
   if (/^(?:MSBM|BBOLD|bbold|DSROM|dsrom|BBM|bbm|DSSS|tx[sm]yb|LMMathBB)|[Bb]lackboard|doublestruck/.test(font)) return "blackboard";
   if (/^(?:EUF|euf)|[Ff]raktur/.test(font)) return "fraktur";

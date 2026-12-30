@@ -67,7 +67,7 @@ function characterOf({ name, text, font }: Sign): string | undefined {
     // A math font can give its letters any code, but not any name.
     if (/^[A-Za-z]$/.test(name)) return name;
   }
-  if (/^[\uE000-\uF8FF]$/.test(text)) return symbolCharacter(text, font);
+  if (/^[\uE000-\uF8FFφϕ]$/.test(text)) return symbolCharacter(text, font);
   return text !== "" && !/[\uFFFD\uE000-\uF8FF\0-\x1F]/.test(text) ? text : undefined;
 }
 
@@ -106,6 +106,8 @@ function toNode(char: string, placed: Placed, face: Face): Node {
   if (bracket) return { ...onLine(placed), kind: "bracket", ...bracket };
   const latex = COMMANDS[char] ?? char;
   if (char === "-") return { ...placed, kind: "sign", latex, face };
+  // The prime of a text font is raised already, that of a math font is a small sign on a raised line.
+  if (/^[′']$/.test(char) && placed.y - placed.box.y1 > 0.3 * placed.size) return { ...placed, y: placed.box.y1, size: 0.7 * placed.size, kind: "sign", latex: "\\prime" };
   if (/^\p{L}$/u.test(char) || /^[0-9]$/.test(char)) return { ...placed, kind: "sign", latex, face };
   return { ...placed, kind: "sign", latex };
 }

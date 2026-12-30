@@ -13,8 +13,9 @@ const PIECES = [..."‾│─®©™⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎮⎞⎟⎠�
 /** The line over what stands in a root, where a font has it as a sign. */
 export const ROOT_LINE = "‾";
 
-/** The character that a private one of these fonts stands for. */
+/** The character that a private one of these fonts stands for. The two forms of phi changed places in Unicode after their names were given. */
 export function symbolCharacter(char: string, font: string): string | undefined {
+  if (char === "φ" || char === "ϕ") return /^symbol/i.test(font) === (char === "φ") ? "ϕ" : "φ";
   const code = char.codePointAt(0) ?? 0;
   // MathType has an "ħ" in its own font.
   if (/^MT-?Extra/i.test(font)) return code === 0xf068 ? "ℏ" : undefined;
