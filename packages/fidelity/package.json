@@ -3,5 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "dependencies": { "@freeloader/core": "*", "@freeloader/pdf-mupdf": "*" }
+  "dependencies": {
+    "@freeloader/core": "*",
+    "@freeloader/pdf-mupdf": "*"
+  },
+  "devDependencies": {
+    "mathjax-full": "3.2.2"
+  }
 }

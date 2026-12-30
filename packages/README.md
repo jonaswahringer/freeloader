@@ -79,8 +79,21 @@ a formula is, asks MuPDF for the drawing commands of that page as an SVG, and ke
 those inside the area. Lines and letters stay outlines, and photos stay the original ones.
 Formulas inside a sentence stay text.
 
+**Formulas as LaTeX.** [`formulaToLatex`](core/src/import/pdf/latex/index.ts) reads a formula that
+was cut out. It knows the name, the size and the exact place of every sign from the file, and
+follows the rules TeX sets formulas by, backwards. No picture is looked at and no model is asked.
+It returns nothing when it doesn't know a sign, when ink is left over, or when the result would make
+no sense. The importer doesn't use it yet: the [book format](../docs/book-format.md) has no place for
+LaTeX. To get the formulas of a PDF, pass `onFormula` to `importPdf`. A formula with `isUnsure` may
+lack a part, so its LaTeX can be right for less than what is printed.
+
 Images in Markdown and HTML come from the text itself (`data:` addresses) or from files beside
 it, which the app gives through `readFile`. Nothing is fetched from the web.
+
+`bun run score-formulas <cases.json>` says how many formulas are proven. For each one, MathJax
+typesets the LaTeX again, and the result has to have the same signs in the same styles, heights, sizes
+and order as the page. What this proof can't notice is listed in
+[`judge.ts`](fidelity/src/formulas/judge.ts). `--write` makes the cases from a folder of PDFs.
 
 ### Known limits of PDF import
 
