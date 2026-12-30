@@ -325,6 +325,15 @@ test("private codes of a font with pictures stay unknown", () => {
   assert.equal(formulaToLatex({ ...page, signs: page.signs.map((s) => (s.text === "=" ? { ...s, text: "\uf03d", font: "Wingdings" } : s)) }), undefined);
 });
 
+test("a limit that starts right behind the index of an integral keeps its first letter", () => {
+  assert.equal(formulaToLatex(print("\\int_{i} \\sup_{x \\in K} W")), "\\int_{i} \\sup_{x \\in K} W");
+});
+
+test("a fraction that starts a row of cases is no index of the row above", () => {
+  const latex = "a = \\begin{cases} 1 & x > 0 \\\\ \\frac{1}{2} & x < 0 \\end{cases}";
+  assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 for (const latex of ["e^{- \\tfrac{x^{2}}{4 a}} + 1", "\\left( \\frac{a}{k} \\right)^{\\tfrac{1}{2}} x", "a_{\\tfrac{1}{2}} \\tfrac{1}{2} x", "e^{\\frac{1}{2} x} b"]) {
   test(`the halves of a fraction in an index can be as large as the index, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }

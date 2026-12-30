@@ -301,7 +301,8 @@ function withFractionsInIndices(nodes: readonly Node[]): Node[] {
     if (list.some(isOnItsLine)) continue;
     const before = list.filter((n) => n.box.x1 < fraction.box.x0 + 0.1);
     const letter = before.filter((n) => n.size > 0.85 * size && n.box.y0 < fraction.box.y1 && n.box.y1 > fraction.box.y0).at(-1);
-    const isNext = letter && fraction.box.x0 - Math.max(...before.map((n) => n.box.x1)) < 0.4 * size;
+    // Nothing is raised at an opening bracket. The fraction starts a row there.
+    const isNext = letter && !(isBracket(letter) && letter.side === "open") && fraction.box.x0 - Math.max(...before.map((n) => n.box.x1)) < 0.4 * size;
     if (isNext && Math.abs(letter.y - fraction.y) > 0.3 * size) list = list.map((n) => (n === fraction ? { ...n, y: n.y - 0.25 * size * (1 - INDEX_SIZE), size: INDEX_SIZE * size } : n));
   }
   return list;
@@ -381,7 +382,8 @@ const isIntegral = (n: Node): boolean => n.kind === "operator" && /int$/.test(n.
 
 /** Whether a small sign is a limit of another operator: of one in the same line, or beside an integral above or below. */
 function isAtOther(n: Node, other: Node, operator: Node): boolean {
-  if (middleX(n) > other.box.x0 && middleX(n) < other.box.x1 && Math.abs(middleY(other) - middleY(operator)) < 0.5) return true;
+  const isWithin = ({ box }: Node) => middleX(n) > box.x0 && middleX(n) < box.x1;
+  if (Math.abs(middleY(other) - middleY(operator)) < 0.5 && isWithin(other) !== isWithin(operator)) return isWithin(other);
   return isIntegral(other) && n.box.y0 < other.box.y1 && n.box.y1 > other.box.y0 && n.box.x0 > other.box.x0 && n.box.x0 < other.box.x1 + 0.3;
 }
 
