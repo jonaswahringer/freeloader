@@ -24,7 +24,7 @@ export function imageFinder(readFile: ReadFile = () => undefined): FindImage {
     return read.get(path);
   };
   return (base, reference, width) => {
-    const path = /^data:/i.test(reference) ? undefined : pathBeside(base, reference);
+    const path = pathBeside(base, reference);
     const picture = path === undefined ? fromDataAddress(reference) : beside(path);
     if (!picture || width === undefined || !isImageSize(width)) return picture;
     const wanted = width / TEXT_PIXELS;

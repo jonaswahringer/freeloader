@@ -32,8 +32,8 @@ bun run schema   # after a change to the book format
 `bun test --coverage` shows what the tests reach.
 
 Some tests make up books, pages and damaged files at random. They use fixed seeds, so every
-run is the same, and a failure names its seed. `DAMAGED_PDFS=200 bun test packages/pdf-mupdf`
-searches longer than usual. The relay's tests use a made-up `claude` and no network.
+run is the same, and a failure names its seed. `SEEDS=5000 bun test packages/core` and
+`DAMAGED_PDFS=200 bun test packages/pdf-mupdf` search longer than usual. The relay's tests use a made-up `claude` and no network.
 
 ### Where Bun runs, and where not
 
@@ -101,6 +101,7 @@ not a promise for every PDF. A 500-page textbook made with LaTeX, Sayama's
 *Introduction to the Modeling and Analysis of Complex Systems*, showed more faults.
 Those are fixed, with tests. Three other public PDFs were tried by eye. These gaps remain:
 
+- An empty line of code at a page break is lost, and a figure in the middle of a listing splits it.
 - A drawing without a caption isn't kept. Neither is one on another page than its caption.
 - Formulas can't be copied or searched as formulas: beside the picture there is only the
   text of its letters. Those inside a sentence lose fractions and roots.

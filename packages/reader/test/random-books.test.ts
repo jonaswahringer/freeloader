@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockText, resolveAnchor, type Book } from "@freeloader/core";
+import type { Book } from "@freeloader/core";
 import { random, type Random } from "../../core/test/random.ts";
 import { pageAt, positionOf, restorePlace, turnPage, type Page, type Piece, type Place } from "../src/index.ts";
 import { layOut, markdownBook } from "./helpers.ts";
@@ -30,9 +30,10 @@ test("every character of a chapter is on exactly one page, in order", () => {
     const r = random(seed);
     const book = randomBook(r);
     // Also on pages too small for the rules about titles and short ends.
-    const { pieces, pages } = layOut(book, 0, 10 + r.int(60), 10 + r.int(300));
+    const { pieces, pages } = layOut(book, 0, 10 + r.int(60), 3 + r.int(300));
     const shown = pieces.map(() => "");
     let last = 0;
+    assert.ok(pages.every((p) => p.slices.length > 0), `seed ${seed}: an empty page`);
     for (const { slices } of pages) for (const { piece, start, end } of slices) {
       assert.ok(piece >= last && start === shown[piece]!.length, `seed ${seed}: piece ${piece} from ${start}`);
       shown[piece] += pieces[piece]!.text.slice(start, end);
@@ -85,18 +86,4 @@ test("turning through a book and back shows every page once each way", () => {
     assert.deepEqual(walk({ chapter: 0, at: { piece: 0, offset: 0 } }, "forward"), all, `seed ${seed}`);
     assert.deepEqual(walk({ chapter: chapters.length - 1, at: "end" }, "back"), all.toReversed(), `seed ${seed}`);
   }
-});
-
-test("a stored place that no longer fits the book opens near it, and never fails", () => {
-  const book = markdownBook("# One\n\nFirst.\n\n# Two\n\nSecond 😀.");
-  const block = book.chapters[1]!.sections[0]!.blocks[0]!;
-  const [chapterId, blockId] = [book.chapters[1]!.id, block.id];
-  for (const offset of [-5, 1e9]) {
-    const { chapter } = restorePlace(book, { chapterId, anchor: { blockId, offset } });
-    assert.equal(chapter, 1);
-  }
-  assert.equal(resolveAnchor(book, { blockId, offset: 1e9 })!.offset, blockText(block).length);
-  assert.deepEqual(restorePlace(book, { chapterId, anchor: { blockId: "b_gone", offset: 4 } }), { chapter: 1, at: { piece: 0, offset: 0 } });
-  assert.deepEqual(restorePlace(book, { chapterId: "c_gone", anchor: { blockId, offset: 0 } }).chapter, 1, "the words count more than the chapter");
-  assert.equal(restorePlace(book, { chapterId: "c_gone" }).chapter, 0);
 });

@@ -50,10 +50,9 @@ export class Drawing {
   readonly #places = new Map<Mark, Matrix>();
   readonly #groups = new Map<SvgNode, SvgNode>();
   readonly #extents = new Map<string, Box | undefined>();
-
   readonly #outlines: Outlines;
 
-  constructor(svg: string, outlines = new Outlines()) {
+  constructor(svg: string, outlines: Outlines) {
     this.#outlines = outlines;
     this.#root = parseSvg(svg);
     this.#collectNames(this.#root);
@@ -63,15 +62,13 @@ export class Drawing {
   }
 
   /** The marks as a picture, all other ink left out. `unit` is the size of the text around it. */
-  cut(marks: Iterable<Mark>, unit: number): Picture {
+  cut(marks: ReadonlySet<Mark>, unit: number): Picture {
     const kept = new Set<SvgNode>();
-    let area: Box | undefined;
     for (const mark of marks) {
       // With the groups it is in.
       for (let node = this.#nodes.get(mark); node && !kept.has(node); node = this.#groups.get(node)) kept.add(node);
-      area = area ? union(area, mark.box) : mark.box;
     }
-    const { x0, y0, x1, y1 } = grow(area ?? { x0: 0, y0: 0, x1: 0, y1: 0 }, 1);
+    const { x0, y0, x1, y1 } = grow([...marks].map((m) => m.box).reduce(union), 1);
     const [width, height] = [x1 - x0, y1 - y0];
     const content = this.#root.children.flatMap((child) => this.#keep(child, kept));
     const used = this.#definitions(content);

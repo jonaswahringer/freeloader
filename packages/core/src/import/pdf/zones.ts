@@ -6,7 +6,8 @@ import type { Cell, Column, Metrics, Row } from "./layout.ts";
 export type Zone =
   | { type: "text" }
   | { type: "note" }
-  | { type: "figure" }
+  /** Words in a drawing. They are lost when the drawing isn't found. */
+  | { type: "figure"; lost?: true }
   | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
   /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
   | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
@@ -90,8 +91,10 @@ export function noteMarker(row: Row): string | undefined {
 }
 
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {
-  graphics.forEach((g, id) => {
-    if (g.kind !== "fill" || g.box.x1 - g.box.x0 < width * 0.6) return;
+  const panels = findPanels(graphics.map((g) => (g.kind === "fill" && g.box.x1 - g.box.x0 >= width * 0.6 ? g.box : undefined)));
+  graphics.forEach((g, i) => {
+    const id = panels[i];
+    if (id === undefined) return;
     const within = rows.map((r, i) => ({ r, i })).filter(({ r }) => inside(r, g.box));
     if (within.length === 0) return;
     if (within.some(({ r }) => r.mono) && within.every(({ r }) => r.mono || isLanguageTag(r))) {
@@ -100,6 +103,24 @@ function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width
       for (const { i } of within) claim(i, { type: "box", id });
     }
   });
+}
+
+/**
+ * The panel each shape is part of, named by its first shape. LaTeX paints the background
+ * of a listing in one strip per line, which touch and are equally wide.
+ */
+function findPanels(shapes: readonly (Box | undefined)[]): (number | undefined)[] {
+  const TOUCHING = 1;
+  const panels: (number | undefined)[] = shapes.map(() => undefined);
+  const lowest: { id: number; box: Box }[] = [];
+  const down = shapes.flatMap((box, id) => (box ? [{ id, box }] : [])).sort((a, b) => a.box.y0 - b.box.y0);
+  for (const { id, box } of down) {
+    const above = lowest.find((l) => Math.abs(l.box.y1 - box.y0) < TOUCHING && Math.abs(l.box.x0 - box.x0) < TOUCHING && Math.abs(l.box.x1 - box.x1) < TOUCHING);
+    if (above) above.box = box;
+    else lowest.push({ id, box });
+    panels[id] = above?.id ?? id;
+  }
+  return panels;
 }
 
 export function isLanguageTag(row: Row): boolean {
@@ -122,7 +143,8 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
 /**
  * A caption under a drawing, in the size of the text, and the words inside the
  * drawing. Text above the drawing stays, however short its last line is. The
- * drawing's white background isn't a panel.
+ * drawing's white background isn't a panel. A frame with nothing but text in it
+ * isn't a drawing, whatever its caption calls it.
  */
 function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
   const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6;
@@ -131,21 +153,44 @@ function markFigures({ rows, graphics, left, right }: Column, { bodySize, leadin
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
     if (!apart || caption.size < bodySize * 0.95 || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
-    const top = topOfDrawing(graphics, floor, caption.top, bodySize);
-    if (top === undefined) return;
-    for (let n = i - 1; n >= 0 && rows[n]!.baseline > floor && rows[n]!.baseline - rows[n]!.size * 0.3 > top - bodySize * 0.5; n--) claim(n, { type: "figure" });
-    const zone: Zone = { type: "caption", of: "figure" };
+    const shapes = shapesAbove(graphics, floor, caption.top, bodySize);
+    if (shapes.length === 0) return;
+    const top = Math.min(...shapes.map((g) => g.box.y0));
+    let first = i;
+    while (first > 0 && rows[first - 1]!.baseline > floor && rows[first - 1]!.baseline - rows[first - 1]!.size * 0.3 > top - bodySize * 0.5) first--;
+    const isText = isFrame(shapes.filter((g) => g.box.x1 > left && g.box.x0 < right)) && readsAsText(rows.slice(first, i));
+    if (!isText) for (let n = first; n < i; n++) claim(n, { type: "figure" });
+    // Under text, it is a caption like that of a listing.
+    const zone: Zone = { type: "caption", of: isText ? "listing" : "figure" };
     claim(i, zone);
     for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2; n++) claim(n, zone);
   });
 }
 
 /** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
-function topOfDrawing(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): number | undefined {
-  const above = graphics.map((g) => g.box).filter((b) => b.y0 > floor && b.y1 < caption + bodySize).sort((a, b) => b.y1 - a.y1);
-  let top: number | undefined;
-  for (const box of above) if (box.y1 > (top ?? caption) - bodySize * (top === undefined ? 4 : 1)) top = Math.min(top ?? box.y0, box.y0);
-  return top;
+function shapesAbove(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): PdfGraphic[] {
+  const above = graphics.filter(({ box }) => box.y0 > floor && box.y1 < caption + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
+  const shapes: PdfGraphic[] = [];
+  let top = caption - bodySize * 3;
+  for (const shape of above) if (shape.box.y1 > top - bodySize) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
+  return shapes;
+}
+
+/** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */
+function isFrame(shapes: readonly PdfGraphic[]): boolean {
+  const EDGE = 4;
+  const x0 = Math.min(...shapes.map((g) => g.box.x0)), x1 = Math.max(...shapes.map((g) => g.box.x1));
+  return shapes.length > 0 && shapes.every(({ kind, box }) => {
+    const [atLeft, atRight] = [box.x0 - x0 < EDGE, x1 - box.x1 < EDGE];
+    return kind !== "image" && ((atLeft && atRight) || ((atLeft || atRight) && box.x1 - box.x0 < EDGE));
+  });
+}
+
+/** Code, or lines of words that follow each other. The labels of a drawing are short, or stand here and there. */
+function readsAsText(rows: readonly Row[]): boolean {
+  if (rows.every((r) => r.mono || isLanguageTag(r))) return rows.some((r) => r.mono);
+  const ofWords = rows.filter((r) => (r.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 1).length;
+  return ofWords * 2 >= rows.length && rows.every((r, i) => i === 0 || r.baseline - rows[i - 1]!.baseline < r.size * 3);
 }
 
 function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
@@ -161,13 +206,17 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
       if (zones[next]?.type === "code" && rows[next]!.top - rows[next - 1]!.bottom < bodySize * 2) of = "listing";
     }
     if (!of) continue;
-    claim(i, { type: "caption", of });
-    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, { type: "caption", of });
+    // One object for all its rows, which tells it from a caption right below it.
+    const zone: Zone = { type: "caption", of };
+    claim(i, zone);
+    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
 }
 
 function continuesCaption(a: Row, b: Row): boolean {
-  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && captionType(b.text) === undefined;
+  // "The same as in" can go on with "Figure 2 but larger" on the next line.
+  const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
+  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
 }
 
 /** Rows between horizontal rules of equal length. `band` counts the rules above a row. */

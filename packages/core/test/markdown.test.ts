@@ -84,6 +84,8 @@ test("two lines across the page at the start are no metadata, and the text betwe
   assert.deepEqual(texts("---\n\nFirst words.\n\n---\n\nMore words.\n"), ["First words.", "More words."]);
   assert.deepEqual(texts("---\nFirst words.\n\n---\nMore words.\n"), ["First words.", "More words."]);
   assert.deepEqual(texts("---\n# made by a tool\ntitle: A\ntags:\n  - b\n---\nText."), ["Text."]);
+  assert.deepEqual(texts("---\nNote: read this first.\n\nA second paragraph.\n\n---\n\nThe rest.\n"), ["Note: read this first.", "A second paragraph.", "The rest."]);
+  assert.deepEqual(texts("---\ntitle: A\nog:title: B\nempty:\n# why\n- b\n\nlist: [\n]\n---\nText."), ["Text."]);
   assert.deepEqual(texts("---\n---\nText."), ["Text."]);
 });
 

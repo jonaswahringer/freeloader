@@ -375,12 +375,12 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
     const zone = zones[i]!;
     if (zone.type !== "caption" || zone.of !== "figure") continue;
     const first = i;
-    const isMore = (n: number) => { const z = zones[n]; return z?.type === "caption" && z.of === "figure" && rows[n]!.baseline - rows[n - 1]!.baseline < rows[n]!.size * 1.6; };
-    while (isMore(i + 1)) i++;
+    while (zones[i + 1] === zone) i++;
     const marks = figureAbove(rows[first]!, ink, column.right - column.left, bodySize);
     if (!marks) {
       const above = zones[first - 1]?.type;
       if (above !== "code" && above !== "table") missing++;
+      for (let n = first - 1; zones[n]?.type === "figure"; n--) zones[n] = { type: "figure", lost: true };
       continue;
     }
     ink.take(marks);

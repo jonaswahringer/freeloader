@@ -12,6 +12,8 @@ export interface Entry {
   depth?: number;
   /** Table rows: the text of each cell. */
   cells?: TextLine[][];
+  /** Lines of code: where the line starts, from the column's left edge, and how wide a character is. */
+  printed?: { x: number; advance: number };
 }
 
 /**

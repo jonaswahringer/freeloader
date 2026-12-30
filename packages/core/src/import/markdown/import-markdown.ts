@@ -7,7 +7,7 @@ import { firstTitle, outlineBook, outlineChapter, type Token } from "../text/out
 import { anchorKey, decodeText, fileName, stem, type SourceFile } from "../text/source.ts";
 import { IMPORTER_VERSION } from "../version.ts";
 import { markdownTokens } from "./blocks.ts";
-import { chapterFiles } from "./order.ts";
+import { chapterFiles, isMarkdownFile } from "./order.ts";
 
 export interface MarkdownOptions {
   /** File or folder name: the title of last resort, and kept in the book as its source. */
@@ -55,7 +55,7 @@ export function importMarkdownFolder(files: readonly SourceFile[], options: Mark
   return finishBook({
     title: readme?.title ?? (readme && firstTitle(readme.tokens)) ?? options.name ?? chapters[0]!.title,
     author: readme?.author ?? documents.find((d) => d.author)?.author,
-    source: { format: "markdown", name: options.name, contentHash: contentHash(files.filter((f) => /\.(md|markdown|mdown|mkdn|ya?ml)$/i.test(f.path))) },
+    source: { format: "markdown", name: options.name, contentHash: contentHash(files.filter((f) => isMarkdownFile(f.path) || /\.ya?ml$/i.test(f.path))) },
     importer: { name: "markdown", version: IMPORTER_VERSION },
     chapters,
     diagnostics,
@@ -67,10 +67,10 @@ function requireText(chapters: readonly DraftChapter[], message: string): void {
 }
 
 /**
- * YAML between two lines of dashes. It opens with a name or a comment; anything else
- * is text between two lines drawn across the page.
+ * YAML between two lines of dashes. It opens with a name or a comment, and every line at
+ * the margin looks like YAML; anything else is text between two lines drawn across the page.
  */
-const FRONT_MATTER = /^---[ \t]*\n((?:[ \t]*\n)*(?:#|["']?[\w-]+["']?[ \t]*:(?:\s)).*?\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/s;
+const FRONT_MATTER = /^---[ \t]*\n((?:[ \t]*\n)*(?=#|["']?[\w-]+["']?[ \t]*:\s)(?:(?=[\s#\-\]}]|[^\n]*:\s)[^\n]*\n)*?)?(?:---|\.\.\.)[ \t]*(?:\n|$)/;
 
 function read(file: SourceFile, findImage: FindImage): Document {
   const text = decodeText(file);

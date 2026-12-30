@@ -4,7 +4,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import type { DraftBlock, DraftItem } from "../../format/draft.ts";
 import { collapseWhitespace, concat, EMPTY, mark, plain, slice, type RichText } from "../../format/rich-text.ts";
-import { splitCaptionLabel } from "../caption.ts";
+import { captionBlock } from "../caption.ts";
 import { fragmentTokens, imageBlock, linkMark, markInside } from "../html/blocks.ts";
 import { isIcon, type FindImage } from "../image/find-image.ts";
 import type { Token } from "../text/outline.ts";
@@ -53,22 +53,24 @@ class Reader {
         for (const block of this.#block(node)) tokens.push({ type: "block", block });
       }
       for (const block of this.#takeImages()) tokens.push({ type: "block", block });
-      const notes = this.#notesFrom(before);
-      if (notes) tokens.push({ type: "block", block: notes });
+      for (const block of this.#notesFrom(before)) tokens.push({ type: "block", block });
     }
     return tokens;
   }
 
-  /** The notes cited since `before`, as one block that follows their citation. */
-  #notesFrom(before: number): DraftBlock | undefined {
+  /** The notes cited since `before`, as one block that follows their citation, and then the images in them. */
+  #notesFrom(before: number): DraftBlock[] {
     const items: DraftItem[] = [];
+    const images: DraftBlock[] = [];
     // Reading a note can cite another one, so the list may grow while it is read.
     for (let i = before; i < this.#cited.length; i++) {
       const definition = this.#footnotes.get(this.#cited[i]!)!;
-      const lines = definition.children.flatMap((child) => this.#block(child)).flatMap((b) => b.items);
+      const blocks = definition.children.flatMap((child) => this.#block(child));
+      images.push(...blocks.filter((b) => b.picture));
+      const lines = blocks.filter((b) => !b.picture).flatMap((b) => b.items);
       lines.forEach((line, n) => items.push({ content: line.content, ...(n === 0 ? { marker: String(i + 1) } : {}) }));
     }
-    return items.length > 0 ? { kind: "footnote", items } : undefined;
+    return [...(items.length > 0 ? [{ kind: "footnote" as const, items }] : []), ...images];
   }
 
   #block(node: RootContent): DraftBlock[] {
@@ -93,8 +95,7 @@ class Reader {
     if (!content.text) return images;
     const visible = node.children.filter((c) => !(c.type === "text" && !c.value.trim()));
     if (visible.length > 0 && visible.every((c) => c.type === "image" || c.type === "imageReference")) {
-      const caption = splitCaptionLabel(content);
-      return [{ kind: "caption", label: caption.label, items: [{ content: caption.content }] }, ...images];
+      return [captionBlock(content), ...images];
     }
     return [{ kind: "paragraph", items: [{ content }] }, ...images];
   }

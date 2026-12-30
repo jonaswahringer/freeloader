@@ -1,5 +1,6 @@
 import type { Picture } from "../../format/schema.ts";
 import { splitCell, type Cell, type Column, type Metrics, type Row } from "./layout.ts";
+import { codeEntry } from "./code.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
@@ -8,6 +9,8 @@ export interface ColumnContent {
   elements: Element[];
   notes: Element[];
   figureLabels: number;
+  /** Lines in figures whose drawing was not found. */
+  lostLabels: number;
   ornaments: number;
 }
 
@@ -28,7 +31,7 @@ class Reader {
   readonly #column: Column;
   readonly #m: Metrics;
   readonly #zones: readonly Zone[];
-  readonly #out: ColumnContent = { elements: [], notes: [], figureLabels: 0, ornaments: 0 };
+  readonly #out: ColumnContent = { elements: [], notes: [], figureLabels: 0, lostLabels: 0, ornaments: 0 };
   #at = 0;
 
   constructor(column: Column, zones: readonly Zone[], metrics: Metrics) {
@@ -65,9 +68,9 @@ class Reader {
     const same = (z: Zone) => z.type === zone.type && "id" in z && "id" in zone && z.id === zone.id;
     switch (zone.type) {
       case "note": this.#at++; return;
-      case "figure": this.#at++; this.#out.figureLabels++; return;
+      case "figure": this.#at++; this.#out[zone.lost ? "lostLabels" : "figureLabels"]++; return;
       case "caption": {
-        const rows = this.#take((_, z, last) => z === zone || (z.type === "caption" && last !== undefined && z.of === zone.of && this.#isNear(last, this.#row()!)));
+        const rows = this.#take((_, z) => z === zone);
         this.#push("caption", rows, [{ lines: rows.map(linesOf) }], { picture: zone.picture });
         return;
       }
@@ -115,14 +118,13 @@ class Reader {
     const tag = rows[0] && isLanguageTag(rows[0]) ? rows[0] : undefined;
     const body = rows.filter((r) => r.mono);
     if (body.length === 0) return;
-    const left = Math.min(...body.map((r) => r.x0));
     const step = Math.min(...body.slice(1).map((r, i) => r.baseline - body[i]!.baseline).filter((d) => d > 1), body[0]!.size * 2);
     const entries: Entry[] = [];
     body.forEach((row, i) => {
       const above = body[i - 1];
       const blank = above ? Math.round((row.baseline - above.baseline) / step) - 1 : 0;
       for (let n = 0; n < blank; n++) entries.push({ lines: [] });
-      entries.push({ lines: [[{ ...row.cells[0]!.pieces[0]!, text: codeText(row, left) }]] });
+      entries.push(codeEntry(row, this.#column.left));
     });
     this.#push("code", body, entries, { language: tag?.text.trim().toLowerCase() });
   }
@@ -383,20 +385,6 @@ function dropPrefix(line: TextLine, count: number): TextLine {
     left -= n;
   }
   return trimPieces(out);
-}
-
-/** Further to the right than any code; only letters of a broken size lead there. */
-const MAX_CODE_COLUMN = 400;
-
-/** The line as typed, with an indent that is only drawn turned back into spaces. */
-function codeText(row: Row, left: number): string {
-  const [first, ...rest] = row.cells;
-  const text = first!.text.trimEnd();
-  const advance = text.length > 0 ? (first!.box.x1 - first!.box.x0) / text.length : row.size * 0.6;
-  const column = (cell: Cell) => Math.min(MAX_CODE_COLUMN, Math.max(0, Math.round((cell.box.x0 - left) / advance) || 0));
-  let out = " ".repeat(column(first!)) + text;
-  for (const cell of rest) out = out.padEnd(column(cell)) + cell.text.trimEnd();
-  return out;
 }
 
 interface Extent { x0: number; x1: number }

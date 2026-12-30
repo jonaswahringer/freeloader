@@ -1,25 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockText, importPdf, type PdfDocument, type PdfEngine, type PdfGraphic, type PdfLine, type PdfPage } from "../src/index.ts";
-import { blocksOf, spansOf, valid } from "./helpers.ts";
+import { blocksOf, line, PAGE, spansOf, valid } from "./helpers.ts";
 
 /**
  * Pages made by hand, through an engine that is not MuPDF. They pin the known
  * defects one by one, and show that the core needs nothing but the port.
  */
-interface Style { size?: number; bold?: boolean; italic?: boolean; mono?: boolean; x?: number }
-const WIDTH = 400, LEFT = 50, RIGHT = 350;
-
-function line(text: string, y: number, style: Style = {}): PdfLine {
-  const { size = 10, bold = false, italic = false, mono = false, x = LEFT } = style;
-  const starts = Array.from({ length: text.length }, (_, i) => x + i * size * 0.5);
-  const x1 = x + text.length * size * 0.5;
-  return { box: { x0: x, x1, y0: y - size, y1: y + size * 0.3 }, runs: [{ text, starts, x0: x, x1, baseline: y, size, bold, italic, mono }] };
-}
-
 /** Lines of prose, all but the last as long as the column. */
-const full = (text: string) => text.padEnd((RIGHT - LEFT) / 5, "x");
-const page = (lines: PdfLine[], graphics: PdfGraphic[] = []): PdfPage => ({ width: WIDTH, height: 600, lines, graphics });
+const full = (text: string) => text.padEnd((PAGE.right - PAGE.left) / 5, "x");
+const page = (lines: PdfLine[], graphics: PdfGraphic[] = []): PdfPage => ({ width: PAGE.width, height: PAGE.height, lines, graphics });
 
 function engine(pages: PdfPage[], about: Partial<PdfDocument> = {}): PdfEngine {
   return { open: async () => ({ pageCount: pages.length, page: async (i) => pages[i]!, drawing: async () => "<svg/>", close: () => {}, ...about }) };
@@ -64,7 +54,7 @@ test("P-09: a hyphen at a line end is judged by the words of the book itself", a
 test("a paragraph goes on over a page break, past the note it cites", async () => {
   const cite = line(full("A claim that needs support").slice(0, 58), 500);
   const raised = { ...line("1", 497, { size: 6, x: 340 }).runs[0]! };
-  const rule: PdfGraphic = { kind: "stroke", box: { x0: LEFT, x1: 120, y0: 520, y1: 521 } };
+  const rule: PdfGraphic = { kind: "stroke", box: { x0: PAGE.left, x1: 120, y0: 520, y1: 521 } };
   const note: PdfLine = { ...line("The support.", 535, { size: 7, x: 58 }), runs: [line("1", 533, { size: 5 }).runs[0]!, line("The support.", 535, { size: 7, x: 58 }).runs[0]!] };
   const pages = [
     page([line(full("Many words of text come first here "), 486), { ...cite, runs: [cite.runs[0]!, raised] }, note], [rule]),
@@ -78,7 +68,7 @@ test("a paragraph goes on over a page break, past the note it cites", async () =
 });
 
 test("a scanned PDF is refused, and a book without headings is one chapter", async () => {
-  const scan = page([], [{ kind: "image", box: { x0: 0, y0: 0, x1: WIDTH, y1: 600 } }]);
+  const scan = page([], [{ kind: "image", box: { x0: 0, y0: 0, x1: PAGE.width, y1: 600 } }]);
   await assert.rejects(read([scan, scan]), { name: "ImportError", code: "no-text" });
   const book = await read([page([line("Only text, and enough of it.", 100)])], { title: "Named", author: "Someone" });
   assert.deepEqual([book.title, book.author, book.chapters.map((c) => c.role)], ["Named", "Someone", ["body"]]);
@@ -103,6 +93,44 @@ test("a running head that changes with every section goes, by the page number be
   const texts = blocksOf(book).map(blockText).join("\n");
   assert.ok(!/ON MATTER/.test(texts) && !/^\d+$/m.test(texts), texts);
   assert.ok(book.chapters.some((c) => c.title === "Chapter 4"));
+});
+
+/** Pages that open and end with the given lines, and hold prose in between. */
+const pagesWith = (count: number, extra: (n: number) => { top?: PdfLine[]; bottom?: PdfLine[] }) => Array.from({ length: count }, (_, i) => {
+  const { top = [], bottom = [] } = extra(i + 1);
+  return page([...top, line(full(`Opening words of page ${"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i % 26]} `), 120), line("which end here.", 134), ...bottom]);
+});
+
+test("footnotes that count along with the pages stay, and the page numbers go", async () => {
+  const words = ["As the letters say.", "Told by a neighbour.", "The count is uncertain.", "Nobody else saw it.", "Lost since."];
+  const note = (n: number): PdfLine => ({ ...line(words[n - 1]!, 560, { size: 7, x: 56 }), runs: [line(String(n), 557, { size: 5 }).runs[0]!, line(` ${words[n - 1]}`, 560, { size: 7, x: 53 }).runs[0]!] });
+  for (const numbered of [true, false]) {
+    const pages = pagesWith(40, (n) => ({
+      top: numbered ? [line(String(n), 30, { x: n % 2 ? 340 : PAGE.left })] : [],
+      bottom: n >= 10 && n < 15 ? [note(n - 9)] : [],
+    }));
+    const blocks = blocksOf(await read(pages));
+    assert.deepEqual(blocks.filter((b) => b.kind === "footnote").map((b) => b.items[0]!.text), words);
+    assert.ok(!blocks.some((b) => /^\d+$/.test(blockText(b))));
+  }
+});
+
+test("numbered headings at the top of the pages stay, whether the pages are numbered or not", async () => {
+  const titles = ["Introduction", "Methods", "Results", "Discussion", "Outlook"];
+  const heading = (n: number) => line(`${n} ${titles[n - 1]}`, 60, { bold: true });
+  for (const number of [[], [line("#", 570, { x: 200 })]]) {
+    const pages = pagesWith(5, (n) => ({ top: [heading(n)], bottom: number.map(() => line(String(n), 570, { x: 200 })) }));
+    const book = await read(pages);
+    const texts = [...book.chapters.flatMap((c) => [c.title, ...c.sections.map((s) => s.title)]), ...blocksOf(book).map(blockText)];
+    for (const title of titles) assert.ok(texts.some((t) => t?.includes(title)), `${title} is missing`);
+    assert.ok(!texts.some((t) => /^\d+$/.test(t ?? "")));
+  }
+});
+
+test("a running head that is on one page only goes when it stands where the others do", async () => {
+  const heads = ["ON RIVERS", "ON RIVERS", "ON LAKES", "ON SEAS", "ON SEAS", "ON SEAS"];
+  const pages = pagesWith(6, (n) => ({ top: [line(`${n + 20} ${heads[n - 1]}`, 66)] }));
+  assert.ok(!/ON (?:RIVERS|LAKES|SEAS)/.test(blocksOf(await read(pages)).map(blockText).join("\n")));
 });
 
 test("a label and a title in the same size are one chapter", async () => {
@@ -161,6 +189,37 @@ test("a caption in the size of the text is one, and the words in the drawing abo
   ]);
 });
 
+test("code and text in a frame stay text when their caption calls them a figure", async () => {
+  const inFrame = async (lines: PdfLine[], graphics: PdfGraphic[]) => {
+    const blocks = blocksOf(await read([page([
+      line(full("Some words of prose before it "), 86), line("and their end.", 100), ...lines,
+      line("Figure 1.2: What it looks like.", 220, { x: 100 }), line(full("The text goes on "), 260), line("after it.", 274),
+    ], graphics)]));
+    assert.deepEqual([blocks.at(-2)!.kind, blocks.at(-2)!.label, blockText(blocks.at(-2)!)], ["caption", "Figure 1.2", "What it looks like."]);
+    return blocks.slice(1, -2).map((b) => [b.kind, blockText(b)]);
+  };
+  const box = { x0: PAGE.left, x1: PAGE.right, y0: 130, y1: 200 };
+  const code = [line("while busy():", 150, { mono: true, x: 60 }), line("wait()", 162, { mono: true, x: 80 }), line("rest()", 186, { mono: true, x: 60 })];
+  const prose = [line("Take what you need and", 150, { x: 80 }), line("leave the rest here.", 164, { x: 80 })];
+  const edges = [{ ...box, y1: 131 }, { ...box, y0: 199 }, { ...box, x1: 51 }, { ...box, x0: 349 }];
+  const strips = Array.from({ length: 5 }, (_, i) => ({ ...box, y0: 130 + i * 14, y1: 144 + i * 14 }));
+  const fill = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "fill", box: b });
+  const stroke = (b: PdfGraphic["box"]): PdfGraphic => ({ kind: "stroke", box: b });
+
+  assert.deepEqual(await inFrame(code, [fill(box)]), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.deepEqual(await inFrame(code, edges.map(fill)), [["code", "while busy():\n    wait()\n\nrest()"]]);
+  assert.match((await inFrame(code, strips.map(fill))).flat().join("\n"), /while busy\(\):[^]*wait\(\)[^]*rest\(\)/);
+  assert.deepEqual(await inFrame(prose, [fill(box)]), [["box", "Take what you need and leave the rest here."]]);
+  assert.match((await inFrame(prose, [stroke(box)])).flat().join("\n"), /Take what you need and[^]*leave the rest here\./);
+  assert.match((await inFrame(prose.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 7 })) })), [stroke(box)])).flat().join("\n"), /Take what you need/);
+
+  // Single letters and numbers are labels, and so are words with anything else drawn beside them.
+  assert.deepEqual(await inFrame([line("x", 150, { x: 80 }), line("5", 164, { x: 120 })], [fill(box), stroke(box)]), []);
+  assert.deepEqual(await inFrame(prose, [fill(box), stroke({ x0: 90, x1: 200, y0: 170, y1: 190 })]), []);
+  assert.deepEqual(await inFrame(code, [fill(box), { kind: "image", box: { x0: 150, x1: 300, y0: 140, y1: 190 } }]), []);
+  assert.deepEqual(await inFrame(code, [{ kind: "image", box }]), []);
+});
+
 test("chapters without dots belong to the contents too", async () => {
   const entry = (title: string, y: number, number: string) => [line(title, y, { bold: !title.includes("."), x: 60 }), line(number, y, { x: 340 })];
   const dots = " . . . . . . . . . .";
@@ -174,4 +233,41 @@ test("code letters without any width don't push the next ones out without end", 
   const code = (text: string, y: number, x: number, x1: number): PdfLine => ({ ...line(text, y, { mono: true, x }), box: { x0: x, x1, y0: y - 10, y1: y + 3 }, runs: [{ ...line(text, y, { mono: true, x }).runs[0]!, x1, starts: Array.from(text, () => x) }] });
   const book = await read([page([line("Some words of prose before the code.", 100), code("if (a) {", 130, 50, 90), code("b", 142, 90, 90), code("}", 154, 50, 55)])]);
   assert.ok(blocksOf(book).every((b) => blockText(b).length < 2000));
+});
+
+/** The background of a listing as LaTeX paints it: a strip for each line, which touch. */
+const strips = (from: number, count: number): PdfGraphic[] =>
+  Array.from({ length: count }, (_, i) => ({ kind: "fill", box: { x0: PAGE.left, x1: PAGE.right, y0: from + i * 12, y1: from + (i + 1) * 12 } }));
+/** On line `n` of such a background, `indent` points from its edge. */
+const code = (text: string, from: number, n: number, indent = 0) => line(text, from + n * 12 + 9, { mono: true, x: PAGE.left + indent });
+
+test("a listing with a background painted line by line is one listing, with its indents and empty lines", async () => {
+  // Indents are set tighter than letters: 4 spaces take 18 points, and 4 letters 20.
+  const pages = [page([
+    line("Some words before the code.", 80),
+    code("def greet(names):", 100, 0), code("for name in names:", 100, 1, 18), code("if name:", 100, 2, 36), code("print(name)", 100, 3, 54), code("greet([])", 100, 5),
+    code("stop()", 200, 0),
+    line("Some words after it.", 240),
+  ], [...strips(100, 6), ...strips(200, 1)])];
+  assert.deepEqual(blocksOf(await read(pages)).map((b) => [b.kind, blockText(b)]), [
+    ["paragraph", "Some words before the code."],
+    ["code", "def greet(names):\n    for name in names:\n        if name:\n            print(name)\n\ngreet([])"],
+    ["code", "stop()"],
+    ["paragraph", "Some words after it."],
+  ]);
+});
+
+test("a listing that goes on over a page break keeps its indents, whichever part has the leftmost line", async () => {
+  const listing = async (above: PdfLine[], below: PdfLine[]) => {
+    const pages = [page([line("Some words before the code.", 80), ...above], strips(500, 2)), page([...below, line("Some words after it.", 240)], strips(50, 2))];
+    return blocksOf(await read(pages)).filter((b) => b.kind === "code").map(blockText);
+  };
+  assert.deepEqual(
+    await listing([code("while busy():", 500, 0), code("if late():", 500, 1, 20)], [code("hurry()", 50, 0, 40), code("wait()", 50, 1, 20)]),
+    ["while busy():\n    if late():\n        hurry()\n    wait()"],
+  );
+  assert.deepEqual(
+    await listing([code("hurry()", 500, 0, 40), code("wait()", 500, 1, 20)], [code("rest()", 50, 0), code("sleep()", 50, 1)]),
+    ["        hurry()\n    wait()\nrest()\nsleep()"],
+  );
 });

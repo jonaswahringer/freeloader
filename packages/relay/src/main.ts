@@ -19,7 +19,6 @@ console.log(`Relay listening on http://${HOST}:${relay.port}`);
 
 // Claude runs in process groups of its own, so it would outlive a relay that just ends: also
 // when the terminal is closed (SIGHUP), or when the signal comes again while the relay is closing.
-let closing: Promise<void> | undefined;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  process.on(signal, () => { closing ??= relay.close().then(() => process.exit(0)); });
+  process.on(signal, () => void relay.close().then(() => process.exit(0)));
 }

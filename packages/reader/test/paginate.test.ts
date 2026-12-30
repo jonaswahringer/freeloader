@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterPieces, paginate, type MeasuredPiece, type Piece } from "../src/index.ts";
+import { chapterPieces, paginate, rowOnPage, type MeasuredPiece, type Piece } from "../src/index.ts";
 import { layOut, markdownBook, words } from "./helpers.ts";
 
 const piece = (over: Partial<Piece> = {}): Piece => ({
@@ -12,17 +12,6 @@ const lines = (count: number, spaceBefore = 0): MeasuredPiece => ({
 /** Pages as "piece:firstLine-lastLine". */
 const shape = (pieces: Piece[], measured: MeasuredPiece[], height: number) =>
   paginate(pieces, measured, height).map((p) => p.slices.map((s) => `${s.piece}:${s.start / 10 + 1}-${s.end / 10}`).join(" "));
-
-test("every character is on exactly one page, in order, at any size", () => {
-  const book = markdownBook(`# One\n\n${words(300)}\n\n## Part\n\n- ${words(40)}\n- ${words(3)}\n\n${words(500)}`);
-  for (const [columns, height] of [[20, 95], [33, 200], [60, 41], [15, 10], [15, 3]] as const) {
-    const { pieces, pages } = layOut(book, 0, columns, height);
-    const seen = pieces.map(() => "");
-    for (const slice of pages.flatMap((p) => p.slices)) seen[slice.piece] += pieces[slice.piece]!.text.slice(slice.start, slice.end);
-    assert.deepEqual(seen, pieces.map((p) => p.text));
-    assert.ok(pages.every((p) => p.slices.length > 0));
-  }
-});
 
 test("no page is higher than the screen", () => {
   const { pieces, pages } = layOut(markdownBook(`# One\n\n${words(90)}\n\n${words(70)}\n\n${words(110)}`), 0, 20, 95);
@@ -66,4 +55,23 @@ test("tables keep their columns if the words fit, others get one cell per line w
   const [wide] = table(6, "Structures");
   assert.equal(wide!.cells, undefined);
   assert.equal(wide!.text, Array(6).fill("Structures").join("\n"));
+});
+
+test("the more columns a table has, the less text a cell may hold", () => {
+  const cells = (columns: number, length: number) => {
+    const row = `|${`${"abc ".repeat(length / 4).slice(0, length - 1)}d|`.repeat(columns)}`;
+    return chapterPieces(markdownBook(`# T\n\n${row}\n|${"-|".repeat(columns)}`).chapters[0]!)[1]!.cells?.length;
+  };
+  assert.equal(cells(4, 120), 4);
+  assert.equal(cells(4, 124), undefined);
+  assert.equal(cells(5, 96), 5);
+  assert.equal(cells(5, 592), undefined);
+});
+
+test("a row higher than the page loses its columns, but no text and no offset", () => {
+  const row = piece({ role: "table", text: "one\ttwo", cells: [{ start: 0, end: 3 }, { start: 4, end: 7 }] });
+  assert.equal(rowOnPage(row, 100, 100), row);
+  const split = rowOnPage(row, 101, 100);
+  assert.equal(split.cells, undefined);
+  assert.equal(split.text, "one\ntwo");
 });

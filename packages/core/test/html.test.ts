@@ -87,3 +87,13 @@ test("cells of a table inside a table stay apart", () => {
   const [table] = blocksOf(valid(importHtml([file("a.html", "<table><tr><td>a</td><td><table><tr><td>b</td><td>c</td></tr><tr><td>d</td></tr></table></td></tr></table>")])));
   assert.equal(blockText(table!), "a\tb c d");
 });
+
+test("a list entry with thousands of styled words is read as fast as a paragraph", { timeout: 3000 }, () => {
+  const [list] = blocksOf(read(`<ul><li>${"<b>one</b> two <i>three</i> ".repeat(5000)}</li></ul>`));
+  assert.equal(list!.items[0]!.spans!.length, 10_000);
+});
+
+test("an empty list entry doesn't give its number to the text after it", () => {
+  const [list] = blocksOf(read("<ol><li></li>loose<li>two</li></ol>"));
+  assert.deepEqual(list!.items.map((i) => [i.marker, i.text]), [[undefined, "loose"], ["2.", "two"]]);
+});

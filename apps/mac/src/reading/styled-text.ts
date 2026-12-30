@@ -111,12 +111,7 @@ function tightSpace({ role }: Piece): number {
 }
 
 function runsOf(piece: Piece, base: StyledRun): StyledRun[] {
-  let offset = 0;
-  const runs = segments(piece, 0, piece.text.length).map((segment) => {
-    const run = { ...styledRun(segment, base), ...linkAt(piece, offset) };
-    offset += segment.text.length;
-    return run;
-  });
+  const runs = segments(piece, 0, piece.text.length).map((segment) => styledRun(segment, base));
   // An empty line still takes up its height.
   return runs.length > 0 ? runs : [base];
 }
@@ -124,12 +119,7 @@ function runsOf(piece: Piece, base: StyledRun): StyledRun[] {
 /** A book can come from anyone, and other addresses open files and apps on this Mac. */
 const OPENS_SAFELY = /^(?:https?|mailto):/i;
 
-function linkAt(piece: Piece, offset: number): { link?: string } {
-  const span = piece.spans.find((s) => s.type === "link" && s.start <= offset && s.end > offset);
-  return span?.type === "link" && span.href !== undefined && OPENS_SAFELY.test(span.href) ? { link: span.href } : {};
-}
-
-function styledRun({ text, styles }: Segment, base: StyledRun): StyledRun {
+function styledRun({ text, styles, href }: Segment, base: StyledRun): StyledRun {
   const has = (style: Segment["styles"][number]) => styles.includes(style);
   const small = has("superscript") || has("subscript");
   // An italic word in an italic caption stands upright.
@@ -141,6 +131,7 @@ function styledRun({ text, styles }: Segment, base: StyledRun): StyledRun {
     ...(has("strong") && { bold: true as const }),
     ...(has("code") && { font: "mono" as const, size: round(base.size * 0.88) }),
     ...(small && { size: round(base.size * 0.7), raised: round(base.size * (has("superscript") ? 0.33 : -0.15)) }),
+    ...(href !== undefined && OPENS_SAFELY.test(href) && { link: href }),
   };
 }
 

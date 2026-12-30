@@ -1,4 +1,4 @@
-import { firstPlace, pageAt, positionOf, restorePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
+import { CHAPTER_START, pageAt, positionOf, restorePlace, settlePlace, tapAction, turnPage, type Direction, type Place } from "@freeloader/reader";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
 import { usePageKeys } from "../../modules/page-keys/index.ts";
@@ -16,14 +16,17 @@ interface Props extends LibraryBook {
 }
 
 export function ReaderScreen({ book, pictures, library, onClose }: Props) {
-  const [place, setPlace] = useState<Place>(() => {
-    const saved = library.position(book.id);
-    return saved ? restorePlace(book, saved) : firstPlace(book);
-  });
+  const [place, setPlace] = useState<Place>(() => restorePlace(book, library.position(book.id)));
   const [textSize, setTextSize] = useState(() => library.textSize ?? DEFAULT_TEXT_SIZE);
   const [area, setArea] = useState<PageArea | null>(null);
   const [panel, setPanel] = useState<"none" | "menu" | "contents">("none");
   const { layout, measurer } = useChapterLayout({ book, pictures }, place.chapter, textSize, area);
+
+  // Before the first drawing, so that no other text size or rotation can move the place.
+  if (layout) {
+    const settled = settlePlace(place, layout.pages);
+    if (settled !== place) setPlace(settled);
+  }
 
   // Until a new layout is ready the old page stays, rather than flashing an empty one.
   const shown = useRef<{ layout: ChapterLayout; place: Place } | null>(null);
@@ -60,7 +63,7 @@ export function ReaderScreen({ book, pictures, library, onClose }: Props) {
         current={place.chapter}
         onClose={() => setPanel("none")}
         onPick={(chapter) => {
-          setPlace({ chapter, at: { piece: 0, offset: 0 } });
+          setPlace({ chapter, at: CHAPTER_START });
           setPanel("none");
         }}
       />

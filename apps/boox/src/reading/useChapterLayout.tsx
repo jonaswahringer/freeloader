@@ -4,11 +4,15 @@ import type { LibraryBook } from "../library/library.ts";
 import type { StoredPictures } from "../library/picture-store.ts";
 import { ChapterMeasurer } from "./ChapterMeasurer.tsx";
 
-export interface ChapterLayout {
-  chapter: number;
+/** What decides how large everything on a page is. */
+export interface PageSetting {
   textSize: number;
   area: PageArea;
   pictures: StoredPictures;
+}
+
+export interface ChapterLayout {
+  setting: PageSetting;
   pieces: readonly Piece[];
   pages: readonly Page[];
 }
@@ -27,8 +31,9 @@ export function useChapterLayout({ book, pictures }: LibraryBook, chapter: numbe
   const [done, setDone] = useState<ReadonlyMap<string, ChapterLayout>>(new Map());
   if (!area) return { layout: null, measurer: null };
 
-  const settings = `${textSize}/${area.width}x${area.height}`;
-  const keyOf = (index: number) => `${settings}/${index}`;
+  const setting: PageSetting = { textSize, area, pictures };
+  const settingKey = `${textSize}/${area.width}x${area.height}`;
+  const keyOf = (index: number) => `${settingKey}/${index}`;
   const wanted = [chapter, chapter + 1, chapter - 1].find((i) => book.chapters[i] && !done.has(keyOf(i)));
 
   let measurer: ReactElement | null = null;
@@ -38,12 +43,10 @@ export function useChapterLayout({ book, pictures }: LibraryBook, chapter: numbe
       <ChapterMeasurer
         key={keyOf(wanted)}
         pieces={pieces}
-        textSize={textSize}
-        area={area}
-        pictures={pictures}
-        onMeasured={(measured) => {
-          const layout = { chapter: wanted, textSize, area, pictures, pieces, pages: paginate(pieces, measured, area.height) };
-          setDone((old) => new Map([...old].filter(([key]) => key.startsWith(`${settings}/`))).set(keyOf(wanted), layout));
+        setting={setting}
+        onMeasured={(measured, setPieces) => {
+          const layout = { setting, pieces: setPieces, pages: paginate(setPieces, measured, area.height) };
+          setDone((old) => new Map([...old].filter(([key]) => key.startsWith(`${settingKey}/`))).set(keyOf(wanted), layout));
         }}
       />
     );

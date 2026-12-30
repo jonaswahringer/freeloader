@@ -17,7 +17,7 @@ export function StartScreen({ windowId, document }: Props) {
     if (document.status === "empty") void macShell.setDocument(windowId, null, "Freeloader Test");
   }, [windowId, document.status]);
   // The commands are listed but greyed out.
-  const commands = useMemo(() => commandsFor({ book: null, textSize: { ...TEXT_SIZES, value: TEXT_SIZES.standard }, sidebar: true, reactText: false }), []);
+  const commands = useMemo(() => commandsFor({ book: null, textSize: { ...TEXT_SIZES, value: TEXT_SIZES.standard }, sidebar: true }), []);
   useMenuCommands(windowId, commands, () => {});
 
   if (document.status === "opening") return <View style={styles.center}><Text style={styles.hint}>Opening {document.name}…</Text></View>;

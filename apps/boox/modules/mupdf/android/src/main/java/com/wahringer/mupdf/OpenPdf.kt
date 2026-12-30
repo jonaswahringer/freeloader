@@ -76,17 +76,20 @@ class OpenPdf private constructor(
       val copy = File.createTempFile("import", ".pdf", context.cacheDir)
       try {
         val sha256 = copyAndHash(context, uri, copy)
-        val document = try {
-          Document.openDocument(copy.path)
+        var document: Document? = null
+        // A damaged file can open and fail only when its pages are counted.
+        val problem = try {
+          document = Document.openDocument(copy.path)
+          when {
+            document.needsPassword() -> "password"
+            document.countPages() == 0 -> "unreadable"
+            else -> null
+          }
         } catch (_: RuntimeException) {
-          return failed(copy, sha256, "unreadable")
+          "unreadable"
         }
-        val problem = when {
-          document.needsPassword() -> "password"
-          document.countPages() == 0 -> "unreadable"
-          else -> return OpenPdf(copy, sha256, document, null)
-        }
-        document.destroy()
+        if (problem == null) return OpenPdf(copy, sha256, document, null)
+        document?.destroy()
         return failed(copy, sha256, problem)
       } catch (error: Exception) {
         copy.delete()
