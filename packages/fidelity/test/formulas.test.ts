@@ -273,7 +273,7 @@ for (const latex of [
 }
 
 test("no arrow and no comma is raised to a power, so the number belongs to the next sign", () => {
-  assert.equal(formulaToLatex(print("\\mathrm{Po} \\to^{210} \\mathrm{Pb} + 1")), "\\mathrm{Po} \\to {}^{2 1 0} \\mathrm{Pb} + 1");
+  assert.equal(formulaToLatex(print("\\mathrm{Po} \\to^{210} \\mathrm{Pb} + 1")), "\\mathrm{Po} \\to {}^{210} \\mathrm{Pb} + 1");
   assert.equal(formulaToLatex(print("N ,^{( 3 )} R = < x >^{2} y")), "N , {}^{( 3 )} R = < x >^{2} y");
 });
 
@@ -655,6 +655,14 @@ test("fractions in two rows that all but touch keep their halves", () => {
 
 test("a stroke goes through a letter or a bar as well as through a relation", () => {
   for (const latex of ["\\not p + m", "\\not D \\psi", "x \\nmid y", "x \\nparallel y", "| a | \\neq | b |", "\\not\\subset A", "a_{i \\neq j}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
+test("a number stays whole, also with a decimal point, but two numbers with a space between them don't become one", () => {
+  for (const latex of ["123 + 4.56", "x_{12} = 10^{11}", "1 000", "a_{1} 2", "x + 1 .", "\\mathbf{1} \\mathbf{2}"]) assert.equal(formulaToLatex(print(latex.replace("1 000", "1 \\, 000"))), latex);
+});
+
+test("a table keeps the lines between its rows and at its sides", () => {
+  for (const latex of ["\\left( \\begin{array}{cc} a & b \\\\ \\hline c & d \\end{array} \\right)", "\\left( \\begin{array}{cc|} a & b \\\\ c & d \\end{array} \\right)", "\\left( \\begin{array}{c|c} A & B \\\\ \\hline C & D \\end{array} \\right)"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
 /** The same numbers between 0 and 1 in every run. */

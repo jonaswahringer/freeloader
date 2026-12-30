@@ -83,7 +83,9 @@ class Reader {
 
   /** The root, the fraction or the covered letters a line belongs to. `walls` are the longer lines around it. */
   readRule(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
-    return this.#readRoot(rule, nodes) ?? this.#readFraction(rule, nodes, walls) ?? this.#readCovered(rule, nodes, walls);
+    const root = this.#readRoot(rule, nodes);
+    if (root || isBetweenRows(rule, nodes, walls)) return root;
+    return this.#readFraction(rule, nodes, walls) ?? this.#readCovered(rule, nodes, walls);
   }
 
   #readRoot(rule: Box, nodes: readonly Node[]): Found | undefined {
@@ -262,6 +264,21 @@ function withoutEnd(nodes: readonly Node[], middle: number): Node[] {
 
 /** Columns are at least this far apart, and the parts of a line never are, but for a quad. */
 const COLUMN_GAP = 0.5;
+
+/** The line between two rows of a table has the same gaps between columns over and under it. Those are 1 em wide, but letters lean into them. */
+function isBetweenRows(rule: Box, nodes: readonly Node[], walls: readonly Box[]): boolean {
+  const [over, under] = (["over", "under"] as const).map((side) => gapsIn(closestTo(rule, nodes, walls, side), 0.7)) as [Gap[], Gap[]];
+  return over.some((a) => under.some((b) => a.x0 < b.x1 && b.x0 < a.x1));
+}
+
+interface Gap { readonly x0: number; readonly x1: number }
+
+/** The spaces in a row that are at least so wide. */
+function gapsIn(nodes: readonly Node[], least: number): Gap[] {
+  const list = byX(nodes);
+  const ends = list.map((_, i) => Math.max(...list.slice(0, i + 1).map((n) => n.box.x1)));
+  return list.slice(1).map((n, i) => ({ x0: ends[i]!, x1: n.box.x0 })).filter((gap) => gap.x1 - gap.x0 > least);
+}
 
 function middleOf(nodes: readonly Node[]): { box: Box; y: number; size: number } {
   const box = coverOf(nodes);

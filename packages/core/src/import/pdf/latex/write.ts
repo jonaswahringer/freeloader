@@ -51,12 +51,28 @@ const isRelation = ({ node }: Item): boolean => node?.kind === "sign" && RELATIO
 /** In front of the item `mark`, the lines of a formula are lined up. */
 function writeLine({ items }: Line, style: Style, mark?: Item, start = "& "): string {
   const partners = pairBrackets(items);
-  const parts = items.map((item, i) => {
+  const parts: string[] = [];
+  items.forEach((item, i) => {
     const space = i === 0 ? "" : item.gap < 0.9 ? (isSpaced(items[i - 1]!, item) ? "\\ " : "") : item.gap < 1.9 ? "\\quad " : "\\qquad ";
-    return `${space}${item === mark ? start : ""}${writeItem(item, style, partners.get(i))}`;
+    const part = `${space}${item === mark ? start : ""}${writeItem(item, style, partners.get(i))}`;
+    if (i > 0 && item !== mark && isInNumber(items, i)) parts[parts.length - 1] += part;
+    else parts.push(part);
   });
   return joinWords(parts);
 }
+
+/** Whether a digit or a decimal point goes on with the number before it. */
+function isInNumber(items: readonly Item[], i: number): boolean {
+  const isDigit = (at: number) => isPlain(items[at], /^[0-9]$/);
+  // A "1" has much space of its own beside it, but less than the narrowest space between two numbers.
+  const isJoined = (at: number) => items[at - 1]?.lower === undefined && items[at - 1]?.upper === undefined && items[at]!.gap < 0.22 * (items[at]!.node?.size ?? 1);
+  if (!isJoined(i)) return false;
+  if (isDigit(i)) return isDigit(i - 1) || (isPlain(items[i - 1], /^\.$/) && isDigit(i - 2) && isJoined(i - 1));
+  return isPlain(items[i], /^\.$/) && isDigit(i - 1) && i + 1 < items.length && isDigit(i + 1) && isJoined(i + 1);
+}
+
+/** A sign that is written as it is, without a command for its style. */
+const isPlain = (item: Item | undefined, latex: RegExp): boolean => item?.node?.kind === "sign" && latex.test(item.node.latex) && dress(item.node.latex, item.node.face) === item.node.latex;
 
 /** TeX sets no space of its own beside a word such as "where". */
 const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && before.node !== undefined && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && (n.face === undefined || n.latex === "-"));
@@ -187,16 +203,17 @@ const MATRICES: Record<string, string> = { "( )": "pmatrix", "[ ]": "bmatrix", "
 type Table = Node & { kind: "table" };
 
 function writeTable({ rows, open, close, bars, rules }: Table): string {
-  const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${startRow(row.map((cell) => writeLine(cell, "text")).join(" & "))}`).join(" \\\\ ");
+  const lines = rows.map((row, i) => `${rules.includes(i) ? "\\hline " : ""}${startRow(row.map((cell) => writeLine(cell, "text")).join(" & "))}`).join(" \\\\ ") + (rules.includes(rows.length) ? " \\\\ \\hline" : "");
   if (open === undefined) return `\\substack{${lines}}`;
   const matrix = MATRICES[`${open} ${close ?? ""}`];
   if (matrix && bars.length === 0 && rules.length === 0 && (matrix !== "cases" || rows[0]!.length < 3)) return `\\begin{${matrix}} ${lines} \\end{${matrix}}`;
-  const columns = rows[0]!.map((_, i) => `${bars.includes(i) ? "|" : ""}c`).join("");
+  const bar = (at: number) => (bars.includes(at) ? "|" : "");
+  const columns = `${rows[0]!.map((_, i) => `${bar(i)}c`).join("")}${bar(rows[0]!.length)}`;
   return `\\left${open} \\begin{array}{${columns}} ${lines} \\end{array} \\right${close ?? "."}`;
 }
 
 /** Two rows in small type between brackets of the line's own size. */
-const isSmall = ({ rows, open, size }: Table): boolean => open !== undefined && rows.length === 2 && rows.every((row) => row.length === 1 && row[0]!.size < 0.85 * size);
+const isSmall = ({ rows, open, size, bars, rules }: Table): boolean => open !== undefined && bars.length + rules.length === 0 && rows.length === 2 && rows.every((row) => row.length === 1 && row[0]!.size < 0.85 * size);
 
 function writeSmallRows({ rows, open, close }: Table): string {
   return `\\left${open} \\substack{${rows.map((row) => startRow(writeLine(row[0]!, "script"))).join(" \\\\ ")}} \\right${close}`;
