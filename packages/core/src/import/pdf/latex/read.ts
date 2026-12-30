@@ -353,10 +353,10 @@ function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
   for (const operator of operators) {
     if (operator.kind !== "operator") continue;
     const others = operators.filter((o) => o !== operator);
-    const near = list.filter((n) => n.size < 0.85 * operator.size && !others.some((o) => isAtOther(n, o, operator)));
+    const [near, atOthers] = split(list.filter((n) => n.size < 0.85 * operator.size), (n) => !others.some((o) => isAtOther(n, o, operator)));
     const large = list.filter((n) => n.size >= 0.85 * operator.size);
     const small = without(near, [...others.flatMap((o) => limitsInNextRow(o, operator, near)), ...indicesInNextRow(large, operator, near)]);
-    const [under, over] = (["under", "over"] as const).map((side) => limitsOf(operator, side, small)) as [Node[], Node[]];
+    const [under, over] = (["under", "over"] as const).map((side) => limitsOf(operator, side, small, atOthers)) as [Node[], Node[]];
     if (under.length + over.length === 0) continue;
     const from = [operator, ...under, ...over];
     list = [...without(list, from), { ...operator, box: coverOf(from), ...(under.length > 0 ? { under: readLine(under) } : {}), ...(over.length > 0 ? { over: readLine(over) } : {}) }];
@@ -406,7 +406,8 @@ function indicesInNextRow(letters: readonly Node[], operator: Node, small: reado
   return hangingTogether(small.filter((n) => next.some((letter) => isAt(n, letter))), small);
 }
 
-function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]): Node[] {
+/** `atOthers` are at the sums beside it. */
+function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[], atOthers: readonly Node[] = []): Node[] {
   const gap = (n: Node) => gapTo(operator, side, n);
   const closest = isIntegral(operator) ? -0.02 : -0.12;
   const rowGap = (n: Node) => (side === "under" ? topOf(n) - operator.box.y1 : gap(n));
@@ -417,10 +418,11 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   const seeds = small.filter((n) => isAt(n) && gap(n) > closest && rowGap(n) < reach(n));
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
-  if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator), list, seeds, 0.35) ?? [], list);
+  // An integral leans to the right, and so do its limits.
+  if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator) + (side === "over" ? 0.1 : -0.1), list, seeds, 0.35, atOthers) ?? [], list);
   // A limit with indices of its own is higher than what stands right under the sum.
   const around = list.filter((n) => n.box.x1 > operator.box.x0 - 1.5 && n.box.x0 < operator.box.x1 + 1.5);
-  const row = centredOn(middleX(operator), list, seeds, 0.1) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), 0.1);
+  const row = centredOn(middleX(operator), list, seeds, 0.1, atOthers) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), 0.1, atOthers);
   const first = row ?? hangingTogether(seeds, list);
   const beyond = withRowsBeyond(first, list).filter((n) => !first.includes(n));
   // A further line is centred too, and can have the space between two words in it.
@@ -447,23 +449,28 @@ function withRowsBeyond(row: readonly Node[], list: readonly Node[]): Node[] {
   return found;
 }
 
+/** Those that are so, and those that aren't. */
+const split = <T>(list: readonly T[], isSo: (item: T) => boolean): [T[], T[]] => [list.filter(isSo), list.filter((item) => !isSo(item))];
+
 const centreOf = (nodes: readonly Node[]): number => middleX({ box: coverOf(nodes), y: 0, size: 0 });
 
 /**
  * The run of small signs around the first ones that is centred at a place. Next to it can stand
  * the limits of the next sum, so it ends where the spaces are widest.
  */
-function centredOn(middle: number, small: readonly Node[], seeds: readonly Node[], reach: number): Node[] | undefined {
+function centredOn(middle: number, small: readonly Node[], seeds: readonly Node[], reach: number, atOthers: readonly Node[] = []): Node[] | undefined {
   const band = coverOf(seeds);
-  const list = byX(small.filter((n) => middleY(n) > band.y0 - 0.15 && middleY(n) < band.y1 + 0.15));
+  const list = byX([...small, ...atOthers].filter((n) => middleY(n) > band.y0 - 0.15 && middleY(n) < band.y1 + 0.15));
   const places = seeds.map((n) => list.indexOf(n));
   const spaceBefore = (i: number) => (i <= 0 || i >= list.length ? Infinity : list[i]!.box.x0 - Math.max(...list.slice(0, i).map((n) => n.box.x1)));
-  let best: { run: Node[]; space: number } | undefined;
+  let best: { run: Node[]; space: number; off: number } | undefined;
   for (let from = Math.min(...places); from >= 0; from--) {
     for (let to = Math.max(...places) + 1; to <= list.length; to++) {
       const run = list.slice(from, to);
       const space = Math.min(0.5, spaceBefore(from), spaceBefore(to));
-      if (Math.abs(centreOf(run) - middle) < reach && space > (best?.space ?? -Infinity)) best = { run, space };
+      if (run.some((n) => atOthers.includes(n))) break;
+      const off = Math.abs(centreOf(run) - middle);
+      if (off < reach && (!best || space > best.space + 0.02 || (space > best.space - 0.02 && off < best.off))) best = { run, space, off };
       if (spaceBefore(to) > 0.5) break;
     }
     if (spaceBefore(from) > 0.5) break;

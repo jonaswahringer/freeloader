@@ -337,6 +337,11 @@ test("a limit over a sum can have an exponent, which is further away than it", (
   assert.equal(formulaToLatex({ ...page, box: { ...page.box, y0: page.box.y0 - 1.5 }, signs }), latex);
 });
 
+test("integrals side by side each keep all of their own limits", () => {
+  const latex = "\\int\\limits_{x \\in A} \\int\\limits_{y \\in B} d x";
+  assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 test("a limit can end with a word that reaches out from under its sum", () => {
   assert.equal(formulaToLatex(print("\\tau = \\sum_{i , j , k \\ \\mathrm{distinct}} x_{i}")), "\\tau = \\sum_{i , j , k \\ \\mathrm{distinct}} x_{i}");
 });
