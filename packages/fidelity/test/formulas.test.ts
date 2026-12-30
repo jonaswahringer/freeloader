@@ -354,6 +354,10 @@ for (const latex of ["x^{2} \\tfrac{a}{b} c", "K_{\\theta}^{- 1} \\tfrac{\\parti
   test(`an index before a small fraction is no part of it, but the one over a covered index stays, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+for (const latex of ["\\limsup_{n \\to \\infty} a_{n}", "\\liminf_{n \\to \\infty} \\frac{1}{n} \\sum_{i = 1}^{n} a_{i}", "\\lim_{n \\to \\infty} \\sup_{x \\in K} f", "\\lim_{n} \\sup_{x} f"]) {
+  test(`a limit under the middle of both words belongs to both, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 const BEHIND_CASES = [
   "\\begin{cases} a = b + c \\\\ d = b \\end{cases} \\quad \\Leftrightarrow \\quad \\begin{cases} b = d \\\\ c = a - d \\end{cases}",
   "\\begin{cases} a = b \\\\ d = b \\\\ e = f \\end{cases} \\quad \\Rightarrow \\quad a = d",

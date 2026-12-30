@@ -355,7 +355,7 @@ function withLimits(closest: readonly Node[], nodes: readonly Node[], side: "ove
 
 /** Gives sums and words such as "lim" what stands under and over them. */
 function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
-  let list = joinArgs(nodes);
+  let list = joinPairs(nodes);
   const operators = byX(list.filter((n) => n.kind === "operator" && !n.under && !n.over && !n.isPlain));
   for (const operator of operators) {
     if (operator.kind !== "operator") continue;
@@ -371,16 +371,24 @@ function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
   return list;
 }
 
-/** "arg max" is one operator when its limit stands under the middle of both words. */
-function joinArgs(nodes: readonly Node[]): Node[] {
+/** Two words that are one operator, by the first one, with what the second one can be. */
+const PAIRS: Record<string, { readonly next: RegExp; readonly latex: (next: string) => string }> = {
+  "\\arg": { next: /^\\(?:max|min)$/, latex: (next) => `\\operatorname*{arg\\,${next.slice(1)}}` },
+  "\\lim": { next: /^\\(?:inf|sup)$/, latex: (next) => `\\lim${next.slice(1)}` },
+};
+
+/** "arg max" and "lim sup" are one operator when their limit stands under the middle of both words. */
+function joinPairs(nodes: readonly Node[]): Node[] {
   let list = [...nodes];
-  for (const arg of nodes) {
-    if (arg.kind !== "operator" || arg.latex !== "\\arg") continue;
-    const next = list.find((n) => n.kind === "operator" && /^\\(max|min)$/.test(n.latex) && Math.abs(n.y - arg.y) < 0.02 && Math.abs(n.box.x0 - arg.box.x1) < 0.4);
+  for (const first of nodes) {
+    const pair = first.kind === "operator" ? PAIRS[first.latex] : undefined;
+    const next = pair && list.find((n) => n.kind === "operator" && pair.next.test(n.latex) && Math.abs(n.y - first.y) < 0.02 && Math.abs(n.box.x0 - first.box.x1) < 0.4);
     if (next?.kind !== "operator") continue;
-    const both: Node = { ...next, latex: `\\operatorname*{arg\\,${next.latex.slice(1)}}`, box: coverOf([arg, next]) };
-    const limit = limitsOf(both, "under", list.filter((n) => n.size < 0.85 * both.size));
-    if (limit.length > 0 && Math.abs(centreOf(limit) - middleX(both)) < 0.1) list = [...without(list, [arg, next]), both];
+    const both: Node = { ...next, latex: pair!.latex(next.latex), box: coverOf([first, next]) };
+    const limit = byX(limitsOf(both, "under", list.filter((n) => n.size < 0.85 * both.size)));
+    // With a limit under each of the words there is a wide space between those.
+    const isWhole = limit.every((n, i) => i === 0 || n.box.x0 - limit[i - 1]!.box.x1 < 0.45);
+    if (limit.length > 0 && isWhole && Math.abs(centreOf(limit) - middleX(both)) < 0.15) list = [...without(list, [first, next]), both];
   }
   return list;
 }
@@ -429,7 +437,9 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator) + (side === "over" ? 0.1 : -0.1), list, seeds, 0.35, atOthers) ?? [], list);
   // A limit with indices of its own is higher than what stands right under the sum.
   const around = list.filter((n) => n.box.x1 > operator.box.x0 - 1.5 && n.box.x0 < operator.box.x1 + 1.5);
-  const row = centredOn(middleX(operator), list, seeds, 0.1, atOthers) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), 0.1, atOthers);
+  // The wider an operator, the more the ink of its ends can put it off its middle.
+  const off = Math.max(0.1, 0.05 * width(operator.box));
+  const row = centredOn(middleX(operator), list, seeds, off, atOthers) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), off, atOthers);
   const first = row ?? hangingTogether(seeds, list);
   const beyond = withRowsBeyond(first, list).filter((n) => !first.includes(n));
   // A further line is centred too, and can have the space between two words in it.
