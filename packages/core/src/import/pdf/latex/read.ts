@@ -437,8 +437,8 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator) + (side === "over" ? 0.1 : -0.1), list, seeds, 0.35, atOthers) ?? [], list);
   // A limit with indices of its own is higher than what stands right under the sum.
   const around = list.filter((n) => n.box.x1 > operator.box.x0 - 1.5 && n.box.x0 < operator.box.x1 + 1.5);
-  // The wider an operator, the more the ink of its ends can put it off its middle.
-  const off = Math.max(0.1, 0.05 * width(operator.box));
+  // The wider an operator, the more the ink of its ends can put it off its middle, and the "f" of "inf" does too.
+  const off = Math.max(0.12, 0.05 * width(operator.box));
   const row = centredOn(middleX(operator), list, seeds, off, atOthers) ?? centredOn(middleX(operator), list, hangingAt(seeds[0]!, around, 0.05), off, atOthers);
   const first = row ?? hangingTogether(seeds, list);
   const beyond = withRowsBeyond(first, list).filter((n) => !first.includes(n));
