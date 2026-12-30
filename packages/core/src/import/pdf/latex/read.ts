@@ -739,7 +739,11 @@ function raisedAtGroup(raised: readonly Node[]): Node[] {
   const primes = list.findIndex((n) => !isPrimeSign(n));
   const at = primes > 0 ? primes : isPrimeSign(list.at(-1)) ? list.length - 1 : 0;
   const [before, after] = [list.slice(0, at), list.slice(at)];
-  return at > 0 && Math.abs(largest(after) - largest(before)) < 0.05 && baseline(before) - baseline(after) > 0.1 ? after : [];
+  if (at === 0 || Math.abs(largest(after) - largest(before)) > 0.05) return [];
+  const step = baseline(before) - baseline(after);
+  // In the smallest type a letter's own prime is as large as the letter, and stands higher than that of the whole.
+  const isOwn = largest(before) < 0.6 && primes <= 0 && step > 0.11;
+  return step > (largest(before) < 0.6 ? 0.04 : 0.1) && !isOwn ? after : [];
 }
 
 /** A prime of the smallest type is an index of an index, as in x^{{}'}. Anything else is an index that is printed small. */

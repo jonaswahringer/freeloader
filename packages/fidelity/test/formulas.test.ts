@@ -370,6 +370,10 @@ for (const latex of ["\\begin{cases} a & \\frac{3}{2 \\pi} \\\\ b & \\frac{1}{2}
   test(`a short fraction right under a wider one is read by itself, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+for (const latex of ["x_{L^{p'}}", "x_{{L^{p}}'}", "x_{a^{b + c'}}", "M_{m^{( a , b ) , m'}}"]) {
+  test(`a prime in the smallest type stands at its own letter, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 for (const latex of ["\\inf_{Q \\in M_{0}} c", "\\log \\inf_{\\nu \\in \\mathcal{M}_{1} ( H )} P"]) {
   test(`a limit keeps its first letter when it is a little off the middle, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
