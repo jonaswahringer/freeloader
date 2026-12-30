@@ -350,6 +350,16 @@ test("a limit that starts right behind the index of an integral keeps its first 
   assert.equal(formulaToLatex(print("\\int_{i} \\sup_{x \\in K} W")), "\\int_{i} \\sup_{x \\in K} W");
 });
 
+const BEHIND_CASES = [
+  "\\begin{cases} a = b + c \\\\ d = b \\end{cases} \\quad \\Leftrightarrow \\quad \\begin{cases} b = d \\\\ c = a - d \\end{cases}",
+  "\\begin{cases} a = b \\\\ d = b \\\\ e = f \\end{cases} \\quad \\Rightarrow \\quad a = d",
+  "\\begin{cases} a = b \\\\ d = b \\Rightarrow c \\\\ e = f \\end{cases}",
+];
+
+for (const latex of BEHIND_CASES) {
+  test(`what stands at the middle behind a list of cases is no part of it, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 test("a fraction that starts a row of cases is no index of the row above", () => {
   const latex = "a = \\begin{cases} 1 & x > 0 \\\\ \\frac{1}{2} & x < 0 \\end{cases}";
   assert.equal(formulaToLatex(print(latex)), latex);

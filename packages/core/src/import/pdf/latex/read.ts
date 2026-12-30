@@ -224,13 +224,18 @@ function closeOf(open: Bracket, nodes: readonly Node[]): Bracket | undefined {
 const insideOf = (open: Bracket, close: Bracket | undefined, nodes: readonly Node[]): Node[] =>
   nodes.filter((n) => n !== open && n !== close && middleX(n) > open.box.x1 - 0.1 && middleX(n) < (close?.box.x0 ?? Infinity) && middleY(n) > open.box.y0 - 0.3 && middleY(n) < open.box.y1 + 0.3);
 
-/** The comma after a list of cases stands at the middle of the brace, where two cases have no line. */
+/** What follows a list of cases, such as a comma or an arrow, stands at the middle of the brace and behind the longest case. */
 function withoutEnd(nodes: readonly Node[], middle: number): Node[] {
   const list = byX(nodes);
-  const end = list.at(-1);
-  if (end?.kind !== "sign" || !/^[,.;]$/.test(end.latex) || Math.abs(end.y - middle) > 0.15) return list;
-  const others = without(list, [end]);
-  return others.some((n) => n.kind === "sign" && n.size > 0.85 * end.size && Math.abs(n.y - end.y) < 0.3) ? list : others;
+  const isAtMiddle = (n: Node) => n.size > 0.85 * largest(list) && Math.abs(n.y - middle) < 0.15;
+  const end = list.findIndex((n, i) => {
+    const [before, after] = [list.slice(0, i), list.slice(i)];
+    if (i === 0 || !isAtMiddle(n) || splitRows(before).length < 2 || splitRows(after).length > 1) return false;
+    const gap = n.box.x0 - coverOf(before).x1;
+    // The middle one of three cases stands on the same line. An arrow in it would be closer.
+    return before.some(isAtMiddle) ? gap > 0.35 && n.kind === "sign" && /arrow$/.test(n.latex) : gap > -0.05;
+  });
+  return end < 0 ? list : list.slice(0, end);
 }
 
 /** Columns are at least this far apart, and the parts of a line never are, but for a quad. */
