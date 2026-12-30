@@ -99,6 +99,19 @@ function joinDots(nodes: readonly Node[]): Node[] {
       }
     }
   }
+  return joinColons(list);
+}
+
+/** Two small full stops on top of each other are the colon of a ":=" that is set by hand. It stands at the middle of its line. */
+function joinColons(nodes: readonly Node[]): Node[] {
+  let list = [...nodes];
+  for (const lower of nodes.filter((n) => isSign(n, ".") && n.size < 0.85)) {
+    const upper = list.find((n) => isSign(n, ".") && Math.abs(n.box.x0 - lower.box.x0) < 0.02 && Math.abs(n.size - lower.size) < 0.02 && lower.y - n.y > 0.15 * lower.size && lower.y - n.y < 0.5 * lower.size);
+    if (!upper) continue;
+    const box = coverOf([upper, lower]);
+    const size = Math.min(1, lower.size / 0.7);
+    list = [...without(list, [upper, lower]), { kind: "sign", latex: ":", box, y: (box.y0 + box.y1) / 2 + 0.25 * size, size }];
+  }
   return list;
 }
 

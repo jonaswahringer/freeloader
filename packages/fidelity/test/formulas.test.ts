@@ -249,6 +249,12 @@ test("two brackets hold both rows also where these are close, as in the binomial
   assert.equal(formulaToLatex({ ...page, signs }), latex);
 });
 
+test("two small full stops on top of each other are the colon of a hand-made :=", () => {
+  const page = print("a : = b");
+  const signs = page.signs.flatMap((s): Sign[] => (s.text !== ":" ? [s] : [-1.3, -3.5].map((up) => ({ ...s, text: ".", size: 7.5, baseline: up, box: { ...s.box, y0: up - 0.8, y1: up } }))));
+  assert.equal(formulaToLatex({ ...page, signs }), "a : = b");
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };
