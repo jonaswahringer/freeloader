@@ -122,6 +122,9 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
   const open: number[] = [];
   items.forEach(({ node, lower, upper }, i) => {
     if (node?.kind !== "bracket" || !isTall(node)) return;
+    // A bar stands between two brackets as often as it opens something, so a bracket looks for its own kind first.
+    const mirrored = open.map((at) => isMirrored(items[at]!.node!, node)).lastIndexOf(true);
+    if (mirrored >= 0) open.length = mirrored + 1;
     const last = open.at(-1);
     const other = last === undefined ? undefined : items[last]!.node!;
     const closes = other?.kind === "bracket" && Math.abs(heightOf(other) - heightOf(node)) < 0.3 && (node.side === "close" || (node.side === "either" && other.latex === node.latex));
@@ -133,6 +136,10 @@ function pairBrackets(items: readonly Item[]): Map<number, "left" | "right"> {
   });
   return partners;
 }
+
+const MIRRORED: Record<string, string> = { "(": ")", "[": "]", "\\{": "\\}", "\\langle": "\\rangle", "\\lfloor": "\\rfloor", "\\lceil": "\\rceil" };
+
+const isMirrored = (a: Node, b: Node): boolean => a.kind === "bracket" && b.kind === "bracket" && MIRRORED[a.latex] === b.latex && Math.abs(heightOf(a) - heightOf(b)) < 0.3;
 
 /** Whether a bracket is as tall as TeX makes it for what it holds. A taller or a lower one was asked for by its size. */
 function isGrown(bracket: Node, items: readonly Item[]): boolean {

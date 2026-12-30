@@ -146,20 +146,50 @@ class Reader {
       if (!list.includes(open)) continue;
       const close = closeOf(open, list);
       if (!close && open.latex !== "\\{") continue;
-      const beside = insideOf(open, close, list);
-      const inside = close ? beside : withoutEnd(beside, middleY(open) + 0.25 * open.size);
+      const all = insideOf(open, close, list);
+      const inside = close ? all : withoutEnd(all, middleY(open) + 0.25 * open.size);
       const rows = splitRows(inside);
       if (rows.length < 2) continue;
+      const beside = close && this.#rowsBesideBar(inside);
+      if (beside) {
+        list = [...without(list, beside.from), beside.node];
+        continue;
+      }
       const from = [open, ...inside, ...(close ? [close] : [])];
       const table = this.#readTable(rows, open.box.x1, close?.box.x0 ?? Infinity);
       list = [...without(list, from), { ...middleOf(from), kind: "table", ...table, open: open.latex, ...(close ? { close: close.latex } : {}) }];
     }
-    return list;
+    const last = byX(list).at(-1);
+    const isGroup = last && isBracket(last) && last.latex === "\\}" && heightOf(last) > 1.5 * last.size && !list.some((n) => isBracket(n) && n.latex === "\\{" && isTall(n));
+    const group = isGroup ? this.#rowsIn(without(list, [last])) : undefined;
+    return group && last ? [group, last] : list;
+  }
+
+  /** Several rows beside a tall bar, with one line on its other side, as the parameters of a hypergeometric function stand. */
+  #rowsBesideBar(inside: readonly Node[]): Found | undefined {
+    for (const bar of inside.filter((n) => isBracket(n) && n.side === "either" && heightOf(n) > 1.5 * n.size)) {
+      const sides = [inside.filter((n) => middleX(n) < bar.box.x0), inside.filter((n) => middleX(n) > bar.box.x1)];
+      const [many, one] = splitRows(sides[0]!).length > 1 ? [sides[0]!, sides[1]!] : [sides[1]!, sides[0]!];
+      const node = one.length > 0 && splitRows(one).length === 1 ? this.#rowsIn(many) : undefined;
+      if (node) return { node, from: many };
+    }
+    return undefined;
+  }
+
+  /** Several rows without a bracket of their own. */
+  #rowsIn(nodes: readonly Node[]): Node | undefined {
+    const rows = splitRows(nodes);
+    return rows.length < 2 ? undefined : { ...middleOf(nodes), kind: "table", rows: rows.map((row) => [this.readLine(row)]), bars: [], rules: [] };
   }
 
   #readTable(rows: readonly (readonly Node[])[], left: number, right: number): { rows: Line[][]; bars: number[]; rules: number[] } {
     const columns: { x0: number; x1: number }[] = [];
-    for (const { box } of byX(rows.flat())) {
+    // A gap between two brackets of a row is no gap between columns.
+    const pairs = rows.flatMap((row) => row.filter(isBracket).filter((n) => n.side === "open").flatMap((open) => {
+      const close = closeOf(open, row);
+      return close ? [middleOf([open, close])] : [];
+    }));
+    for (const { box } of byX([...rows.flat(), ...pairs])) {
       const last = columns.at(-1);
       if (last && box.x0 - last.x1 < COLUMN_GAP) last.x1 = Math.max(last.x1, box.x1);
       else columns.push({ x0: box.x0, x1: box.x1 });

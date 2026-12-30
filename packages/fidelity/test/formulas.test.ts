@@ -255,6 +255,18 @@ test("two small full stops on top of each other are the colon of a hand-made :="
   assert.equal(formulaToLatex({ ...page, signs }), "a : = b");
 });
 
+for (const latex of [
+  "H \\left[ \\frac{x}{t} \\Bigg| \\begin{gathered} ( a , 1 ) , ( b , 2 ) \\\\ ( 0 , 1 ) , ( c , 2 ) \\end{gathered} \\right] .",
+  "\\begin{aligned} x & = 1 , \\\\ y + z & = 2 , \\end{aligned} \\qquad \\Bigg\\}",
+  "A = \\left\\{ \\frac{x}{y} \\Bigg| x > 0 \\right\\}",
+  "\\begin{cases} x = 1 , \\\\ A = \\left\\{ \\frac{x}{y} \\Bigg| \\quad x > 0 \\right\\} \\end{cases}",
+]) {
+  test(`rows can stand beside one tall sign, and a bar between two brackets opens nothing, in ${latex}`, () => {
+    // MathJax draws a bar a step lower than TeX.
+    assert.equal(formulaToLatex(print(latex)), latex.replace("\\Bigg|", "\\bigg|"));
+  });
+}
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };
