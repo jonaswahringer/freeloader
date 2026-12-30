@@ -222,6 +222,13 @@ test("two rows between round brackets are a binomial when they are as far apart 
   assert.equal(formulaToLatex({ ...page, signs: closer(1.6) }), "\\begin{pmatrix} n \\\\ k \\end{pmatrix}");
 });
 
+test("a wide limit can have only its indices right under the sum, and stand a little lower than MathJax sets it", () => {
+  const latex = "\\sum_{\\alpha \\in \\Lambda_{\\omega , q , k - 1 , m , n}} x";
+  const page = print(latex);
+  const signs = page.signs.map((s) => (s.size < 8 ? { ...s, baseline: s.baseline + 1.5, box: { ...s.box, y0: s.box.y0 + 1.5, y1: s.box.y1 + 1.5 } } : s));
+  assert.equal(formulaToLatex({ ...page, signs }), latex);
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };

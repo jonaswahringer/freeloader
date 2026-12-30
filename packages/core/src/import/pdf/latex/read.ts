@@ -355,7 +355,9 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   const closest = isIntegral(operator) ? -0.02 : -0.12;
   // Dots and commas are low in their row, which is as close as a letter of theirs would be.
   const rowGap = (n: Node) => (side === "under" ? Math.min(gap(n), n.y - 0.43 * n.size - operator.box.y1) : gap(n));
-  const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && rowGap(n) < 0.55);
+  // Only indices of a wide limit can stand right under the sum, and they hang lower than it.
+  const reach = (n: Node) => (side === "under" && n.size < 0.6 * operator.size ? 0.7 : 0.55);
+  const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && rowGap(n) < reach(n));
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
   if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator), list, seeds, 0.35) ?? [], list);
