@@ -536,6 +536,10 @@ test("the judge accepts an index at the left of a letter, where nothing else cou
   assert.equal(faultIn("x = {}^{3} R", print("x = {}^{3} R")), undefined);
 });
 
+test("two upright letters that touch are no word when each has an accent, but one accent can be that of a word", () => {
+  for (const latex of ["\\bar{\\mathbf{V}} \\bar{\\mathbf{V}}^{H} + \\mathbf{VV}^{H}", "\\mathbf{r} \\hat{\\mathbf{E}} x", "\\check{\\mathrm{MSE}}_{w}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same numbers between 0 and 1 in every run. */
 function* numbers(seed: number): Generator<number, never> {
   for (let n = seed; ; ) yield (n = (n * 48271) % 2147483647) / 2147483647;

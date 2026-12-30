@@ -1,3 +1,4 @@
+import type { Box } from "../engine.ts";
 import { ACCENTS, FUNCTIONS } from "./names.ts";
 import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
 
@@ -117,17 +118,19 @@ function joinColons(nodes: readonly Node[]): Node[] {
 
 // MARK: Words
 
-/** Upright letters that touch are a word. So are two of them with the space of a sentence between. */
+/** Upright letters that touch are a word, but not one with an accent of its own. So are two words with the space of a sentence between. */
 function joinWords(nodes: readonly Node[]): Node[] {
   type Letter = Node & { kind: "sign" };
   const isLetter = (n: Node): n is Letter => n.kind === "sign" && n.face !== undefined && n.face !== "italic" && n.face !== "bold italic" && /^[A-Za-z-]$/.test(n.latex);
   const letters = byX(nodes.filter(isLetter));
-  const words: Letter[][] = [];
+  const runs: Letter[][] = [];
   for (const letter of letters) {
-    const word = words.find((w) => { const last = w.at(-1)!; return last.face === letter.face && isBeside(last, letter, -0.1, 0.16); });
+    const word = runs.find((w) => { const last = w.at(-1)!; return last.face === letter.face && isBeside(last, letter, -0.1, 0.16); });
     if (word) word.push(letter);
-    else words.push([letter]);
+    else runs.push([letter]);
   }
+  const accents = nodes.filter((n) => n.kind === "piece" && ACCENTS[n.piece]);
+  const words = runs.flatMap((run) => splitAtAccents(run, accents));
   // A hyphen at the end of a word is a minus.
   for (const word of words) if (word.length > 1 && word.at(-1)!.latex === "-") words.push([word.pop()!]);
   const single = new Set(words.filter((w) => w.length === 1).flat());
@@ -141,6 +144,22 @@ function joinWords(nodes: readonly Node[]): Node[] {
   }
   const named = phrases.map((p): Node => (p.face === "upright" && FUNCTIONS[p.text] ? { kind: "operator", latex: `\\${p.text}`, isWord: true, ...(FUNCTIONS[p.text] === "plain" ? { isPlain: true } : {}), box: p.box, y: p.y, size: p.size } : p));
   return [...nodes.filter((n) => !isLetter(n) || single.has(n)), ...named];
+}
+
+/** A letter with an accent stands alone. One accent over the middle of all letters is that of the word. */
+function splitAtAccents<Letter extends Node>(word: readonly Letter[], accents: readonly Node[]): Letter[][] {
+  const isOver = (a: Node, box: Box) => a.box.x1 - a.box.x0 < box.x1 - box.x0 && Math.abs(middleX(a) - (box.x0 + box.x1) / 2) < 0.15 * a.size && Math.abs(box.y0 - a.box.y1) < 0.3 * a.size;
+  const own = accents.filter((a) => word.some((n) => isOver(a, n.box)));
+  if (own.length === 0 || (own.length === 1 && isOver(own[0]!, coverOf(word)))) return [[...word]];
+  const parts: Letter[][] = [];
+  let isOpen = false;
+  for (const letter of word) {
+    const isAccented = own.some((a) => isOver(a, letter.box));
+    if (isOpen && !isAccented) parts.at(-1)!.push(letter);
+    else parts.push([letter]);
+    isOpen = !isAccented;
+  }
+  return parts;
 }
 
 function isBeside(a: Node, b: Node, from: number, to: number): boolean {
