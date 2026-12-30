@@ -23,7 +23,7 @@ export interface PdfOptions {
   name?: string;
   /** Called after each step, for a progress bar. A page is read first, and later its pictures. */
   onProgress?: (done: number, total: number) => void;
-  /** Called with the ink of each formula that has a line of its own, if the engine knows the letters by name. */
+  /** Called with the ink of each formula that has a line of its own, if the engine knows the letters by name. An error thrown in it ends the import. */
   onFormula?: (formula: PrintedFormula) => void;
 }
 

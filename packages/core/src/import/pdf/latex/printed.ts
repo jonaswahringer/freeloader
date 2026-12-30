@@ -3,6 +3,8 @@ import type { Box } from "../engine.ts";
 /** A formula as it stands on the page: what is printed where, and nothing about what it means. */
 export interface PrintedFormula {
   readonly page: number;
+  /** Whether the page has ink right at it that wasn't taken for a part of it. Then signs may be missing, and its LaTeX can be right for less than what is printed. */
+  readonly isUnsure?: boolean;
   readonly box: Box;
   readonly signs: readonly Sign[];
   /** All that isn't a letter. Fraction lines are flat ones. */

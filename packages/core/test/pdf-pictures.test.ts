@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine, type PrintedFormula } from "../src/index.ts";
+import { blockText, importPdf, type Block, type Book, type PdfGraphic, type PdfLine, type PdfSign, type PrintedFormula } from "../src/index.ts";
 import { blocksOf, line, PAGE, valid, type Style } from "./helpers.ts";
 
 /** Pages whose drawing is made here too: each letter is a box as high as the letter, or a stated one. */
@@ -19,14 +19,14 @@ function draw(lines: readonly PdfLine[], shapes: readonly Shape[]): string {
 <g>${letters.join("\n")}${shapes.map((s) => s.svg).join("\n")}</g></svg>`;
 }
 
-async function read(pages: { lines: PdfLine[]; shapes?: Shape[] }[]): Promise<{ book: Book; blocks: Block[]; drawn: number[]; formulas: PrintedFormula[] }> {
+async function read(pages: { lines: PdfLine[]; shapes?: Shape[] }[], signs: () => Promise<readonly PdfSign[]> = async () => []): Promise<{ book: Book; blocks: Block[]; drawn: number[]; formulas: PrintedFormula[] }> {
   const drawn: number[] = [], formulas: PrintedFormula[] = [];
   const book = valid(await importPdf(new Uint8Array([1]), {
     open: async () => ({
       pageCount: pages.length, close: () => {},
       page: async (i) => ({ width: PAGE.width, height: PAGE.height, lines: pages[i]!.lines, graphics: (pages[i]!.shapes ?? []).flatMap((s) => s.graphic ?? []) }),
       drawing: async (i) => { drawn.push(i); return draw(pages[i]!.lines, pages[i]!.shapes ?? []); },
-      signs: async () => [],
+      signs,
     }),
   }, { onFormula: (formula) => formulas.push(formula) }));
   return { book, blocks: blocksOf(book), drawn, formulas };
@@ -130,6 +130,17 @@ test("a coloured area behind a formula stays, and so does a white line on it", a
     shapes: [box(78, 114, 140, 142, "#000080"), box(98, 127, 112, 128, "#ffffff")],
   }]);
   assert.equal(formulas[0]!.shapes.length, 2);
+});
+
+test("a formula says when a part of it seems to be missing, such as the lower half of a fraction", async () => {
+  const lines = [prose(100), math("dx", 100, 124), math("y =", 80, 130), prose(160)];
+  const isUnsure = async (more: PdfLine[]) => (await read([{ lines: [...lines, ...more], shapes: [rule(98, 112, 127)] }])).formulas.map((f) => f.isUnsure);
+  assert.deepEqual([await isUnsure([math("dt", 100, 138)]), await isUnsure([])], [[false], [true]]);
+});
+
+test("a book is read all the same when the engine can't name the signs of its formulas", async () => {
+  const { blocks, formulas } = await read([{ lines: [prose(100), math("y = x", 100, 130), prose(160)] }], async () => { throw new Error("no fonts"); });
+  assert.deepEqual([blocks.filter((b) => b.picture !== undefined).length, formulas.length], [1, 0]);
 });
 
 test("two captions below each other don't share a drawing", async () => {

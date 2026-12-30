@@ -40,7 +40,7 @@ export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metr
     watch.onPage(page);
     if (own.length === 0) continue;
     const drawing = new Drawing(await document.drawing(page - 1), outlines);
-    const cut: ReadonlySet<Mark>[] = [];
+    const cut: Cut[] = [];
     for (const zoned of own) {
       const ink = new ColumnInk(zoned, drawing, metrics);
       count.figuresMissing += cutFigures(zoned, ink, drawing, metrics);
@@ -48,24 +48,30 @@ export async function cutPictures(columns: readonly ZonedColumn[], metrics: Metr
       for (const formula of formulas) {
         const { label, marks } = formula;
         if (marks.size === 0) { count.formulasMissing++; continue; }
-        if (formula.isUnsure(ink.free)) count.formulasUnsure++;
+        const isUnsure = formula.isUnsure(ink.free);
+        if (isUnsure) count.formulasUnsure++;
         const zone: Zone = { type: "equation", id: ids++, label, picture: drawing.cut(marks, metrics.bodySize) };
         for (const row of new Set([...(label ? [label] : []), ...ink.rowsOf(marks)])) ink.claim(row, zone);
-        cut.push(marks);
+        cut.push({ marks, isUnsure });
       }
     }
     if (watch.onFormula && document.signs && cut.length > 0) {
-      const signs = new SignFinder(await document.signs(page - 1));
-      for (const marks of cut) watch.onFormula(printed(page, marks, drawing, signs));
+      // The book doesn't need the names of the signs, so it is read all the same when the engine can't tell them.
+      const signs = await document.signs(page - 1).catch(() => undefined);
+      const finder = signs && new SignFinder(signs);
+      if (finder) for (const formula of cut) watch.onFormula(printed(page, formula, drawing, finder));
     }
   }
   return count;
 }
 
-function printed(page: number, marks: ReadonlySet<Mark>, drawing: Drawing, signs: SignFinder): PrintedFormula {
+interface Cut { readonly marks: ReadonlySet<Mark>; readonly isUnsure: boolean }
+
+function printed(page: number, { marks, isUnsure }: Cut, drawing: Drawing, signs: SignFinder): PrintedFormula {
   const all = [...marks];
   return {
     page,
+    isUnsure,
     box: extent(all),
     signs: all.filter((m) => m.kind === "glyph").map((m) => signs.name(m)),
     shapes: all.filter((m) => m.kind !== "glyph").flatMap((m) => drawing.partsOf(m)),
