@@ -100,6 +100,8 @@ class Reader {
     const top = halfOf(rule, nodes, walls, "over");
     const bottom = halfOf(rule, nodes, walls, "under");
     if (top.length === 0 || bottom.length === 0) return undefined;
+    // What is further up than a numerator is the row above, and the line only covers what is under it.
+    if (isRowAbove(rule, top) && this.#readCovered(rule, nodes, walls)) return undefined;
     const from = [...top, ...bottom];
     const inner = largest(from);
     // In a line of text the halves are set in small type, and in an index in the smallest.
@@ -263,6 +265,12 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
   const goesOn = nodes.some((n) => !own.includes(n) && !isAtNext(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && Math.abs(n.size - largest(own)) < 0.15 * largest(own) && (side === "over" ? middleY(n) < y : middleY(n) > y)
     && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
   return goesOn ? [] : own;
+}
+
+/** TeX sets a numerator 0.43 em over the line, or further up if its lowest sign needs that. There is a little more space under a limit. */
+function isRowAbove(rule: Box, top: readonly Node[]): boolean {
+  const line = baseline(top);
+  return rule.y0 - line > Math.max(0.53, coverOf(top).y1 - line + 0.35);
 }
 
 /**
