@@ -25,6 +25,7 @@ const FORMULAS = [
   "\\frac{a + b}{c_{i}^{2}} = \\sqrt{x + 1}",
   "\\sum_{i = 1}^{n} x_{i} \\leq \\int_{0}^{1} f ( t ) d t",
   "e^{- \\frac{x^{2}}{2}}",
+  "N_{p}^{L^{\\frac{1}{2}} h} \\to R",
   "\\hat{\\beta} = \\alpha",
   "f' ( x ) = \\lim_{h \\to 0} \\frac{f ( x + h ) - f ( x )}{h}",
   "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} \\mathbf{v}",

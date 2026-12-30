@@ -295,13 +295,14 @@ function isRowAbove(rule: Box, top: readonly Node[]): boolean {
 function withFractionsInIndices(nodes: readonly Node[]): Node[] {
   let list = byX(nodes);
   for (const fraction of list) {
-    if (fraction.kind !== "fraction" || fraction.size < 0.85 || Math.max(fraction.top.size, fraction.bottom.size) > 0.85) continue;
-    const isOnItsLine = (n: Node) => n !== fraction && n.size > 0.85 && Math.abs(n.y - fraction.y) < 0.15 && Math.max(n.box.x0 - fraction.box.x1, fraction.box.x0 - n.box.x1) < 0.5;
+    if (fraction.kind !== "fraction" || Math.max(fraction.top.size, fraction.bottom.size) > 0.85 * fraction.size) continue;
+    const { size } = fraction;
+    const isOnItsLine = (n: Node) => n !== fraction && n.size > 0.85 * size && Math.abs(n.y - fraction.y) < 0.15 * size && Math.max(n.box.x0 - fraction.box.x1, fraction.box.x0 - n.box.x1) < 0.5 * size;
     if (list.some(isOnItsLine)) continue;
     const before = list.filter((n) => n.box.x1 < fraction.box.x0 + 0.1);
-    const letter = before.filter((n) => n.size > 0.85 && n.box.y0 < fraction.box.y1 && n.box.y1 > fraction.box.y0).at(-1);
-    const isNext = letter && fraction.box.x0 - Math.max(...before.map((n) => n.box.x1)) < 0.4;
-    if (isNext && Math.abs(letter.y - fraction.y) > 0.3) list = list.map((n) => (n === fraction ? { ...n, y: n.y - 0.25 * (1 - INDEX_SIZE), size: INDEX_SIZE } : n));
+    const letter = before.filter((n) => n.size > 0.85 * size && n.box.y0 < fraction.box.y1 && n.box.y1 > fraction.box.y0).at(-1);
+    const isNext = letter && fraction.box.x0 - Math.max(...before.map((n) => n.box.x1)) < 0.4 * size;
+    if (isNext && Math.abs(letter.y - fraction.y) > 0.3 * size) list = list.map((n) => (n === fraction ? { ...n, y: n.y - 0.25 * size * (1 - INDEX_SIZE), size: INDEX_SIZE * size } : n));
   }
   return list;
 }
