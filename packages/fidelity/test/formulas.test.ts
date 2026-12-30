@@ -379,6 +379,10 @@ test("a brace covers no bracket or comma beside it", () => {
   assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+for (const latex of ["\\dot{\\overline{C}} x", "\\hat{\\overline{x}}_{i}", "\\overline{\\hat{x}} y"]) {
+  test(`an accent and a line over the same letter both stay, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 for (const latex of ["\\inf_{Q \\in M_{0}} c", "\\log \\inf_{\\nu \\in \\mathcal{M}_{1} ( H )} P"]) {
   test(`a limit keeps its first letter when it is a little off the middle, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }

@@ -29,6 +29,13 @@ function isArmOfBrace(rule: Box, nodes: readonly Node[]): boolean {
   return nodes.some((n) => n.kind === "piece" && /[⏞⏟]/.test(n.piece) && rule.y0 > n.box.y0 - 0.1 && rule.y1 < n.box.y1 + 0.1 && rule.x0 < n.box.x1 + 0.1 && rule.x1 > n.box.x0 - 0.1);
 }
 
+/** Accents are joined with their letters before the lines are looked at, so a line can stand between the two. */
+function isBetweenAccentAndLetter(rule: Box, node: Node): boolean {
+  const { box } = node;
+  const isAtEnds = Math.abs(box.x0 - rule.x0) < 0.25 && Math.abs(box.x1 - rule.x1) < 0.25;
+  return node.kind === "covered" && node.side === "over" && isAtEnds && rule.y0 > box.y0 && rule.y1 < (box.y0 + box.y1) / 2;
+}
+
 const width = (box: Box): number => box.x1 - box.x0;
 
 interface Found {
@@ -114,6 +121,12 @@ class Reader {
   }
 
   #readCovered(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
+    const accented = nodes.find((n) => isBetweenAccentAndLetter(rule, n));
+    if (accented?.kind === "covered") {
+      const { body, y, size, box } = accented;
+      const letter: Node = { kind: "covered", command: "\\overline", side: "over", body, box: { ...box, y0: rule.y0 }, y, size };
+      return { from: [accented], node: { ...accented, body: { size, items: [{ gap: 0, node: letter }] } } };
+    }
     for (const [side, command] of [["under", "\\overline"], ["over", "\\underline"]] as const) {
       const body = closestTo(rule, nodes, walls, side);
       if (body.every((n) => n.kind === "piece")) continue;
