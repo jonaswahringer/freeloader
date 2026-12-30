@@ -268,8 +268,10 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
   const y = (rule.y0 + rule.y1) / 2;
   const line = baseline(own);
   const isAtNext = (n: Node) => walls.some((w) => Math.abs(w.y0 - rule.y0) < 0.1 && middleX(n) > w.x0 && middleX(n) < w.x1);
+  // TeX leaves no space between the signs of an index, but some between an index and the fraction behind it.
+  const reach = largest(own) < 0.85 ? 0.1 : 0.45;
   const goesOn = nodes.some((n) => !own.includes(n) && !isAtNext(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && Math.abs(n.size - largest(own)) < 0.15 * largest(own) && (side === "over" ? middleY(n) < y : middleY(n) > y)
-    && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
+    && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < reach));
   return goesOn ? [] : own;
 }
 

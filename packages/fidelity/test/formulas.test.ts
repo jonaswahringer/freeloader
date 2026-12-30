@@ -350,6 +350,10 @@ test("a limit that starts right behind the index of an integral keeps its first 
   assert.equal(formulaToLatex(print("\\int_{i} \\sup_{x \\in K} W")), "\\int_{i} \\sup_{x \\in K} W");
 });
 
+for (const latex of ["x^{2} \\tfrac{a}{b} c", "K_{\\theta}^{- 1} \\tfrac{\\partial K}{\\partial \\theta} z_{i}", "x_{\\overline{b}}^{2 a}"]) {
+  test(`an index before a small fraction is no part of it, but the one over a covered index stays, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 const BEHIND_CASES = [
   "\\begin{cases} a = b + c \\\\ d = b \\end{cases} \\quad \\Leftrightarrow \\quad \\begin{cases} b = d \\\\ c = a - d \\end{cases}",
   "\\begin{cases} a = b \\\\ d = b \\\\ e = f \\end{cases} \\quad \\Rightarrow \\quad a = d",
