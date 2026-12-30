@@ -1,7 +1,7 @@
 import type { Box } from "../engine.ts";
 import { plainLetter } from "./alphabets.ts";
 import { ACCENTS, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
-import { cover, heightOf, type Face, type Node, type Placed } from "./node.ts";
+import { cover, heightOf, middleY, type Face, type Node, type Placed } from "./node.ts";
 import type { PrintedFormula, Sign } from "./printed.ts";
 
 /** A formula's ink with every sign known, in em. */
@@ -93,7 +93,7 @@ function toNode(char: string, placed: Placed, face: Face): Node {
   if (PIECES.has(char) || ACCENTS[char]) return { ...placed, kind: "piece", piece: char };
   if (OPERATORS[char]) {
     // Large signs hang below their baseline, and their middle is where a minus would be.
-    const y = (placed.box.y0 + placed.box.y1) / 2 + 0.25 * placed.size;
+    const y = middleY(placed) + 0.25 * placed.size;
     return { ...placed, y, kind: "operator", latex: OPERATORS[char] };
   }
   const bracket = BRACKETS[char];
@@ -104,9 +104,9 @@ function toNode(char: string, placed: Placed, face: Face): Node {
   return { ...placed, kind: "sign", latex };
 }
 
-/** A tall bracket hangs below its baseline too. */
+/** A tall bracket hangs below its baseline too, and so does any other from a font of large signs. */
 function onLine(placed: Placed): Placed {
-  return heightOf(placed) > 1.15 * placed.size ? { ...placed, y: (placed.box.y0 + placed.box.y1) / 2 + 0.25 * placed.size } : placed;
+  return heightOf(placed) > 1.15 * placed.size || middleY(placed) > placed.y ? { ...placed, y: middleY(placed) + 0.25 * placed.size } : placed;
 }
 
 /** Tall brackets are put together from pieces that touch, and tall bars from short ones. */

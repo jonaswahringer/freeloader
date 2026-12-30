@@ -182,6 +182,13 @@ test("a sign that has a command in LaTeX is written with it", () => {
   assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("a bracket from a font of large signs hangs below its baseline, even when it is hardly taller than the type", () => {
+  const latex = "y = f ( a ) + b";
+  const page = print(latex);
+  const signs = page.signs.map((s) => (/[()]/.test(s.text) ? { ...s, baseline: s.box.y0 } : s));
+  assert.equal(formulaToLatex({ ...page, signs }), latex);
+});
+
 /** The same page with an accent as wide as TeX has it, over the same middle. */
 function withAccents(page: PrintedFormula, text: string, width: number): PrintedFormula {
   const signs = page.signs.map((s) => {
