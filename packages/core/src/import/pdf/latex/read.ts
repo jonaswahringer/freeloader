@@ -412,7 +412,9 @@ function limitsOf(operator: Node, side: "under" | "over", small: readonly Node[]
   const rowGap = (n: Node) => (side === "under" ? topOf(n) - operator.box.y1 : gap(n));
   // Only indices of a wide limit can stand right under or over the sum, and they are further away than it.
   const reach = (n: Node) => (n.size < 0.6 * operator.size ? 0.7 : 0.55);
-  const seeds = small.filter((n) => middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05 && gap(n) > closest && rowGap(n) < reach(n));
+  // A limit can end with a long word, only a part of which is still there.
+  const isAt = (n: Node) => (n.kind === "word" ? n.box.x0 < operator.box.x1 && n.box.x1 > operator.box.x0 : middleX(n) > operator.box.x0 - 0.05 && middleX(n) < operator.box.x1 + 0.05);
+  const seeds = small.filter((n) => isAt(n) && gap(n) > closest && rowGap(n) < reach(n));
   if (seeds.length === 0) return [];
   const list = small.filter((n) => gap(n) > -0.12);
   if (isIntegral(operator)) return withRowsBeyond(centredOn(middleX(operator), list, seeds, 0.35) ?? [], list);

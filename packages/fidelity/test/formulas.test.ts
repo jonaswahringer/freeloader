@@ -337,6 +337,10 @@ test("a limit over a sum can have an exponent, which is further away than it", (
   assert.equal(formulaToLatex({ ...page, box: { ...page.box, y0: page.box.y0 - 1.5 }, signs }), latex);
 });
 
+test("a limit can end with a word that reaches out from under its sum", () => {
+  assert.equal(formulaToLatex(print("\\tau = \\sum_{i , j , k \\ \\mathrm{distinct}} x_{i}")), "\\tau = \\sum_{i , j , k \\ \\mathrm{distinct}} x_{i}");
+});
+
 test("a limit that starts right behind the index of an integral keeps its first letter", () => {
   assert.equal(formulaToLatex(print("\\int_{i} \\sup_{x \\in K} W")), "\\int_{i} \\sup_{x \\in K} W");
 });
