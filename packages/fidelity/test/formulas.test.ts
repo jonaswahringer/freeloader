@@ -665,6 +665,10 @@ test("a table keeps the lines between its rows and at its sides", () => {
   for (const latex of ["\\left( \\begin{array}{cc} a & b \\\\ \\hline c & d \\end{array} \\right)", "\\left( \\begin{array}{cc|} a & b \\\\ c & d \\end{array} \\right)", "\\left( \\begin{array}{c|c} A & B \\\\ \\hline C & D \\end{array} \\right)"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("a fraction with wide spaces in both halves is no table", () => {
+  for (const latex of ["x = \\frac{\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}}{\\begin{vmatrix} e & f \\\\ g & h \\end{vmatrix}}", "\\left[ 1 + \\frac{a \\quad b}{c \\quad d} \\right]", "\\frac{x_{1} \\quad x_{2}}{y_{1} \\quad y_{2}} = z"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 test("slanted letters of a text font are words, and those of a math font variables", () => {
   const page = print("where \\ x = 1");
   const isWord = (x: number) => x < 3 * page.signs[0]!.size;
@@ -674,11 +678,11 @@ test("slanted letters of a text font are words, and those of a math font variabl
 });
 
 test("an arrow over letters belongs to them, but one in a row of its own doesn't", () => {
-  for (const latex of ["\\overrightarrow{A B} + \\vec{v}", "\\overrightarrow{x} y", "\\begin{gathered} \\to \\\\ a \\end{gathered}"]) assert.equal(formulaToLatex(print(latex)), latex);
+  for (const latex of ["\\overrightarrow{A B} + \\vec{v}", "\\overrightarrow{x} y", "( \\overrightarrow{A B} , \\overrightarrow{A C} )", "\\overrightarrow{x} + \\overrightarrow{y}", "\\sqrt{\\overrightarrow{A B}}", "\\overset{\\leftarrow}{D}", "\\begin{gathered} \\to \\\\ a \\end{gathered}"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
 test("indices in front of a letter stay there after a relation or a plus, also lowered ones", () => {
-  for (const latex of ["a = {}_{6}^{14} \\mathrm{C}", "a + {}_{2} F_{1}", "a \\to_{1} b", "a \\equiv_{2} b"]) assert.equal(formulaToLatex(print(latex)), latex);
+  for (const latex of ["a = {}_{6}^{14} \\mathrm{C}", "a + {}_{2} F_{1}", "y = {}_{2} \\phi_{1}", "a \\to_{1} b", "a \\equiv_{2} b"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
 test("a sign can have a label on both sides", () => {

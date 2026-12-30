@@ -64,7 +64,8 @@ export function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) 
 function belongsToNext(small: readonly Node[], { before, gap }: { before: Node | undefined; gap: number }, { next, gap: gapAfter }: { next: Node; gap: number }): boolean {
   if (next.kind === "bracket" && next.side === "close") return false;
   if (gap > 0.35 && gapAfter < 0.12) return true;
-  if (next.kind !== "word" && !(next.kind === "sign" && /^[A-Za-z]$/.test(next.latex))) return false;
+  const isLetter = next.kind === "sign" && next.face !== undefined && !/^[-0-9]$/.test(next.latex);
+  if (next.kind !== "word" && !isLetter) return false;
   // Relations do have an index below. One that is closer to the next letter is not theirs.
   const isAtNext = (n: Node) => n.y < next.y - 0.2 * next.size || (n.y > next.y + 0.1 * next.size && gapAfter < 0.2 && gap > gapAfter + 0.1);
   // No relation, sum or comma is raised to a power.

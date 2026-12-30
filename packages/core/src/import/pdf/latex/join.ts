@@ -102,22 +102,26 @@ function joinArrows(nodes: readonly Node[]): Node[] {
   return list;
 }
 
-const ARROWS_OVER: Record<string, string> = { "\\to": "\\overrightarrow", "\\longrightarrow": "\\overrightarrow", "\\leftarrow": "\\overleftarrow", "\\longleftarrow": "\\overleftarrow" };
+const ARROWS_OVER: Record<string, string> = { "\\to": "\\overrightarrow", "\\longrightarrow": "\\overrightarrow", "\\leftarrow": "\\overleftarrow", "\\longleftarrow": "\\overleftarrow", "\\leftrightarrow": "\\overleftrightarrow", "\\longleftrightarrow": "\\overleftrightarrow" };
 
-/** An arrow right on top of some letters, as wide as they are and alone in its line, belongs to them. */
+/** An arrow right on top of some letters, as wide as they are, belongs to them. In a row of its own it has neighbours, other than such arrows. */
 function joinArrowsOver(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
+  const isOnLetters = ({ box }: Node) => nodes.some((n) => n.kind === "sign" && middleX(n) > box.x0 && middleX(n) < box.x1 && n.box.y0 - box.y1 > -0.05 && n.box.y0 - box.y1 < 0.3);
+  const isInRow = (n: Node) => n.kind !== "piece" && !(n.kind === "sign" && ARROWS_OVER[n.latex] && isOnLetters(n));
   for (const arrow of nodes) {
     const command = arrow.kind === "sign" ? ARROWS_OVER[arrow.latex] : undefined;
     if (!command) continue;
     const { x0, x1, y1 } = arrow.box;
     const body = list.filter((n) => n !== arrow && middleX(n) > x0 && middleX(n) < x1 && middleY(n) > y1 && n.box.y0 < y1 + 0.9);
-    const isAlone = !list.some((n) => n !== arrow && !body.includes(n) && Math.abs(n.y - arrow.y) < 0.3 && Math.max(n.box.x0 - x1, x0 - n.box.x1) < 1);
+    const isAlone = !list.some((n) => n !== arrow && !body.includes(n) && isInRow(n) && Math.abs(n.y - arrow.y) < 0.3 && Math.max(n.box.x0 - x1, x0 - n.box.x1) < 1);
     if (body.length === 0 || !isAlone) continue;
     const letters = coverOf(body);
     const main = body.reduce((a, b) => (b.size > a.size ? b : a));
     const isAsWide = Math.abs(letters.x0 - x0) < 0.25 && Math.abs(letters.x1 - x1) < 0.25;
-    if (!isAsWide || Math.abs(letters.y0 - y1) > 0.3 || main.size < 0.85 * Math.min(1, arrow.size)) continue;
+    // A small arrow is a label, and one over small letters has them as its label.
+    const isOfSameSize = arrow.size > 0.85 * main.size && main.size > 0.85 * Math.min(1, arrow.size);
+    if (!isAsWide || Math.abs(letters.y0 - y1) > 0.3 || !isOfSameSize) continue;
     list = [...without(list, [arrow, ...body]), { kind: "covered", command, side: "over", body: readLine(body), box: { ...letters, y0: arrow.box.y0 }, y: main.y, size: main.size }];
   }
   return list;

@@ -3,8 +3,10 @@ import { isIntegral, limitsOf } from "./limits.ts";
 import { byX, centreOf, coverOf, hangingAt, heightOf, isBracket, largest, middleX, middleY, type Node } from "./node.ts";
 import { baseline, splitRows } from "./rows.ts";
 
-/** The line between two rows of a table has the same gaps between columns over and under it. Those are 1 em wide, but letters lean into them. */
+/** The line between two rows of a table goes from bracket to bracket, with the same gaps between columns over and under it. Those are 1 em wide, but letters lean into them. */
 export function isBetweenRows(rule: Box, nodes: readonly Node[], walls: readonly Box[]): boolean {
+  const isAtEnd = (n: Node) => isBracket(n) && n.box.y0 < rule.y0 && n.box.y1 > rule.y1 && Math.min(Math.abs(n.box.x1 - rule.x0), Math.abs(n.box.x0 - rule.x1)) < 0.35;
+  if (nodes.filter(isAtEnd).length !== 2) return false;
   const [over, under] = (["over", "under"] as const).map((side) => gapsIn(closestTo(rule, nodes, walls, side), 0.7)) as [Gap[], Gap[]];
   return over.some((a) => under.some((b) => a.x0 < b.x1 && b.x0 < a.x1));
 }
