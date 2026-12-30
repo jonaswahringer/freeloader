@@ -247,9 +247,10 @@ export function baseline(nodes: readonly Node[]): number {
   const main = nodes.filter((n) => n.size > size * 0.85);
   const isLetter = (n: Node) => n.kind === "sign" || n.kind === "word" || (n.kind === "operator" && n.isWord === true);
   // In the smallest type most of them can be in an index, which is as large as its letter. The letter stands further left.
-  const first = size > 0.6 ? undefined : byX(main).find((n) => (isLetter(n) && !isPrimeSign(n)) || n.kind === "covered");
-  if (first) return first.y;
+  const first = size > 0.6 ? undefined : byX(main).find((n) => (isLetter(n) && !isPrimeSign(n)) || n.kind === "covered" || n.kind === "operator");
   const sure = main.filter(isLetter);
+  // A sum is only about on the line of the letters behind its limits.
+  if (first) return (isLetter(first) ? first : sure.find((n) => Math.abs(n.y - first.y) < 0.05) ?? first).y;
   return mostAgreed((sure.length > 0 ? byX(sure) : main).map((n) => n.y), 0.05);
 }
 
@@ -522,7 +523,7 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   // Brackets and fractions can be a little off, and primes are raised, so letters set the rows.
   const isSure = (n: Node) => (n.kind === "sign" && !isPrimeSign(n)) || n.kind === "word" || n.kind === "covered" || (n.kind === "operator" && n.isWord === true);
   // There is no type smaller than the smallest, so there an index is as large as its letter.
-  const reach = (n: Node) => (isSure(n) && size > 0.6 ? 0.3 : 0.6);
+  const reach = (n: Node) => (size < 0.6 ? 1 : isSure(n) ? 0.3 : 0.6);
   // Its letter then stands further left than its indices, one of which may be raised.
   const before = (a: Node, b: Node) => (size > 0.6 ? a.y - b.y : a.box.x0 - b.box.x0);
   for (const n of [...main].sort((a, b) => Number(isSure(b)) - Number(isSure(a)) || before(a, b))) {
@@ -592,7 +593,9 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
   const isSmallest = size < 0.6;
   const isExact = (n: Node) => n.kind === "sign" || n.kind === "word" || (isSmallest && (n.kind === "covered" || (n.kind === "bracket" && !isTall(n))));
   const reach = (n: Node) => (!isExact(n) ? 0.6 : isSmallest ? 0.05 : 0.12);
-  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < reach(n);
+  // What is raised at a lowered letter can be back on the line, but stands over the index of that letter then.
+  const isOverIndex = (n: Node) => isSmallest && nodes.some((m) => m.kind === "sign" && m.y - n.y > 0.2 && Math.abs(m.box.x0 - n.box.x0) < 0.1);
+  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < reach(n) && !isOverIndex(n);
   const items: Item[] = [];
   let end = sorted[0]!.box.x0;
   for (let i = 0; i < sorted.length; ) {

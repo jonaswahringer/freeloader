@@ -393,6 +393,10 @@ test("an exponent that goes on after a sum stays in its row, also right over a l
   assert.equal(formulaToLatex(printRows(first, second, 12)), `\\begin{gathered} ${first.replaceAll("\\: ", "")} \\\\ ${second} \\end{gathered}`);
 });
 
+test("in the smallest type, an index of an index stands far off its line and makes no row of its own", () => {
+  for (const latex of ["E_{\\rho_{\\phi , \\Lambda_{3} , \\omega_{\\Lambda_{3}^{c}}}}", "e^{x_{( \\omega_{1}^{( 1 )} = \\omega_{2}^{( 1 )} )}}", "m^{x^{\\sum_{1}^{s} f_{e i} + \\sum_{1}^{r} f_{p i}}}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 const HALF_CLOSE_TO_ROW: [first: string, second: string, below: number][] = [
   ["a + \\tfrac{x + y + z + w}{c}", "a + ( x )^{2 k} b", 13],
   ["\\tfrac{x + y + z + w}{c}", "a x_{i}^{2 k} b", 14],
