@@ -1,5 +1,5 @@
 import { ACCENTS, FUNCTIONS } from "./names.ts";
-import { byX, coverOf, heightOf, isPrimeSign, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hangingAt, heightOf, isPrimeSign, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
 
 export type ReadLine = (nodes: readonly Node[]) => Line;
 
@@ -213,30 +213,31 @@ function withoutMarksAround(nodes: readonly Node[]): Node[] {
 /** Braces that lie, with what they span and the small label at their tip. */
 export function joinBraces(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
-  for (const [piece, side] of [["⏞", "over"], ["⏟", "under"]] as const) {
-    for (;;) {
-      const tips = byX(list.filter((n) => n.kind === "piece" && (n.piece === "⏞" || n.piece === "⏟")));
-      const first = tips.find((n) => isPiece(n, piece));
-      if (!first) break;
-      // TeX draws a brace as four tips. Other fonts have one that is a single sign.
-      const isWhole = first.box.x1 - first.box.x0 > first.size;
-      const own = isWhole ? [first] : tips.filter((t) => t.box.x0 >= first.box.x0 && Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
-      if (tips[0] !== first && middleX(tips[0]!) < middleX(first) && !isWhole && own.length < 4) break;
-      const box = coverOf(own);
-      const isInside = (n: Node) => !own.includes(n) && middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1;
-      const rest = list.filter(isInside);
-      const body = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 && n.box.y0 < box.y1 + 1.2 : n.box.y1 < box.y1 && n.box.y1 > box.y0 - 1.2));
-      const label = rest.filter((n) => n.size < 0.85 && (side === "over" ? n.box.y1 < box.y0 + 0.2 && n.box.y1 > box.y0 - 0.7 : n.box.y0 > box.y1 - 0.2 && n.box.y0 < box.y1 + 0.7));
-      const main = body.filter((n) => !label.includes(n));
-      if (main.length === 0) return without(list, own);
-      const line = main.reduce((a, b) => (b.size > a.size ? b : a));
-      list = [...without(list, [...own, ...main, ...label]), {
-        kind: "covered", command: side === "over" ? "\\overbrace" : "\\underbrace", side, body: readLine(main), ...(label.length > 0 ? { label: readLine(label) } : {}),
-        box: coverOf([...own, ...main, ...label]), y: line.y, size: line.size,
-      }];
-    }
+  for (;;) {
+    // The left end says which way a brace opens.
+    const tips = byX(list.filter((n) => isPiece(n, "⏞") || isPiece(n, "⏟")));
+    const [first] = tips;
+    if (!first) return list;
+    const side = isPiece(first, "⏞") ? "over" : "under";
+    // TeX draws a brace as four tips. Other fonts have one that is a single sign.
+    const isWhole = first.box.x1 - first.box.x0 > first.size;
+    const own = isWhole ? [first] : tips.filter((t) => Math.abs(middleY(t) - middleY(first)) < 0.5).slice(0, 4);
+    const box = coverOf(own);
+    const isInside = (n: Node) => !own.includes(n) && middleX(n) > box.x0 - 0.1 && middleX(n) < box.x1 + 0.1;
+    const rest = list.filter(isInside);
+    const body = rest.filter((n) => (side === "over" ? n.box.y0 > box.y0 && n.box.y0 < box.y1 + 1.2 : n.box.y1 < box.y1 && n.box.y1 > box.y0 - 1.2));
+    const beyond = rest.filter((n) => n.size < 0.85 && (side === "over" ? n.box.y1 < box.y0 + 0.2 : n.box.y0 > box.y1 - 0.2));
+    const near = beyond.filter((n) => (side === "over" ? n.box.y1 > box.y0 - 0.7 : n.box.y0 < box.y1 + 0.7));
+    // With a sign on top of another, the rest of the label is further away.
+    const label = [...new Set(near.flatMap((n) => hangingAt(n, beyond, 0)))];
+    const main = body.filter((n) => !label.includes(n));
+    if (main.length === 0) return without(list, own);
+    const line = main.reduce((a, b) => (b.size > a.size ? b : a));
+    list = [...without(list, [...own, ...main, ...label]), {
+      kind: "covered", command: side === "over" ? "\\overbrace" : "\\underbrace", side, body: readLine(main), ...(label.length > 0 ? { label: readLine(label) } : {}),
+      box: coverOf([...own, ...main, ...label]), y: line.y, size: line.size,
+    }];
   }
-  return list;
 }
 
 export const isTall = (node: Node): boolean => heightOf(node) > 1.15 * node.size;

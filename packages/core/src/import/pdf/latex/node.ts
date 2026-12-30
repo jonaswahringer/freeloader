@@ -103,3 +103,17 @@ export function mostAgreed(values: readonly number[], reach: number): number {
   const votes = (v: number) => values.filter((other) => Math.abs(other - v) <= reach).length;
   return values.reduce((best, v) => (votes(v) > votes(best) ? v : best), values[0]!);
 }
+
+/** All that is about as high as this sign, or as what is as high as it. Small signs can be `slack` further up or down. */
+export function hangingAt(first: Node, nodes: readonly Node[], slack: number): Node[] {
+  const own = [first];
+  for (let before = 0; before !== own.length; ) {
+    before = own.length;
+    const area = coverOf(own);
+    for (const n of nodes) {
+      const more = n.size < 0.85 ? slack : -0.05;
+      if (!own.includes(n) && n.box.y0 < area.y1 + more && n.box.y1 > area.y0 - more) own.push(n);
+    }
+  }
+  return own;
+}

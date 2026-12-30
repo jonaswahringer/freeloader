@@ -1,7 +1,7 @@
 import type { Box } from "../engine.ts";
 import { fitBrackets, isTall, joinBraces, joinSigns, type ReadLine } from "./join.ts";
 import { RELATIONS } from "./names.ts";
-import { byX, coverOf, heightOf, isPrime, isPrimeSign, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
+import { byX, coverOf, hangingAt, heightOf, isPrime, isPrimeSign, isSenseless, largest, middleX, middleY, mostAgreed, without, type Item, type Line, type Node } from "./node.ts";
 import type { Ink } from "./signs.ts";
 
 /**
@@ -327,20 +327,6 @@ function withLimits(closest: readonly Node[], nodes: readonly Node[], side: "ove
   return [...new Set([...row, ...row.filter(isSum).flatMap((n) => limitsOf(n, side, small))])];
 }
 
-/** All that is about as high as this sign, or as what is as high as it. Small signs can be `slack` further up or down. */
-function hangingAt(first: Node, nodes: readonly Node[], slack: number): Node[] {
-  const own = [first];
-  for (let before = 0; before !== own.length; ) {
-    before = own.length;
-    const area = coverOf(own);
-    for (const n of nodes) {
-      const more = n.size < 0.85 ? slack : -0.05;
-      if (!own.includes(n) && n.box.y0 < area.y1 + more && n.box.y1 > area.y0 - more) own.push(n);
-    }
-  }
-  return own;
-}
-
 // MARK: Under and over sums
 
 /** Gives sums and words such as "lim" what stands under and over them. */
@@ -485,7 +471,7 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
       const seeds = small.filter((n) => middleX(n) > first.box.x0 && middleX(n) < first.box.x1);
       if (seeds.length === 0) continue;
       const beside = list.filter((n) => !isMain(n) && !small.includes(n) && middleY(n) > first.box.y0 && n.box.x0 > first.box.x0);
-      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length === 1 && first.kind === "word" ? 0.15 : 0.06) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
+      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length === 1 && hasNoIndex(first) ? 0.15 : 0.06) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
       if (!stack?.label) continue;
       const { body, label } = stack;
       list = [...without(list, [...body, ...label]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size }];
@@ -495,12 +481,14 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   return list;
 }
 
-/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index, but a relation has neither, and a word such as "argmin" none at its middle. */
+/** A relation has no index, and a word such as "argmin" none at its middle. */
+const hasNoIndex = (n: Node): boolean => n.kind === "word" || (n.kind === "sign" && RELATIONS.has(n.latex));
+
+/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index. */
 function isLabel(label: readonly Node[], body: readonly Node[], small: readonly Node[], others: readonly Node[]): boolean {
   const { x0, x1, y0, y1 } = coverOf(label);
   const [only] = body.length === 1 ? body : [];
-  const hasNoIndex = only?.kind === "word" || (only?.kind === "sign" && RELATIONS.has(only.latex));
-  if (label.length === 1 && !hasNoIndex && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
+  if (label.length === 1 && !(only && hasNoIndex(only)) && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
   const isNear = ({ box }: Node) => box.x0 < x1 + 0.25 && box.x1 > x0 - 0.25 && box.y0 < y1 + 0.2 && box.y1 > y0 - 0.2;
   return !small.some((n) => !label.includes(n) && isNear(n)) && !others.some((n) => isNear(n) || (n.box.x0 < x0 && n.box.x1 > x0 - 1 && isNear({ ...n, box: { ...n.box, x1: x0 } })));
 }

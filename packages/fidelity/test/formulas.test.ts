@@ -280,6 +280,31 @@ test("a limit at the middle of arg max stands under both words, and one at the m
   for (const latex of ["0 = \\operatorname*{arg\\,max}_{- z_{t} \\leq d \\leq y_{t} / 2} E", "0 = \\arg \\min_{- z_{t} \\leq d \\leq y_{t} / 2} E", "\\operatorname*{arg\\,min}_{x} f + \\arg z"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+/** TeX draws a brace that lies as four tips with lines between them. */
+function withTips(page: PrintedFormula): PrintedFormula {
+  const lines: Box[] = [];
+  const signs = page.signs.flatMap((s) => {
+    if (s.text !== "⏟") return [s];
+    const { x0, x1, y0 } = s.box;
+    const middle = (x0 + x1) / 2;
+    lines.push({ x0: x0 + 4.8, x1: middle - 4.8, y0: y0 + 2.1, y1: y0 + 3.3 }, { x0: middle + 4.8, x1: x1 - 4.8, y0: y0 + 2.1, y1: y0 + 3.3 });
+    return ([["⏟", x0, 0], ["⏞", middle - 4.8, 2.1], ["⏞", middle, 2.1], ["⏟", x1 - 4.8, 0]] as const).map(([text, x, down]) => ({ ...s, text, font: "CMEX10", box: { x0: x, x1: x + 4.8, y0: y0 + down, y1: y0 + down + 3.3 } }));
+  });
+  return { ...page, signs, shapes: [...page.shapes, ...lines] };
+}
+
+test("two braces side by side are two, and their labels can have a sign on top of another", () => {
+  const latex = "\\underbrace{a + b + c}_{\\overset{\\triangle}{=} B_{1}} u + \\underbrace{x + y + z}_{k} v";
+  assert.equal(formulaToLatex(print(latex)), latex);
+  assert.equal(formulaToLatex(withTips(print(latex))), latex);
+});
+
+test("a label over a long arrow can be a little off its middle", () => {
+  const page = print("x \\overset{a b}{\\longrightarrow} y");
+  const signs = page.signs.map((s) => (s.size < 8 ? { ...s, box: { ...s.box, x0: s.box.x0 + 0.8, x1: s.box.x1 + 0.8 } } : s));
+  assert.equal(formulaToLatex({ ...page, signs }), "x \\overset{a b}{\\longrightarrow} y");
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };
