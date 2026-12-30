@@ -374,11 +374,16 @@ for (const latex of ["x_{L^{p'}}", "x_{{L^{p}}'}", "x_{a^{b + c'}}", "M_{m^{( a 
   test(`a prime in the smallest type stands at its own letter, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+test("a brace covers no bracket or comma beside it", () => {
+  const latex = "[ \\overbrace{2 , \\ldots , 2}^{a} , \\overbrace{1 , \\ldots , 1}^{n + 2 r - a} ]";
+  assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 for (const latex of ["\\inf_{Q \\in M_{0}} c", "\\log \\inf_{\\nu \\in \\mathcal{M}_{1} ( H )} P"]) {
   test(`a limit keeps its first letter when it is a little off the middle, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
-for (const latex of ["\\underbrace{\\sum_{j \\in J} C ( \\theta_{j} )}_{k}", "\\underbrace{\\prod_{j = 1}^{n} C + D}_{k}", "\\overbrace{\\sum_{j = 1}^{n} C + D}^{k}"]) {
+for (const latex of ["\\underbrace{\\sum_{j \\in J} C ( \\theta_{j} )}_{k}", "\\underbrace{\\prod_{j = 1}^{n} C + D}_{k}", "\\underbrace{\\sum_{m = 1}^{M} \\mathbf{G}_{m}}_{k}", "\\overbrace{\\sum_{j = 1}^{n} C + D}^{k}"]) {
   test(`a brace covers the letters beside a sum with limits too, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
