@@ -366,6 +366,10 @@ for (const latex of ["\\underset{i}{\\Pi} e", "\\overset{1}{\\Omega} + a", "\\un
   test(`one letter right under or over another is no index, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+for (const latex of ["\\begin{cases} a & \\frac{3}{2 \\pi} \\\\ b & \\frac{1}{2} \\end{cases}", "\\begin{cases} \\frac{x}{n ( n + 1 )} & a \\\\ \\frac{x}{\\pi} & b \\end{cases}"]) {
+  test(`a short fraction right under a wider one is read by itself, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 for (const latex of ["\\inf_{Q \\in M_{0}} c", "\\log \\inf_{\\nu \\in \\mathcal{M}_{1} ( H )} P"]) {
   test(`a limit keeps its first letter when it is a little off the middle, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }

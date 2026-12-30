@@ -281,7 +281,9 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
 function withoutHalfOfNext(rule: Box, half: Node[], nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
   const rows = splitRows(half);
   if (rows.length !== 2) return half;
-  const [far, near] = side === "over" ? [rows[0]!, rows[1]!] : [rows[1]!, rows[0]!];
+  const [start, near] = side === "over" ? [rows[0]!, rows[1]!] : [rows[1]!, rows[0]!];
+  // The other half can be wider than this line.
+  const far = goingOn(start, nodes);
   const isAtMiddle = (row: readonly Node[], line: Box) => Math.abs(centreOf(row) - (line.x0 + line.x1) / 2) < 0.1;
   const { y0, y1 } = coverOf(far);
   const isOfNext = (line: Box) => {
@@ -289,6 +291,16 @@ function withoutHalfOfNext(rule: Box, half: Node[], nodes: readonly Node[], wall
     return gap > -0.05 && gap < 0.45 && isAtMiddle(far, line) && closestTo(line, nodes, [], side).length > 0;
   };
   return isAtMiddle(near, rule) && walls.some(isOfNext) ? near : half;
+}
+
+/** Some signs with all that stands beside them in their row, without a wide space between. */
+function goingOn(start: readonly Node[], nodes: readonly Node[]): Node[] {
+  const row = [...start];
+  for (const n of [...byX(nodes), ...byX(nodes).reverse()]) {
+    const { x0, y0, x1, y1 } = coverOf(row);
+    if (!row.includes(n) && middleY(n) > y0 && middleY(n) < y1 && heightOf(n) < 2 * (y1 - y0) && Math.max(n.box.x0 - x1, x0 - n.box.x1) < 0.2) row.push(n);
+  }
+  return row;
 }
 
 /** TeX sets a numerator 0.43 em over the line, or further up if its lowest sign needs that. There is a little more space under a limit. */
