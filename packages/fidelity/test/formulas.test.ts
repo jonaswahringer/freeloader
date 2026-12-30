@@ -358,7 +358,7 @@ for (const latex of ["\\limsup_{n \\to \\infty} a_{n}", "\\liminf_{n \\to \\inft
   test(`a limit under the middle of both words belongs to both, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
-for (const latex of ["x^{\\frac{2 - \\frac{4}{c}}{2}}", "x_{\\frac{a + \\frac{b}{c}}{2}}", "x_{a_{i} \\frac{1}{2}}"]) {
+for (const latex of ["x^{\\frac{2 - \\frac{4}{c}}{2}}", "x_{\\frac{a + \\frac{b}{c}}{2}}", "x_{a_{i} \\frac{1}{2}}", "x \\tfrac{1}{\\tfrac{1}{b} + 1}", "a_{\\tfrac{1}{b} + 1}"]) {
   test(`a fraction stands beside the signs of its line, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 

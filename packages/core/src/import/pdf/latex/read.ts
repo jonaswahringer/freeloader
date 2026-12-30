@@ -105,9 +105,11 @@ class Reader {
     const from = [...top, ...bottom];
     const inner = largest(from);
     const middle = (rule.y0 + rule.y1) / 2;
-    // In a line of text the halves are set in small type, and in an index in the smallest. There is none smaller than that, so a fraction within one of those is as large as the signs beside it.
-    const isInSmallest = nodes.some((n) => n.size < 0.6 && !from.includes(n) && Math.abs(n.y - middle - 0.25 * n.size) < 0.04 && Math.max(n.box.x0 - rule.x1, rule.x0 - n.box.x1) < 0.3);
-    const size = inner > 0.6 ? 1 : isInSmallest ? 0.5 : 0.7;
+    // In a line of text the halves are set in small type, and in an index in the smallest. There are fractions with halves as large as their line too.
+    // What stands at the middle of its line tells for sure, and there is no type smaller than the smallest.
+    const isOnAxis = (n: Node) => (n.kind === "sign" && /^[-+=<>]$/.test(n.latex) ? Math.abs(middleY(n) - middle) < 0.1 : n.size < 0.6 && Math.abs(n.y - middle - 0.25 * n.size) < 0.04);
+    const isBeside = (n: Node) => n.size < inner + 0.1 && !from.includes(n) && isOnAxis(n) && Math.max(n.box.x0 - rule.x1, rule.x0 - n.box.x1) < 0.3;
+    const size = nodes.find(isBeside)?.size ?? (inner > 0.6 ? 1 : 0.7);
     return { from, node: { kind: "fraction", top: this.readLine(top), bottom: this.readLine(bottom), box: coverOf([...from, { box: rule, y: 0, size: 0 }]), y: middle + 0.25 * size, size } };
   }
 
