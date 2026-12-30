@@ -616,12 +616,13 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     // The prime of a lowered index stands about on the line, and what is raised above it.
     const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - (isPrimeSign(n) ? 0.2 : 0.05) * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, { y, size });
-    const prime = isInFront ? undefined : primeOfGroup(allRaised);
+    const atGroup = isInFront ? [] : raisedAtGroup(allRaised);
     const readScript = (own: readonly Node[]) => ofIndexSize(readLine(own), size);
     const read = ({ raised, lowered }: Scripts) => ({ ...(lowered.length > 0 ? { lower: readScript(lowered) } : {}), ...(raised.length > 0 ? { upper: readScript(raised) } : {}) });
-    const scripts = { raised: without(allRaised, prime ? [prime] : []), lowered };
+    const scripts = { raised: without(allRaised, atGroup), lowered };
     // The upper limit of an integral always stands further right than the lower one.
-    const [first, ...further] = isInFront || (before.node && isIntegral(before.node)) ? [scripts] : inTurn(scripts, before.node?.box.x1);
+    const turns = isInFront || (before.node && isIntegral(before.node)) ? [scripts] : inTurn(scripts, before.node?.box.x1);
+    const [first, ...further] = atGroup.length > 0 ? withRaised(turns, atGroup) : turns;
     if (isInFront || before.lower || before.upper) items.push({ gap: isInFront ? gap : 0, ...read(first!) });
     else items[items.length - 1] = { ...before, ...read(first!) };
     // What comes later stands at all that is before it.
@@ -630,7 +631,6 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
       return { gap, node: { kind: "group", body: { size, items: [{ ...own, gap: 0 }] }, box: coverOf([...(own.node ? [own.node] : []), ...small]), y, size } };
     };
     for (const next of further) items[items.length - 1] = { ...groupLast(), ...read(next) };
-    if (prime) items[items.length - 1] = { ...groupLast(), upper: readLine([prime]) };
     end = Math.max(end, box.x1);
   }
   return { items, size };
@@ -664,12 +664,20 @@ function inTurn({ raised, lowered }: Scripts, letterEnd = -Infinity): Scripts[] 
   return first === raised ? [{ raised: before, lowered: [] }, ...inTurn({ raised: rest, lowered })] : [{ raised: [], lowered: before }, ...inTurn({ raised, lowered: rest })];
 }
 
-/** A prime that stands higher than what is raised before it belongs to all of it, as in {A^{+}}'. */
-function primeOfGroup(raised: readonly Node[]): Node | undefined {
-  const last = byX(raised).at(-1);
-  if (raised.length < 2 || !last || !isPrimeSign(last)) return undefined;
-  const others = raised.filter((n) => n !== last);
-  return Math.abs(last.size - largest(others)) < 0.05 && baseline(others) - last.y > 0.1 ? last : undefined;
+/** What is raised at all before it can still stand over the index that came last, as in {n'}_{+}^{2}. */
+function withRaised(turns: readonly Scripts[], raised: readonly Node[]): Scripts[] {
+  const last = turns.at(-1)!;
+  const isOverLast = turns.length > 1 && last.raised.length === 0 && coverOf(raised).x0 < coverOf(last.lowered).x1;
+  return isOverLast ? [...turns.slice(0, -1), { ...last, raised }] : [...turns, { raised, lowered: [] }];
+}
+
+/** A prime that stands higher than what is raised before it belongs to all of it, as in {A^{+}}', and so does what stands higher than the primes before it, as in {A'}^{2}. */
+function raisedAtGroup(raised: readonly Node[]): Node[] {
+  const list = byX(raised);
+  const primes = list.findIndex((n) => !isPrimeSign(n));
+  const at = primes > 0 ? primes : isPrimeSign(list.at(-1)) ? list.length - 1 : 0;
+  const [before, after] = [list.slice(0, at), list.slice(at)];
+  return at > 0 && Math.abs(largest(after) - largest(before)) < 0.05 && baseline(before) - baseline(after) > 0.1 ? after : [];
 }
 
 /** A prime of the smallest type is an index of an index, as in x^{{}'}. Anything else is an index that is printed small. */

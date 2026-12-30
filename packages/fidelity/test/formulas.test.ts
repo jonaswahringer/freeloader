@@ -397,6 +397,10 @@ test("in the smallest type, an index of an index stands far off its line and mak
   for (const latex of ["E_{\\rho_{\\phi , \\Lambda_{3} , \\omega_{\\Lambda_{3}^{c}}}}", "e^{x_{( \\omega_{1}^{( 1 )} = \\omega_{2}^{( 1 )} )}}", "m^{x^{\\sum_{1}^{s} f_{e i} + \\sum_{1}^{r} f_{p i}}}"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("an exponent that stands higher than the prime before it belongs to the letter with its prime", () => {
+  for (const latex of ["{w'}^{2} + w^{\\prime 2}", "\\frac{{\\overline{w}'}^{2}}{w}", "{n'}_{+}^{- 1} b", "{A_{i}^{+}}'"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 const HALF_CLOSE_TO_ROW: [first: string, second: string, below: number][] = [
   ["a + \\tfrac{x + y + z + w}{c}", "a + ( x )^{2 k} b", 13],
   ["\\tfrac{x + y + z + w}{c}", "a x_{i}^{2 k} b", 14],
