@@ -222,6 +222,25 @@ test("two rows between round brackets are a binomial when they are as far apart 
   assert.equal(formulaToLatex({ ...page, signs: closer(1.6) }), "\\begin{pmatrix} n \\\\ k \\end{pmatrix}");
 });
 
+/** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
+function fromWord(page: PrintedFormula): PrintedFormula {
+  const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2 };
+  const signs = page.signs.map((s) => {
+    const code = codes[s.text];
+    return code === undefined ? { ...s, font: s.font === "CMMI10" ? "TimesNewRomanPS-ItalicMT" : "TimesNewRomanPSMT" } : { ...s, text: String.fromCodePoint(0xf000 + code), font: "SymbolMT", size: /[()∑√∫]/.test(s.text) ? 1.5 * s.size : s.size };
+  });
+  return { ...page, signs };
+}
+
+for (const latex of ["\\alpha_{i} = \\sum_{i = 1}^{\\infty} ( x_{i} + 1 ) - \\frac{\\sqrt{x}}{2}", "\\left( \\frac{a}{b} \\right)^{2} \\int_{0}^{1} f ( t ) d t"]) {
+  test(`the reader knows the Symbol font of Word, and that its large signs come from larger type, in ${latex}`, () => assert.equal(formulaToLatex(fromWord(print(latex))), latex));
+}
+
+test("private codes of a font with pictures stay unknown", () => {
+  const page = print("a = b");
+  assert.equal(formulaToLatex({ ...page, signs: page.signs.map((s) => (s.text === "=" ? { ...s, text: "\uf03d", font: "Wingdings" } : s)) }), undefined);
+});
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];

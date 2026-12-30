@@ -3,6 +3,7 @@ import { plainLetter } from "./alphabets.ts";
 import { ACCENTS, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
 import { cover, heightOf, middleY, type Face, type Node, type Placed } from "./node.ts";
 import type { PrintedFormula, Sign } from "./printed.ts";
+import { ROOT_LINE, symbolCharacter } from "./symbol.ts";
 
 /** A formula's ink with every sign known, in em. */
 export interface Ink {
@@ -18,26 +19,27 @@ const LINE = 0.15;
 
 /** Names each sign, or gives undefined when there is one nobody can name or see, or a drawing. */
 export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: PrintedFormula): Ink | undefined {
-  // Brackets and sums come in sizes of their own, so the letters say how large the type is.
-  const letters = signs.filter((s) => !isLarge(s));
+  // Brackets, sums and roots come in sizes of their own, so the letters say how large the type is.
+  const letters = signs.filter((s) => !isLarge(s) && !isStretched(characterOf(s) ?? ""));
   const type = Math.max(...(letters.length > 0 ? letters : signs).map((s) => s.size));
   // Unless all letters are in indices: then a sum is much larger than they are.
   const large = Math.max(0, ...signs.filter(isLarge).map((s) => s.size));
   const em = large > 1.3 * type ? large : type;
   const scale = (b: Box): Box => ({ x0: (b.x0 - left) / em, y0: (b.y0 - top) / em, x1: (b.x1 - left) / em, y1: (b.y1 - top) / em });
 
-  const nodes: Node[] = [];
+  const nodes: Node[] = [], lines: Box[] = shapes.map(scale);
   const pieces: (Placed & { char: string })[] = [];
   for (const sign of signs) {
     const printed = characterOf(sign);
     if (printed === undefined || sign.size === 0) return undefined;
     const { letter: char, face } = plainLetter(printed) ?? { letter: printed, face: faceOf(sign.font) };
-    const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : sign.size / em };
-    if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
+    const placed = { box: scale(sign.box), y: (sign.baseline - top) / em, size: isLarge(sign) ? lineSize(sign.size / em) : Math.min(1, sign.size / em) };
+    if (char === ROOT_LINE) lines.push(placed.box);
+    else if (BRACKET_PIECES[char] || BRACKETS[char]?.side === "either") pieces.push({ ...placed, char });
     else nodes.push(...spell(char, placed).map(([letter, place]) => toNode(letter, place, face)));
   }
   const rules: Box[] = [], bars: Box[] = [];
-  for (const shape of shapes.map(scale)) {
+  for (const shape of lines) {
     const [width, height] = [shape.x1 - shape.x0, shape.y1 - shape.y0];
     if (Math.min(width, height) > LINE) return undefined;
     (width > height ? rules : bars).push(shape);
@@ -46,6 +48,9 @@ export function readSigns({ signs, shapes, box: { x0: left, y0: top } }: Printed
 }
 
 const isLarge = ({ font, name }: Sign): boolean => /EX|mathx/i.test(font) || SIZED.test(name ?? "");
+
+/** Without a font of large signs, these are taken from larger type. */
+const isStretched = (char: string): boolean => char === "√" || char === ROOT_LINE || BRACKETS[char] !== undefined || BRACKET_PIECES[char] !== undefined || OPERATORS[char] !== undefined;
 
 /** A font of large signs often comes in one size for all sizes of text. */
 const lineSize = (size: number): number => (size > 0.75 ? 1 : size);
@@ -62,6 +67,7 @@ function characterOf({ name, text, font }: Sign): string | undefined {
     // A math font can give its letters any code, but not any name.
     if (/^[A-Za-z]$/.test(name)) return name;
   }
+  if (/^[\uE000-\uF8FF]$/.test(text)) return symbolCharacter(text, font);
   return text !== "" && !/[\uFFFD\uE000-\uF8FF\0-\x1F]/.test(text) ? text : undefined;
 }
 
