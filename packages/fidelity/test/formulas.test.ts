@@ -51,6 +51,7 @@ const FORMULAS = [
   "\\frac{\\displaystyle \\int_{0}^{1} x d x}{y} = \\int_{0}^{1} x + {\\textstyle \\int_{0}^{1}} x",
   "\\frac{a}{b} \\bigg|_{x} = \\frac{a}{c} \\bigg|_{y} + \\left| \\frac{a}{b} \\right|_{z}",
   "\\textstyle x = \\underset{g \\in V}{\\mathrm{argmin}} \\ \\frac{1}{2} f + \\underset{g}{\\mathrm{argmax}} \\ f",
+  "\\binom{n}{k} = \\frac{\\displaystyle \\binom{n}{k}}{c} + {\\textstyle \\binom{n}{k}} + x^{\\binom{n}{k}}",
   "\\sqrt{\\tilde{p}^{[ j ]}} \\underset{\\widetilde{\\jmath} \\in \\widetilde{\\mathbb{P}}^{[ j ]}}{\\mathrm{diag}} ( x )",
 ];
 
@@ -212,6 +213,13 @@ test("a wide accent over one letter stays wide, and the height of a prime says w
   const latex = "\\widetilde{\\mathbf{P}} = \\widetilde{x}' + \\widetilde{m'}^{2} + \\tilde{x} + \\hat{x}";
   assert.equal(formulaToLatex(print(latex)), latex);
   assert.equal(formulaToLatex(withAccents(print("\\forall \\widetilde{\\jmath}' \\in A"), "~", 6)), "\\forall \\widetilde{\\jmath}' \\in A");
+});
+
+test("two rows between round brackets are a binomial when they are as far apart as its halves, and a matrix when not", () => {
+  const page = print("\\binom{n}{k}");
+  const closer = (by: number) => page.signs.map((s) => (s.text === "k" ? { ...s, baseline: s.baseline - by, box: { ...s.box, y0: s.box.y0 - by, y1: s.box.y1 - by } } : s));
+  assert.equal(formulaToLatex(page), "\\binom{n}{k}");
+  assert.equal(formulaToLatex({ ...page, signs: closer(1.6) }), "\\begin{pmatrix} n \\\\ k \\end{pmatrix}");
 });
 
 /** Two rows on one page, the second as many points below the first. */
