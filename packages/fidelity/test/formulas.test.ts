@@ -358,6 +358,10 @@ for (const latex of ["\\limsup_{n \\to \\infty} a_{n}", "\\liminf_{n \\to \\inft
   test(`a limit under the middle of both words belongs to both, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
 
+for (const latex of ["x^{\\frac{2 - \\frac{4}{c}}{2}}", "x_{\\frac{a + \\frac{b}{c}}{2}}", "x_{a_{i} \\frac{1}{2}}"]) {
+  test(`a fraction stands beside the signs of its line, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 for (const latex of ["\\inf_{Q \\in M_{0}} c", "\\log \\inf_{\\nu \\in \\mathcal{M}_{1} ( H )} P"]) {
   test(`a limit keeps its first letter when it is a little off the middle, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
 }
