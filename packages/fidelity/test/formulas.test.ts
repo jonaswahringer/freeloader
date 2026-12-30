@@ -241,6 +241,10 @@ test("private codes of a font with pictures stay unknown", () => {
   assert.equal(formulaToLatex({ ...page, signs: page.signs.map((s) => (s.text === "=" ? { ...s, text: "\uf03d", font: "Wingdings" } : s)) }), undefined);
 });
 
+for (const latex of ["e^{- \\tfrac{x^{2}}{4 a}} + 1", "\\left( \\frac{a}{k} \\right)^{\\tfrac{1}{2}} x", "a_{\\tfrac{1}{2}} \\tfrac{1}{2} x", "e^{\\frac{1}{2} x} b"]) {
+  test(`the halves of a fraction in an index can be as large as the index, in ${latex}`, () => assert.equal(formulaToLatex(print(latex)), latex));
+}
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];

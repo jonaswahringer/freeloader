@@ -59,7 +59,7 @@ class Reader {
   /** A part of a formula and its baseline. That of a matrix or of several rows is known once they are read. */
   #readPart(nodes: readonly Node[]): { line: Line; y: number } {
     const readLine = (own: readonly Node[]) => this.readLine(own);
-    const list = this.#joinTables(joinStacks(joinLimits(this.#joinSmallRows(joinBraces(nodes, readLine)), readLine), readLine));
+    const list = this.#joinTables(joinStacks(joinLimits(this.#joinSmallRows(joinBraces(withFractionsInIndices(nodes), readLine)), readLine), readLine));
     const beside = numberBeside(list);
     if (beside) {
       const { line, y } = this.#readPart(without(list, beside));
@@ -234,6 +234,26 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
     && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
   return goesOn ? [] : own;
 }
+
+/**
+ * TeX makes the halves of a fraction smaller in an index, but Word leaves them as large as the index.
+ * They are as large as those of a fraction in a line of text then, only its height tells where it stands.
+ */
+function withFractionsInIndices(nodes: readonly Node[]): Node[] {
+  let list = byX(nodes);
+  for (const fraction of list) {
+    if (fraction.kind !== "fraction" || fraction.size < 0.85 || Math.max(fraction.top.size, fraction.bottom.size) > 0.85) continue;
+    const isOnItsLine = (n: Node) => n !== fraction && n.size > 0.85 && Math.abs(n.y - fraction.y) < 0.15 && Math.max(n.box.x0 - fraction.box.x1, fraction.box.x0 - n.box.x1) < 0.5;
+    if (list.some(isOnItsLine)) continue;
+    const before = list.filter((n) => n.box.x1 < fraction.box.x0 + 0.1);
+    const letter = before.filter((n) => n.size > 0.85 && n.box.y0 < fraction.box.y1 && n.box.y1 > fraction.box.y0).at(-1);
+    const isNext = letter && fraction.box.x0 - Math.max(...before.map((n) => n.box.x1)) < 0.4;
+    if (isNext && Math.abs(letter.y - fraction.y) > 0.3) list = list.map((n) => (n === fraction ? { ...n, y: n.y - 0.25 * (1 - INDEX_SIZE), size: INDEX_SIZE } : n));
+  }
+  return list;
+}
+
+const INDEX_SIZE = 0.7;
 
 /** From the closest sign on, all that hangs together over or under a line, up to the next longer line. */
 function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {

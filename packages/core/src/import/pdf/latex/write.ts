@@ -165,10 +165,11 @@ function writeOperator({ latex, under, over }: Node & { kind: "operator" }, styl
 }
 
 function writeFraction({ top, bottom }: Node & { kind: "fraction" }, style: Style): string {
-  const isLarge = Math.max(top.size, bottom.size) > 0.85;
-  const command = isLarge && style !== "display" ? "\\dfrac" : !isLarge && style === "display" ? "\\tfrac" : "\\frac";
-  const inner = isLarge ? "text" : HALF[style === "display" ? "text" : style];
-  return `${command}{${writeLine(top, inner)}}{${writeLine(bottom, inner)}}`;
+  const half = Math.max(top.size, bottom.size);
+  // Halves as large as an index make it a fraction of a line of text, also when it stands in one.
+  const own = half > 0.85 ? "display" : half > 0.6 || style === "display" ? "text" : style;
+  const command = own === style ? "\\frac" : own === "display" ? "\\dfrac" : "\\tfrac";
+  return `${command}{${writeLine(top, HALF[own])}}{${writeLine(bottom, HALF[own])}}`;
 }
 
 const MATRICES: Record<string, string> = { "( )": "pmatrix", "[ ]": "bmatrix", "\\{ \\}": "Bmatrix", "| |": "vmatrix", "\\| \\|": "Vmatrix", "\\{ ": "cases" };
