@@ -142,7 +142,7 @@ class Reader {
   #joinTables(nodes: readonly Node[]): Node[] {
     let list = [...nodes];
     // The innermost ones start last.
-    for (const open of byX(list.filter(isBracket).filter((n) => isOpening(n) && heightOf(n) > 1.7 * n.size)).reverse()) {
+    for (const open of byX(list.filter(isBracket).filter((n) => isOpening(n) && heightOf(n) > 1.5 * n.size)).reverse()) {
       if (!list.includes(open)) continue;
       const close = closeOf(open, list);
       if (!close && open.latex !== "\\{") continue;

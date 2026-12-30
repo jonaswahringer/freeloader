@@ -234,6 +234,21 @@ test("brackets lower than what stands between them say their size", () => {
   assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("two brackets hold both rows also where these are close, as in the binomials of Word", () => {
+  const latex = "\\begin{pmatrix} m + n \\\\ n \\end{pmatrix} x";
+  const page = print(latex);
+  const [open] = page.signs.filter((s) => s.text === "(");
+  const middle = (open!.box.y0 + open!.box.y1) / 2;
+  const squeeze = (y: number, to: number) => middle + (y - middle) * to;
+  const signs = page.signs.map((s) => {
+    const isBracket = /[()]/.test(s.text);
+    const height = isBracket ? 16.5 / (s.box.y1 - s.box.y0) : 1;
+    const down = isBracket || s.text === "x" ? 0 : (s.baseline < middle ? 1.7 : -1.7);
+    return { ...s, baseline: s.baseline + down, box: { ...s.box, y0: isBracket ? squeeze(s.box.y0, height) : s.box.y0 + down, y1: isBracket ? squeeze(s.box.y1, height) : s.box.y1 + down } };
+  });
+  assert.equal(formulaToLatex({ ...page, signs }), latex);
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };
