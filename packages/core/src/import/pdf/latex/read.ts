@@ -258,7 +258,7 @@ export function baseline(nodes: readonly Node[]): number {
 
 /** What stands on one side of a fraction line. Signs of another row go on past the line's end. */
 function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
-  const own = closestTo(rule, nodes, walls, side);
+  const own = withoutHalfOfNext(rule, closestTo(rule, nodes, walls, side), nodes, walls, side);
   if (own.length === 0) return [];
   const y = (rule.y0 + rule.y1) / 2;
   const line = baseline(own);
@@ -266,6 +266,20 @@ function halfOf(rule: Box, nodes: readonly Node[], walls: readonly Box[], side: 
   const goesOn = nodes.some((n) => !own.includes(n) && !isAtNext(n) && n.kind !== "bracket" && Math.abs(n.y - line) < 0.03 && Math.abs(n.size - largest(own)) < 0.15 * largest(own) && (side === "over" ? middleY(n) < y : middleY(n) > y)
     && own.some((o) => Math.abs(o.y - line) < 0.03 && Math.max(n.box.x0 - o.box.x1, o.box.x0 - n.box.x1) < 0.45));
   return goesOn ? [] : own;
+}
+
+/** Fractions in rows can all but touch. Then two halves stand between their lines, each at the middle of its own. */
+function withoutHalfOfNext(rule: Box, half: Node[], nodes: readonly Node[], walls: readonly Box[], side: "over" | "under"): Node[] {
+  const rows = splitRows(half);
+  if (rows.length !== 2) return half;
+  const [far, near] = side === "over" ? [rows[0]!, rows[1]!] : [rows[1]!, rows[0]!];
+  const isAtMiddle = (row: readonly Node[], line: Box) => Math.abs(centreOf(row) - (line.x0 + line.x1) / 2) < 0.1;
+  const { y0, y1 } = coverOf(far);
+  const isOfNext = (line: Box) => {
+    const gap = side === "over" ? y0 - line.y1 : line.y0 - y1;
+    return gap > -0.05 && gap < 0.45 && isAtMiddle(far, line) && closestTo(line, nodes, [], side).length > 0;
+  };
+  return isAtMiddle(near, rule) && walls.some(isOfNext) ? near : half;
 }
 
 /** TeX sets a numerator 0.43 em over the line, or further up if its lowest sign needs that. There is a little more space under a limit. */

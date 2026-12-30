@@ -540,6 +540,11 @@ test("two upright letters that touch are no word when each has an accent, but on
   for (const latex of ["\\bar{\\mathbf{V}} \\bar{\\mathbf{V}}^{H} + \\mathbf{VV}^{H}", "\\mathbf{r} \\hat{\\mathbf{E}} x", "\\check{\\mathrm{MSE}}_{w}"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("fractions in two rows that all but touch keep their halves", () => {
+  const read = formulaToLatex(printRows("\\tfrac{T}{2} + a", "\\tfrac{t}{2} + b", 13));
+  assert.equal(read, "\\begin{gathered} \\tfrac{T}{2} + a \\\\ \\tfrac{t}{2} + b \\end{gathered}");
+});
+
 /** The same numbers between 0 and 1 in every run. */
 function* numbers(seed: number): Generator<number, never> {
   for (let n = seed; ; ) yield (n = (n * 48271) % 2147483647) / 2147483647;
