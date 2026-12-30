@@ -516,7 +516,7 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
       const seeds = small.filter((n) => middleX(n) > first.box.x0 && middleX(n) < first.box.x1);
       if (seeds.length === 0) continue;
       const beside = list.filter((n) => !isMain(n) && !small.includes(n) && middleY(n) > first.box.y0 && n.box.x0 > first.box.x0);
-      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length === 1 && hasNoIndex(first) ? 0.15 : 0.06) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
+      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length > 1 ? 0.06 : hasNoIndex(first) ? 0.15 : 0.1) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
       if (!stack?.label) continue;
       const { body, label } = stack;
       list = [...without(list, [...body, ...label]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size }];
@@ -529,11 +529,12 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
 /** A relation has no index, and a word such as "argmin" none at its middle. */
 const hasNoIndex = (n: Node): boolean => n.kind === "word" || (n.kind === "sign" && RELATIONS.has(n.latex));
 
-/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index. */
+/** A label stands alone, and not at the right of a letter in the row above or below. One letter would be a limit or an index if it weren't right at the letter it belongs to. */
 function isLabel(label: readonly Node[], body: readonly Node[], small: readonly Node[], others: readonly Node[]): boolean {
   const { x0, x1, y0, y1 } = coverOf(label);
   const [only] = body.length === 1 ? body : [];
-  if (label.length === 1 && !(only && hasNoIndex(only)) && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
+  const gap = only ? Math.max(y0 - only.box.y1, only.box.y0 - y1) : 0;
+  if (label.length === 1 && !(only && (hasNoIndex(only) || (gap > 0.05 && gap < 0.35))) && (label[0]!.kind !== "sign" || /^[A-Za-z0-9]$|^\\prime$/.test(label[0]!.latex))) return false;
   const isNear = ({ box }: Node) => box.x0 < x1 + 0.25 && box.x1 > x0 - 0.25 && box.y0 < y1 + 0.2 && box.y1 > y0 - 0.2;
   return !small.some((n) => !label.includes(n) && isNear(n)) && !others.some((n) => isNear(n) || (n.box.x0 < x0 && n.box.x1 > x0 - 1 && isNear({ ...n, box: { ...n.box, x1: x0 } })));
 }
