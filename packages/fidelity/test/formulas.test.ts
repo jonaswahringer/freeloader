@@ -208,6 +208,12 @@ test("a wide accent covers no more than it needs to, though a longer part of the
   assert.equal(formulaToLatex(withAccents(print(latex), "~", 14)), latex);
 });
 
+test("a wide accent over one letter stays wide, and the height of a prime says whether it is under it too", () => {
+  const latex = "\\widetilde{\\mathbf{P}} = \\widetilde{x}' + \\widetilde{m'}^{2} + \\tilde{x} + \\hat{x}";
+  assert.equal(formulaToLatex(print(latex)), latex);
+  assert.equal(formulaToLatex(withAccents(print("\\forall \\widetilde{\\jmath}' \\in A"), "~", 6)), "\\forall \\widetilde{\\jmath}' \\in A");
+});
+
 /** Two rows on one page, the second as many points below the first. */
 function printRows(first: string, second: string, below: number): PrintedFormula {
   const [a, b] = [print(first), print(second)];

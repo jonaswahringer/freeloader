@@ -1,5 +1,5 @@
 import { ACCENTS, FUNCTIONS } from "./names.ts";
-import { byX, coverOf, heightOf, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
+import { byX, coverOf, heightOf, isPrimeSign, middleX, middleY, mostAgreed, without, type Line, type Node } from "./node.ts";
 
 export type ReadLine = (nodes: readonly Node[]) => Line;
 
@@ -145,7 +145,8 @@ function joinAccents(nodes: readonly Node[], readLine: ReadLine): Node[] {
     if (accent.kind !== "piece") continue;
     const { latex, wide } = ACCENTS[accent.piece]!;
     const [x0, x1] = [accent.box.x0 - 0.12, accent.box.x1 + 0.12];
-    const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.56 * accent.size;
+    // The narrowest wide tilde of TeX has 0.55, and its plain one at most 0.42 in the smallest type.
+    const isWide = wide !== undefined && accent.box.x1 - accent.box.x0 > 0.5 * accent.size;
     // A wide one is above the indices of what it covers.
     const reach = isWide ? 0.45 : 0.35;
     const under = list.filter((n) => n !== accent && n.kind !== "bracket" && n.box.y1 > accent.box.y1 && n.box.y0 > accent.box.y0 - 0.05 && n.box.y0 - accent.box.y1 < reach && n.size > accent.size * 0.6);
@@ -188,11 +189,11 @@ function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly No
   return best ?? letters;
 }
 
-/** A comma or a colon stands beside what an accent covers. Over a narrow letter the accent only reaches out to it. */
+/** A comma or a colon stands beside what an accent covers. Over a narrow letter the accent only reaches out to it. A prime does too when it is raised as far as it is without an accent. */
 function withoutMarksAround(nodes: readonly Node[]): Node[] {
   const list = byX(nodes);
-  const isLetter = (n: Node) => !(n.kind === "sign" && /^[,:;.]$/.test(n.latex));
-  const letters = list.filter(isLetter);
+  const isMark = (n: Node) => n.kind === "sign" && (/^[,:;.]$/.test(n.latex) || (isPrimeSign(n) && list[0]!.y - n.y > 0.32 * list[0]!.size));
+  const letters = list.filter((n) => !isMark(n));
   return letters.length === 0 ? [] : list.slice(list.indexOf(letters[0]!), list.indexOf(letters.at(-1)!) + 1);
 }
 
