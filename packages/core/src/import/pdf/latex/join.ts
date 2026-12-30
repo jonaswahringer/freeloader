@@ -48,13 +48,27 @@ const TOGETHER: readonly { left: string; right: string; latex: string }[] = [
   { left: "\\leftarrow", right: "\\to", latex: "\\longleftrightarrow" },
 ];
 
+/** Signs that have a command of their own when a stroke goes through them. */
+const STRUCK: Record<string, string> = { "=": "\\neq", "\\in": "\\notin", "|": "\\nmid", "\\|": "\\nparallel" };
+
+type Strikable = Extract<Node, { kind: "sign" | "bracket" }>;
+
+/** The sign that a stroke goes through. */
+function struckBy(stroke: Node, nodes: readonly Node[]): Strikable | undefined {
+  const off = (n: Node) => Math.abs(middleX(n) - middleX(stroke));
+  return nodes
+    .filter((n): n is Strikable => n.kind === "sign" || (n.kind === "bracket" && n.side === "either"))
+    .filter((n) => Math.abs(n.y - stroke.y) < 0.05 && n.box.x0 < stroke.box.x1 + 0.05 && n.box.x1 > stroke.box.x0 - 0.05)
+    .sort((a, b) => off(a) - off(b))[0];
+}
+
 function joinArrows(nodes: readonly Node[]): Node[] {
   let list = [...nodes];
   for (const stroke of nodes.filter((n) => isPiece(n, "\u0338"))) {
-    const struck = list.filter((n) => n.kind === "sign" && Math.abs(n.y - stroke.y) < 0.05).sort((a, b) => Math.abs(middleX(a) - middleX(stroke)) - Math.abs(middleX(b) - middleX(stroke)))[0];
-    if (struck?.kind !== "sign") continue;
-    const latex = struck.latex === "=" ? "\\neq" : struck.latex === "\\in" ? "\\notin" : `\\not${struck.latex}`;
-    list = [...without(list, [stroke, struck]), { ...struck, latex, box: coverOf([struck, stroke]) }];
+    const struck = struckBy(stroke, list);
+    if (!struck) continue;
+    const latex = STRUCK[struck.latex] ?? `\\not${/^\\/.test(struck.latex) ? "" : " "}${struck.latex}`;
+    list = [...without(list, [stroke, struck]), { ...struck, kind: "sign", latex, box: coverOf([struck, stroke]) }];
   }
   for (const { left, right, latex } of TOGETHER) {
     for (const a of list.filter((n) => isPiece(n, left) || isSign(n, left))) {

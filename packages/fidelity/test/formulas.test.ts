@@ -639,6 +639,10 @@ test("fractions in two rows that all but touch keep their halves", () => {
   assert.equal(read, "\\begin{gathered} \\tfrac{T}{2} + a \\\\ \\tfrac{t}{2} + b \\end{gathered}");
 });
 
+test("a stroke goes through a letter or a bar as well as through a relation", () => {
+  for (const latex of ["\\not p + m", "\\not D \\psi", "x \\nmid y", "x \\nparallel y", "| a | \\neq | b |", "\\not\\subset A", "a_{i \\neq j}"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same numbers between 0 and 1 in every run. */
 function* numbers(seed: number): Generator<number, never> {
   for (let n = seed; ; ) yield (n = (n * 48271) % 2147483647) / 2147483647;
