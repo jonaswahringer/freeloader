@@ -220,6 +220,18 @@ for (const [what, first, second, below] of CLOSE_ROWS) {
   });
 }
 
+const HALF_CLOSE_TO_ROW: [first: string, second: string, below: number][] = [
+  ["a + \\tfrac{x + y + z + w}{c}", "a + ( x )^{2 k} b", 13],
+  ["\\tfrac{x + y + z + w}{c}", "a x_{i}^{2 k} b", 14],
+  ["\\frac{x + y + z + w}{c}", "\\sum_{i = 1}^{2 k} b + c", 24],
+];
+
+for (const [first, second, below] of HALF_CLOSE_TO_ROW) {
+  test(`a fraction takes nothing of ${second} in the next row, as its halves stand at the middle`, () => {
+    assert.equal(formulaToLatex(printRows(first, second, below)), `\\begin{gathered} ${first} \\\\ ${second} \\end{gathered}`);
+  });
+}
+
 const NOT_ONLY_SMALL: [what: string, page: PrintedFormula, latex: string][] = [
   ["what is proven as it is", print("x_{a}"), "x_{a}"],
   ["an index that is small in part", inSmallestType(print("x_{a b}"), "b"), "x_{a b}"],

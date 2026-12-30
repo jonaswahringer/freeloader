@@ -243,11 +243,14 @@ function closestTo(rule: Box, nodes: readonly Node[], walls: readonly Box[], sid
   const isOnSide = (n: Node) => (side === "over" ? middleY(n) < y : middleY(n) > y) && distance(n) > -0.12 && distance(n) < wall;
   const inside = nodes.filter((n) => isOnSide(n) && middleX(n) > rule.x0 - 0.05 && middleX(n) < rule.x1 + 0.05).sort((a, b) => distance(a) - distance(b));
   if (inside.length === 0 || distance(inside[0]!) > 0.75) return [];
-  const own = withLimits(hangingAt(inside[0]!, inside, 0.22), inside.filter((n) => n.box.x0 > rule.x0 - 0.1 && n.box.x1 < rule.x1 + 0.1), side);
+  const off = (half: readonly Node[]) => Math.abs(centreOf(half) - (rule.x0 + rule.x1) / 2);
+  // Halves stand at the middle of their line. One that doesn't has signs of the next row in it, which are a little further away.
+  const hanging = [0.22, 0.08, 0, -0.1].map((slack) => hangingAt(inside[0]!, inside, slack));
+  const closest = hanging.find((half) => off(half) < 0.08) ?? hanging[0]!;
+  const own = withLimits(closest, inside.filter((n) => n.box.x0 > rule.x0 - 0.1 && n.box.x1 < rule.x1 + 0.1), side);
   // A fraction in an index has halves of the smallest size. Around the lower one there can be the other index of the same letter.
   if (inside[0]!.size < 0.6 && largest(own) < 0.85) {
     const small = hangingAt(inside[0]!, inside.filter((n) => n.size < 0.6), 0.08);
-    const off = (half: readonly Node[]) => Math.abs(centreOf(half) - (rule.x0 + rule.x1) / 2);
     // An index can happen to stand at the middle too. Then its letter is at its left, and the whole row is at the middle.
     const isIndex = off(own) < off(small) && own.some((n) => !small.includes(n) && n.box.x1 < coverOf(small).x0 + 0.05);
     if (off(small) < 0.08 && !isIndex) return small;
