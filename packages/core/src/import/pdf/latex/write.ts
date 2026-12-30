@@ -59,7 +59,7 @@ function writeLine({ items }: Line, style: Style, mark?: Item, start = "& "): st
 }
 
 /** TeX sets no space of its own beside a word such as "where". */
-const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && (n.face === undefined || n.latex === "-"));
+const isSpaced = (before: Item, { node, gap }: Item): boolean => gap > 0.2 && before.node !== undefined && [before.node, node].some((n) => n?.kind === "word") && ![before.node, node].some((n) => n?.kind === "sign" && !/^[A-Za-z0-9]$/.test(n.latex) && (n.face === undefined || n.latex === "-"));
 
 /** A command that ends in a letter needs a space before the next letter. Elsewhere one space keeps the parts apart. */
 const joinWords = (parts: readonly string[]): string => parts.filter((p) => p !== "").join(" ");

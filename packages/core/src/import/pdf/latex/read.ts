@@ -593,8 +593,7 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     const before = items.at(-1);
     const next = sorted[i];
     const box = coverOf(small);
-    // Closer to the next sign than to the last one, it belongs in front of that. Nothing belongs in front of a closing bracket.
-    const isInFront = !before || (next !== undefined && !(next.kind === "bracket" && next.side === "close") && box.x0 - end > 0.35 && next.box.x0 - box.x1 < 0.12);
+    const isInFront = !before || (next !== undefined && belongsToNext(small, { before: before.node, gap: box.x0 - end }, { next, gap: next.box.x0 - box.x1 }));
     // The prime of a lowered index stands about on the line, and what is raised above it.
     const isRaised = (n: Node) => (before?.node && !isInFront && before.node.kind !== "covered" && isTall(before.node) ? middleY(n) < middleY(before.node) : (n.kind === "sign" || n.kind === "word" ? n.y < y - (isPrimeSign(n) ? 0.2 : 0.05) * size : middleY(n) < y - 0.25 * size));
     const { raised: allRaised, lowered } = splitScripts(small, isRaised, { y, size });
@@ -616,6 +615,16 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
     end = Math.max(end, box.x1);
   }
   return { items, size };
+}
+
+/** Whether small signs are indices of the next sign and not of the last one, as the number in {}^{14} C is. */
+function belongsToNext(small: readonly Node[], { before, gap }: { before: Node | undefined; gap: number }, { next, gap: gapAfter }: { next: Node; gap: number }): boolean {
+  if (next.kind === "bracket" && next.side === "close") return false;
+  if (gap > 0.35 && gapAfter < 0.12) return true;
+  if (next.kind !== "word" && !(next.kind === "sign" && /^[A-Za-z]$/.test(next.latex))) return false;
+  // No relation, sum or comma is raised to a power.
+  const hasNoPower = before?.kind === "sign" && (/^[,;+-]$/.test(before.latex) || (RELATIONS.has(before.latex) && !/^[<>]$/.test(before.latex)));
+  return hasNoPower && small.every((n) => n.y < next.y - 0.2 * next.size && (n.kind === "bracket" || (n.kind === "sign" && /^[0-9]$/.test(n.latex))));
 }
 
 interface Scripts { readonly raised: readonly Node[]; readonly lowered: readonly Node[] }
