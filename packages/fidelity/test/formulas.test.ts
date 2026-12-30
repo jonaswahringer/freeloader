@@ -401,6 +401,13 @@ test("an exponent that stands higher than the prime before it belongs to the let
   for (const latex of ["{w'}^{2} + w^{\\prime 2}", "\\frac{{\\overline{w}'}^{2}}{w}", "{n'}_{+}^{- 1} b", "{A_{i}^{+}}'"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("a raised name in the smallest type is raised at the letter, not at the index under it", () => {
+  const page = inSmallestType(print("L_{c_{g} = 1}^{\\mathrm{b} H} = P"), "b", "H");
+  // The paper this comes from raises it a little less.
+  const signs = page.signs.map((s) => (s.text === "b" || s.text === "H" ? { ...s, baseline: s.baseline + 0.8, box: { ...s.box, y0: s.box.y0 + 0.8, y1: s.box.y1 + 0.8 } } : s));
+  assert.equal(formulaToLatex({ ...page, signs }), "L_{c_{g} = 1}^{\\mathrm{b} H} = P");
+});
+
 const HALF_CLOSE_TO_ROW: [first: string, second: string, below: number][] = [
   ["a + \\tfrac{x + y + z + w}{c}", "a + ( x )^{2 k} b", 13],
   ["\\tfrac{x + y + z + w}{c}", "a x_{i}^{2 k} b", 14],

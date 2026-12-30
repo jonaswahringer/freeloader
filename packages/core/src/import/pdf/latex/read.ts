@@ -690,10 +690,13 @@ function splitScripts(small: readonly Node[], isRaised: (n: Node) => boolean, li
   const raised: Node[] = [], lowered: Node[] = [];
   const direct = small.filter((n) => n.size > size * 0.85);
   for (const n of direct) (isRaised(n) ? raised : lowered).push(n);
-  for (const n of small.filter((s) => !direct.includes(s))) {
+  for (const run of runsOf(small.filter((s) => !direct.includes(s)))) {
+    const n = run[0]!;
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.2) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
     const base = direct.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-    (n.y < top || (raised.includes(base) && n.y < bottom) ? raised : lowered).push(n);
+    // With nothing in front of it, it is no index of an index, but one of the letter in even smaller type.
+    const isFirst = direct.every((m) => m.box.x0 > n.box.x0 - 0.05);
+    (n.y < top || ((raised.includes(base) || isFirst) && n.y < bottom) ? raised : lowered).push(...run);
   }
   return { raised, lowered };
 }
