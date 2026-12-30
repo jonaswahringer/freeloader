@@ -388,6 +388,11 @@ for (const [what, first, second, below] of CLOSE_ROWS) {
   });
 }
 
+test("an exponent that goes on after a sum stays in its row, also right over a letter of the next one", () => {
+  const [first, second] = ["e^{- 4 \\sum_{i j k l = 1} \\: J - 2 \\sum_{i j k l = 1} \\: K}", "a = b + c + d + e + f + g + h"];
+  assert.equal(formulaToLatex(printRows(first, second, 12)), `\\begin{gathered} ${first.replaceAll("\\: ", "")} \\\\ ${second} \\end{gathered}`);
+});
+
 const HALF_CLOSE_TO_ROW: [first: string, second: string, below: number][] = [
   ["a + \\tfrac{x + y + z + w}{c}", "a + ( x )^{2 k} b", 13],
   ["\\tfrac{x + y + z + w}{c}", "a x_{i}^{2 k} b", 14],

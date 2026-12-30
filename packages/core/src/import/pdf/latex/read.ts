@@ -536,10 +536,16 @@ function splitRows(nodes: readonly Node[]): Node[][] {
   for (const index of runsOf(nodes.filter((n) => !main.includes(n))).sort((a, b) => b[0]!.size - a[0]!.size)) {
     const n = index[0]!;
     const cost = (m: Node) => Math.max(0, n.box.x0 - m.box.x1, m.box.x0 - n.box.x0 + 0.3) + 1.5 * Math.max(0, m.box.y0 - middleY(n), middleY(n) - m.box.y1);
-    const best = lines.map((line) => ({ line, cost: Math.min(...line.all.filter((m) => m.size > n.size + 0.05).map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!;
-    best.line.all.push(...index);
+    const best = lines.find((line) => line.all.some((m) => goesOnAs(m, n, main))) ?? lines.map((line) => ({ line, cost: Math.min(...line.all.filter((m) => m.size > n.size + 0.05).map(cost)) })).sort((a, b) => a.cost - b.cost)[0]!.line;
+    best.all.push(...index);
   }
   return lines.map((l) => l.all).sort((a, b) => baseline(a) - baseline(b));
+}
+
+/** Whether a small sign stands on the line of one before it, with no letter between them that it could be an index of. After a sum there is more space. */
+function goesOnAs(before: Node, n: Node, letters: readonly Node[]): boolean {
+  if (Math.abs(before.y - n.y) > 0.01 || Math.abs(before.size - n.size) > 0.02 || before.box.x1 > n.box.x0) return false;
+  return !letters.some((m) => m.box.x1 > before.box.x1 && m.box.x0 < n.box.x0 && m.box.y0 < n.box.y1 && m.box.y1 > n.box.y0);
 }
 
 /** The number of several rows stands far beside them, at a height that is none of theirs. */
