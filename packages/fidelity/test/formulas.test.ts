@@ -446,6 +446,20 @@ test("a bold Delta that has the code of the sign for a difference stays bold", (
   assert.equal(formulaToLatex(withFonts(print("\\Delta = 1"), { Δ: ["∆", "CMBX10"] })), "\\boldsymbol{\\Delta} = 1");
 });
 
+test("the signs of the AMS fonts are read by the names they have there, which stand for others elsewhere", () => {
+  const read = (name: string, text: string, font: string) => {
+    const page = print("a = b");
+    return formulaToLatex({ ...page, signs: page.signs.map((s) => (s.text === "=" ? { ...s, name, text, font } : s)) });
+  };
+  assert.equal(read("muchless", "≪", "MSAM10"), "a \\lll b");
+  assert.equal(read("dblarrowright", "⇒", "MSAM10"), "a \\rightrightarrows b");
+  assert.equal(read("triangleright", "⊲", "MSAM10"), "a \\vartriangleright b");
+  assert.equal(read("followsorequal", "≿", "MSAM10"), "a \\succsim b");
+  assert.equal(read("followsorequal", "≿", "MSBM10"), "a \\succapprox b");
+  assert.equal(read("notlessorslnteql", "\uFFFD", "MSBM10"), "a \\nleqslant b");
+  assert.equal(read("precedeornoteqvlnt", "⋨", "MSBM10"), "a \\precnsim b");
+});
+
 /** The same page with some signs from other fonts. */
 function withFonts(page: PrintedFormula, others: Record<string, [text: string, font: string]>): PrintedFormula {
   return { ...page, signs: page.signs.map((s) => (others[s.text] ? { ...s, text: others[s.text]![0], font: others[s.text]![1] } : s)) };

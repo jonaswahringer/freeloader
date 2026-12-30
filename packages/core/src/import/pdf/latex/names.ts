@@ -29,6 +29,22 @@ export const MATHABX: Record<string, string> = {
 };
 export const MATHABX_LARGE: Record<string, string> = { ydieresis: "∑", Abreve: "~", r: "~" };
 
+/**
+ * What the two fonts of the AMS call the signs that have no character of their own, or that other
+ * fonts have another sign for: "emptyset" is a circle here. From the fonts' own tables, as LaTeX.
+ */
+export const AMS_A: Record<string, string> = {
+  squaresmallsolid: "\\centerdot", diamond: "\\lozenge", diamondsolid: "\\blacklozenge", satisfies: "\\vDash", dblarrowleft: "\\leftleftarrows", dblarrowright: "\\rightrightarrows", circleequal: "\\circeq", equalorprecedes: "\\curlyeqprec", equalorfollows: "\\curlyeqsucc", muchless: "\\lll", muchgreater: "\\ggg",
+  triangleright: "\\vartriangleright", triangleleft: "\\vartriangleleft", triangle: "\\vartriangle", triangleinv: "\\triangledown", star: "\\bigstar", proportional: "\\varpropto", smile: "\\smallsmile", frown: "\\smallfrown", circleminus: "\\circleddash",
+};
+export const AMS_B: Record<string, string> = {
+  lessornotequal: "\\lvertneqq", greaterornotequal: "\\gvertneqq", notlessorslnteql: "\\nleqslant", notgreaterorslnteql: "\\ngeqslant", notlessdblequal: "\\nleqq", notgreaterdblequal: "\\ngeqq", lessornotsimilar: "\\lnsim", greaterornotsimilar: "\\gnsim",
+  notprecedesoreql: "\\npreceq", notfollowsoreql: "\\nsucceq", precedesorequal: "\\precapprox", followsorequal: "\\succapprox", similar: "\\thicksim", approxequal: "\\thickapprox",
+  notsubsetoreql: "\\varsubsetneq", notsupersetoreql: "\\varsupsetneq", subsetornoteql: "\\varsubsetneqq", supersetornoteql: "\\varsupsetneqq", notsubsetordbleql: "\\nsubseteqq", notsupersetordbleql: "\\nsupseteqq",
+  barshort: "\\shortmid", parallelshort: "\\shortparallel", notshortbar: "\\nshortmid", notshortparallel: "\\nshortparallel", integerdivide: "\\smallsetminus", emptyset: "\\varnothing", planckover2pi: "\\hslash",
+  kappa: "\\varkappa", k: "\\Bbbk", Digamma: "\\digamma", beth: "\\beth", gimel: "\\gimel", daleth: "\\daleth", eth: "\\eth", Finv: "\\Finv", Gmir: "\\Game",
+};
+
 /** Signs that also come larger, for a whole row of terms. */
 export const LARGE: Record<string, string> = { "∪": "⋃", "∩": "⋂", "⊎": "⨄", "⊔": "⨆", "∧": "⋀", "∨": "⋁", "⊙": "⨀", "⊕": "⨁", "⊗": "⨂" };
 
@@ -78,6 +94,13 @@ export const COMMANDS: Record<string, string> = {
   "⇝": "\\rightsquigarrow", "↠": "\\twoheadrightarrow", "⇉": "\\rightrightarrows", "⇢": "\\dashrightarrow", "⇠": "\\dashleftarrow", "⇕": "\\Updownarrow", "↕": "\\updownarrow", "⊲": "\\lhd", "⊳": "\\rhd", "⊴": "\\trianglelefteq", "⊵": "\\trianglerighteq",
   "⋐": "\\Subset", "⋑": "\\Supset", "⊑": "\\sqsubseteq", "⊒": "\\sqsupseteq", "≶": "\\lessgtr", "≷": "\\gtrless", "≑": "\\doteqdot", "⊩": "\\Vdash", "≾": "\\precsim", "≿": "\\succsim", "⋘": "\\lll", "⋙": "\\ggg", "⋔": "\\pitchfork", "⌣": "\\smile", "⌢": "\\frown",
   "⋉": "\\ltimes", "⋊": "\\rtimes", "⊠": "\\boxtimes", "⊛": "\\circledast", "⨿": "\\amalg", "⊺": "\\intercal", "‵": "\\backprime", "∵": "\\because", "∁": "\\complement", "℧": "\\mho",
+  "⊡": "\\boxdot", "⊞": "\\boxplus", "⊟": "\\boxminus", "⟳": "\\circlearrowright", "⟲": "\\circlearrowleft", "⇋": "\\leftrightharpoons", "⊪": "\\Vvdash", "↞": "\\twoheadleftarrow", "⇇": "\\leftleftarrows", "⇈": "\\upuparrows", "⇊": "\\downdownarrows", "↾": "\\upharpoonright", "⇂": "\\downharpoonright", "↿": "\\upharpoonleft", "⇃": "\\downharpoonleft",
+  "↣": "\\rightarrowtail", "↢": "\\leftarrowtail", "⇆": "\\leftrightarrows", "⇄": "\\rightleftarrows", "↰": "\\Lsh", "↱": "\\Rsh", "↭": "\\leftrightsquigarrow", "↫": "\\looparrowleft", "↬": "\\looparrowright", "⇛": "\\Rrightarrow", "⇚": "\\Lleftarrow", "↶": "\\curvearrowleft", "↷": "\\curvearrowright", "⊸": "\\multimap", "↚": "\\nleftarrow", "↛": "\\nrightarrow", "↮": "\\nleftrightarrow", "⇍": "\\nLeftarrow", "⇏": "\\nRightarrow", "⇎": "\\nLeftrightarrow",
+  "≦": "\\leqq", "≧": "\\geqq", "⪅": "\\lessapprox", "⪆": "\\gtrapprox", "⪕": "\\eqslantless", "⪖": "\\eqslantgtr", "⋞": "\\curlyeqprec", "⋟": "\\curlyeqsucc", "⋚": "\\lesseqgtr", "⋛": "\\gtreqless", "⪋": "\\lesseqqgtr", "⪌": "\\gtreqqless", "⋖": "\\lessdot", "⋗": "\\gtrdot", "≗": "\\circeq", "≖": "\\eqcirc", "≓": "\\risingdotseq", "≒": "\\fallingdotseq", "≏": "\\bumpeq", "≎": "\\Bumpeq", "∽": "\\backsim", "⋍": "\\backsimeq", "≂": "\\eqsim", "≊": "\\approxeq",
+  "≮": "\\nless", "≯": "\\ngtr", "≰": "\\nleq", "≱": "\\ngeq", "⪇": "\\lneq", "⪈": "\\gneq", "≨": "\\lneqq", "≩": "\\gneqq", "⪉": "\\lnapprox", "⪊": "\\gnapprox", "⊀": "\\nprec", "⊁": "\\nsucc", "⋨": "\\precnsim", "⋩": "\\succnsim", "⪵": "\\precneqq", "⪶": "\\succneqq", "⪹": "\\precnapprox", "⪺": "\\succnapprox", "≁": "\\nsim", "≇": "\\ncong", "∤": "\\nmid", "∦": "\\nparallel", "∄": "\\nexists",
+  "⊏": "\\sqsubset", "⊐": "\\sqsupset", "⫅": "\\subseteqq", "⫆": "\\supseteqq", "⊈": "\\nsubseteq", "⊉": "\\nsupseteq", "⊋": "\\supsetneq", "⫋": "\\subsetneqq", "⫌": "\\supsetneqq", "⊬": "\\nvdash", "⊮": "\\nVdash", "⊭": "\\nvDash", "⊯": "\\nVDash", "⋪": "\\ntriangleleft", "⋫": "\\ntriangleright", "⋬": "\\ntrianglelefteq", "⋭": "\\ntrianglerighteq",
+  "▷": "\\triangleright", "◁": "\\triangleleft", "★": "\\bigstar", "▲": "\\blacktriangle", "▼": "\\blacktriangledown", "▶": "\\blacktriangleright", "◀": "\\blacktriangleleft", "≬": "\\between", "⊻": "\\veebar", "⊼": "\\barwedge", "⩞": "\\doublebarwedge", "⋏": "\\curlywedge", "⋎": "\\curlyvee", "⋓": "\\Cup", "⋒": "\\Cap", "⋋": "\\leftthreetimes", "⋌": "\\rightthreetimes", "∔": "\\dotplus", "⋇": "\\divideontimes", "⊚": "\\circledcirc", "⊝": "\\circleddash",
+  "Ⓢ": "\\circledS", "∡": "\\measuredangle", "∢": "\\sphericalangle", "⧸": "\\diagup", "⧹": "\\diagdown", "϶": "\\backepsilon",
   "%": "\\%", "#": "\\#", "&": "\\&", "$": "\\$", "_": "\\_", "\\": "\\backslash", "§": "\\S", "¶": "\\P", "°": "{}^{\\circ}",
 };
 

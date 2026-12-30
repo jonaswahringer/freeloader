@@ -1,6 +1,6 @@
 import type { Box } from "../engine.ts";
 import { plainLetter } from "./alphabets.ts";
-import { ACCENTS, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
+import { ACCENTS, AMS_A, AMS_B, BRACKET_PIECES, BRACKETS, CHARACTERS, COMMANDS, LARGE, MATHABX, MATHABX_LARGE, OPERATORS } from "./names.ts";
 import { cover, heightOf, middleY, type Face, type Node, type Placed } from "./node.ts";
 import type { PrintedFormula, Sign } from "./printed.ts";
 import { ROOT_LINE, symbolCharacter } from "./symbol.ts";
@@ -58,11 +58,13 @@ const lineSize = (size: number): number => (size > 0.75 ? 1 : size);
 /** The end of a name that only says how large the sign is. */
 const SIZED = /(?:display|text|bigg?|Bigg?|big\d|\.\w+)$/;
 
+const amsSign = (name: string, font: string): string | undefined => (font.startsWith("MSAM") ? AMS_A[name] : font.startsWith("MSBM") ? AMS_B[name] : undefined);
+
 function characterOf({ name, text, font }: Sign): string | undefined {
   if (name !== undefined) {
     if (font.startsWith("TeX-mathx")) return MATHABX_LARGE[name];
     if (/^TeX-math[ab]/.test(font)) return MATHABX[name];
-    const known = CHARACTERS[name] ?? CHARACTERS[name.replace(SIZED, "")];
+    const known = amsSign(name, font) ?? CHARACTERS[name] ?? CHARACTERS[name.replace(SIZED, "")];
     if (known !== undefined) return /(?:display|text)$/.test(name) ? (LARGE[known] ?? known) : known;
     // A math font can give its letters any code, but not any name.
     if (/^[A-Za-z]$/.test(name)) return name;
