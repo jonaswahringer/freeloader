@@ -51,6 +51,7 @@ const FORMULAS = [
   "\\frac{\\displaystyle \\int_{0}^{1} x d x}{y} = \\int_{0}^{1} x + {\\textstyle \\int_{0}^{1}} x",
   "\\frac{a}{b} \\bigg|_{x} = \\frac{a}{c} \\bigg|_{y} + \\left| \\frac{a}{b} \\right|_{z}",
   "\\textstyle x = \\underset{g \\in V}{\\mathrm{argmin}} \\ \\frac{1}{2} f + \\underset{g}{\\mathrm{argmax}} \\ f",
+  "\\sqrt{\\tilde{p}^{[ j ]}} \\underset{\\widetilde{\\jmath} \\in \\widetilde{\\mathbb{P}}^{[ j ]}}{\\mathrm{diag}} ( x )",
 ];
 
 for (const latex of FORMULAS) {

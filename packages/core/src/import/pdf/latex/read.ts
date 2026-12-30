@@ -396,7 +396,7 @@ function centredOn(middle: number, small: readonly Node[], seeds: readonly Node[
 
 /**
  * Something small can be set right under or over a letter, or over a few terms with their indices,
- * as in \\overset{(3)}{R}. An index stands at the right.
+ * as in \\overset{(3)}{R}. An index stands at the right. That of a word starts so far right that its label can be a little off.
  */
 function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
   let list = [...nodes];
@@ -411,7 +411,7 @@ function joinStacks(nodes: readonly Node[], readLine: ReadLine): Node[] {
       const seeds = small.filter((n) => middleX(n) > first.box.x0 && middleX(n) < first.box.x1);
       if (seeds.length === 0) continue;
       const beside = list.filter((n) => !isMain(n) && !small.includes(n) && middleY(n) > first.box.y0 && n.box.x0 > first.box.x0);
-      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, 0.06) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
+      const stack = bodiesFrom(line, beside).map((body) => ({ body, label: centredOn(centreOf(body), small, seeds, body.length === 1 && first.kind === "word" ? 0.15 : 0.06) })).find(({ body, label }) => label && isLabel(label, body, small, list.filter((n) => isMain(n) && Math.abs(n.y - first.y) >= 0.3)) && !line.some((n) => !body.includes(n) && isOver(coverOf(label).x0, coverOf(label).x1, n)));
       if (!stack?.label) continue;
       const { body, label } = stack;
       list = [...without(list, [...body, ...label]), { kind: "covered", command: side === "under" ? "\\underset" : "\\overset", side, body: readLine(body), label: readLine(label), box: coverOf([...body, ...label]), y: first.y, size: first.size }];
