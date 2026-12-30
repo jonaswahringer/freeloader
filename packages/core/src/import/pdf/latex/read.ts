@@ -112,7 +112,7 @@ class Reader {
   #readCovered(rule: Box, nodes: readonly Node[], walls: readonly Box[]): Found | undefined {
     for (const [side, command] of [["under", "\\overline"], ["over", "\\underline"]] as const) {
       const body = closestTo(rule, nodes, walls, side);
-      if (body.length === 0) continue;
+      if (body.every((n) => n.kind === "piece")) continue;
       const box = coverOf(body);
       if (Math.abs(box.x0 - rule.x0) > 0.25 || Math.abs(box.x1 - rule.x1) > 0.25) continue;
       const { line, y } = this.#readPart(body);
@@ -595,7 +595,10 @@ function toLine(nodes: readonly Node[], readLine: (own: readonly Node[]) => Line
   const reach = (n: Node) => (!isExact(n) ? 0.6 : isSmallest ? 0.05 : 0.12);
   // What is raised at a lowered letter can be back on the line, but stands over the index of that letter then.
   const isOverIndex = (n: Node) => isSmallest && nodes.some((m) => m.kind === "sign" && m.y - n.y > 0.2 && Math.abs(m.box.x0 - n.box.x0) < 0.1);
-  const isMain = (n: Node) => n.size > size * 0.85 && Math.abs(n.y - y) < reach(n) && !isOverIndex(n);
+  const large = nodes.filter((n) => n.size > size * 0.85);
+  const onLine = new Set(large.filter((n) => Math.abs(n.y - y) < reach(n) && !isOverIndex(n)));
+  // Something always is on the line, or reading what isn't would never end.
+  const isMain = (n: Node) => (onLine.size > 0 ? onLine.has(n) : large.includes(n));
   const items: Item[] = [];
   let end = sorted[0]!.box.x0;
   for (let i = 0; i < sorted.length; ) {

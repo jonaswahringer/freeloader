@@ -535,3 +535,26 @@ test("equal things are paired in the cheapest way there is", () => {
 test("the judge accepts an index at the left of a letter, where nothing else could have it", () => {
   assert.equal(faultIn("x = {}^{3} R", print("x = {}^{3} R")), undefined);
 });
+
+/** The same numbers between 0 and 1 in every run. */
+function* numbers(seed: number): Generator<number, never> {
+  for (let n = seed; ; ) yield (n = (n * 48271) % 2147483647) / 2147483647;
+}
+
+/** A page with signs and lines missing, and some signs elsewhere, as when a formula is cut out wrong. */
+function damaged(page: PrintedFormula, random: Generator<number, never>): PrintedFormula {
+  const next = () => random.next().value;
+  const isKept = () => next() > 0.25;
+  const signs = page.signs.filter(isKept).map((s) => {
+    if (next() > 0.2) return s;
+    const [dx, dy] = [(next() - 0.5) * s.size, (next() - 0.5) * s.size];
+    return { ...s, x: s.x + dx, baseline: s.baseline + dy, box: { x0: s.box.x0 + dx, x1: s.box.x1 + dx, y0: s.box.y0 + dy, y1: s.box.y1 + dy } };
+  });
+  return { ...page, signs, shapes: page.shapes.filter(isKept) };
+}
+
+test("a formula that is cut out wrong never breaks the reader", () => {
+  const random = numbers(7);
+  const pages = ["\\underbrace{\\underline{C} + \\underline{H}}_{n} + 1", "e^{x_{( \\omega_{1}^{( 1 )} = \\omega_{2}^{( 1 )} )}}", "\\widehat{a b}_{c} + \\widetilde{x y}^{2} z", "\\sum_{i = 1}^{n} \\frac{\\overline{x}_{i}'}{\\sqrt{y}} \\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"].map((latex) => withTips(print(latex)));
+  for (const page of pages) for (let i = 0; i < 1000; i++) assert.doesNotThrow(() => formulaToLatex(damaged(page, random)));
+});

@@ -190,6 +190,7 @@ function centredUnder(accent: Node, letters: readonly Node[], nodes: readonly No
   const isSmall = (n: Node | undefined) => n !== undefined && n.size < 0.85 * size;
   const row = byX(nodes.filter((n) => n.kind !== "piece" && n.box.y0 > accent.box.y0 && n.box.y0 < y + 0.2 && n.box.y1 < y + 0.6));
   const [first, last] = [row.indexOf(byX(letters)[0]!), row.indexOf(byX(letters).at(-1)!)];
+  if (first < 0 || last < 0) return letters;
   // A longer run can happen to be centred too, so what sticks out counts against it.
   const cost = (own: readonly Node[]) => off(own) + 0.05 * (coverOf(own).x1 - coverOf(own).x0);
   let best: readonly Node[] | undefined;
