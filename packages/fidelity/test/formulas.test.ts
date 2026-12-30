@@ -276,6 +276,10 @@ test("a line over a letter in a lower row makes no fraction with the row above",
   for (const latex of ["x = \\begin{cases} x & y \\\\ \\overline{n_{i}} \\cdot x & z \\end{cases}", "x = \\begin{cases} x & y \\\\ \\overline{L} & z \\end{cases}", "\\frac{\\mu}{n_{i}} + \\frac{x}{L}"]) assert.equal(formulaToLatex(print(latex)), latex);
 });
 
+test("a limit at the middle of arg max stands under both words, and one at the middle of max only under that", () => {
+  for (const latex of ["0 = \\operatorname*{arg\\,max}_{- z_{t} \\leq d \\leq y_{t} / 2} E", "0 = \\arg \\min_{- z_{t} \\leq d \\leq y_{t} / 2} E", "\\operatorname*{arg\\,min}_{x} f + \\arg z"]) assert.equal(formulaToLatex(print(latex)), latex);
+});
+
 /** The same page as Word and MathType print it: signs from the Symbol font under its private codes, and brackets, sums and roots from larger type. */
 function fromWord(page: PrintedFormula): PrintedFormula {
   const codes: Record<string, number> = { "(": 0x28, ")": 0x29, "=": 0x3d, "+": 0x2b, "-": 0x2d, α: 0x61, "∈": 0xce, "∞": 0xa5, "∑": 0xe5, "√": 0xd6, "∫": 0xf2, ϕ: 0x66, φ: 0x6a };

@@ -345,8 +345,8 @@ function hangingAt(first: Node, nodes: readonly Node[], slack: number): Node[] {
 
 /** Gives sums and words such as "lim" what stands under and over them. */
 function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
-  let list = [...nodes];
-  const operators = byX(nodes.filter((n) => n.kind === "operator" && !n.under && !n.over && !n.isPlain));
+  let list = joinArgs(nodes);
+  const operators = byX(list.filter((n) => n.kind === "operator" && !n.under && !n.over && !n.isPlain));
   for (const operator of operators) {
     if (operator.kind !== "operator") continue;
     const others = operators.filter((o) => o !== operator);
@@ -357,6 +357,20 @@ function joinLimits(nodes: readonly Node[], readLine: ReadLine): Node[] {
     if (under.length + over.length === 0) continue;
     const from = [operator, ...under, ...over];
     list = [...without(list, from), { ...operator, box: coverOf(from), ...(under.length > 0 ? { under: readLine(under) } : {}), ...(over.length > 0 ? { over: readLine(over) } : {}) }];
+  }
+  return list;
+}
+
+/** "arg max" is one operator when its limit stands under the middle of both words. */
+function joinArgs(nodes: readonly Node[]): Node[] {
+  let list = [...nodes];
+  for (const arg of nodes) {
+    if (arg.kind !== "operator" || arg.latex !== "\\arg") continue;
+    const next = list.find((n) => n.kind === "operator" && /^\\(max|min)$/.test(n.latex) && Math.abs(n.y - arg.y) < 0.02 && Math.abs(n.box.x0 - arg.box.x1) < 0.4);
+    if (next?.kind !== "operator") continue;
+    const both: Node = { ...next, latex: `\\operatorname*{arg\\,${next.latex.slice(1)}}`, box: coverOf([arg, next]) };
+    const limit = limitsOf(both, "under", list.filter((n) => n.size < 0.85 * both.size));
+    if (limit.length > 0 && Math.abs(centreOf(limit) - middleX(both)) < 0.1) list = [...without(list, [arg, next]), both];
   }
   return list;
 }
