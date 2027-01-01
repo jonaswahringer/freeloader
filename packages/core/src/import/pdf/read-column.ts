@@ -3,6 +3,7 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
+import { isBetweenLines, justifiedEdges, splitParagraphs } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
@@ -102,7 +103,7 @@ class Reader {
     const last = rows[rows.length - 1]!;
     this.#out.elements.push({
       kind, page: first.page, column: this.#column.index, entries, first, last,
-      indent: first.x0 - this.#column.left, textIndent: last.x0 - this.#column.left, right: this.#column.right,
+      indent: first.x0 - this.#column.left, textIndent: last.x0 - this.#column.left, left: this.#column.left, right: this.#column.right,
       ...extra,
     });
   }
@@ -116,7 +117,7 @@ class Reader {
       if (marker !== undefined || !entry) {
         const pieces = linesOf(row);
         entry = { marker, lines: [marker === undefined ? pieces : pieces.slice(pieces.findIndex((p) => p.text.trim()) + 1)] };
-        this.#out.notes.push({ kind: "footnote", page: row.page, column: this.#column.index, entries: [entry], first: row, last: row, indent: 0, textIndent: 0, right: this.#column.right });
+        this.#out.notes.push({ kind: "footnote", page: row.page, column: this.#column.index, entries: [entry], first: row, last: row, indent: 0, textIndent: 0, left: this.#column.left, right: this.#column.right });
       } else {
         entry.lines.push(linesOf(row));
         this.#out.notes[this.#out.notes.length - 1]!.last = row;
@@ -260,6 +261,8 @@ class Reader {
     const left = this.#column.left + this.#m.bodySize * 1.7;
     const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1
       && (!last || (Math.abs(r.size - last.size) < 0.15 && r.baseline - last.baseline < r.size * 2.2)));
+    const edges = justifiedEdges(rows);
+    if (edges) return this.#split(rows, edges);
     if (Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
       this.#push("verse", rows, rows.map((r) => ({ lines: [r.cells[0]!.pieces] })));
       return;
@@ -285,10 +288,12 @@ class Reader {
     // list item at the top of a column, not two paragraphs of one line.
     const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
     const left = isBlock ? first.x0 : this.#column.left;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
-    for (const p of splitParagraphs(rows, { left, right: this.#column.right }, this.#m)) {
-      this.#push("paragraph", p.rows, [{ lines: p.rows.map(linesOf) }], { opens: p.indented });
-    }
+    const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#m) || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
+    this.#split(rows, { left, right: this.#column.right });
+  }
+
+  #split(rows: readonly Row[], edges: { left: number; right: number }): void {
+    for (const p of splitParagraphs(rows, edges, this.#m)) this.#push("paragraph", p.rows, [{ lines: p.rows.map(linesOf) }], { opens: p.indented });
   }
 
   /** Whether a row in the middle of running text begins something else. */
@@ -334,56 +339,4 @@ function dropPrefix(line: TextLine, count: number): TextLine {
     left -= n;
   }
   return trimPieces(out);
-}
-
-// MARK: Paragraphs
-
-export interface Paragraph { rows: Row[]; indented: boolean }
-
-/**
- * Splits running text where a new paragraph starts: at a first-line indent, at
- * a larger gap, or after a line that ends although the next word had room.
- */
-export function splitParagraphs(rows: readonly Row[], edges: { left: number; right: number; ragged?: boolean }, metrics: Metrics): Paragraph[] {
-  const out: Paragraph[] = [];
-  let hangsAt: number | undefined;
-  rows.forEach((row, i) => {
-    const current = out[out.length - 1];
-    const above = rows[i - 1];
-    const indent = row.besideDropCap ? 0 : row.x0 - edges.left;
-    const indented = indent > row.size * 0.5 && indent < row.size * 4;
-    if (!current || !above) {
-      out.push({ rows: [row], indented });
-      return;
-    }
-    const gap = row.baseline - above.baseline > metrics.leading * row.size * 1.25;
-    const ragged = !metrics.justified || opensWithTerm(current.rows[0]!) || edges.ragged === true;
-    const ended = endsParagraph(above, row, edges.right, ragged);
-    // A term in bold whose further lines are set in: a definition, not an indent.
-    if (current.rows.length === 1 && indented && !gap && !ended && !current.indented && opensWithTerm(current.rows[0]!)) hangsAt = row.x0;
-    const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
-    const back = hangsAt !== undefined && !hangs;
-    if (gap || (ended && !row.besideDropCap) || back || (indented && !hangs)) {
-      hangsAt = undefined;
-      out.push({ rows: [row], indented });
-    } else current.rows.push(row);
-  });
-  return out;
-}
-
-/** Opens with words in bold, as an entry in a list of definitions does. */
-export function opensWithTerm(row: Row): boolean {
-  const pieces = row.cells[0]!.pieces.filter((p) => p.text.trim());
-  return pieces.length > 1 && pieces[0]!.strong && !pieces[1]!.strong;
-}
-
-/**
- * True when `row` stops short of the right edge although the next word would
- * have fitted. Justified lines are stretched to the edge, so there any gap will do.
- */
-export function endsParagraph(row: Row, next: Row, right: number, ragged: boolean): boolean {
-  if (row.besideDropCap) return false;
-  if (!ragged && right - row.x1 > row.size * 0.9) return true;
-  // Room for a space and, if the word can be divided, a hyphen.
-  return right - row.x1 > next.firstWord + row.size * 0.65;
 }

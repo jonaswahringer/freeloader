@@ -166,6 +166,15 @@ function splitDropCaps(source: readonly PdfLine[]): { lines: PdfLine[]; caps: Dr
   return { lines, caps };
 }
 
+/** Where lines end: as far as all but a few reach, unless many end at one place well before that. */
+function usualEnd(rows: readonly Row[], bodySize: number): number | undefined {
+  const ends = rows.map((r) => r.x1).sort((a, b) => a - b);
+  const reach = ends[Math.floor(ends.length * 0.95)];
+  const edge = mostCommon(ends, Math.round);
+  if (reach === undefined || edge === undefined || reach - edge < bodySize * 0.6) return reach;
+  return ends.filter((x) => Math.abs(x - edge) < 1).length > Math.max(4, ends.length * 0.25) ? edge : reach;
+}
+
 /** Text edges per column, apart for left and right pages, whose margins may differ. */
 function setEdges(columns: Column[], bodySize: number): void {
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.text.length > 20 && !r.besideDropCap;
@@ -176,8 +185,7 @@ function setEdges(columns: Column[], bodySize: number): void {
     const all = group.some((c) => c.rows.some(isBody)) ? group : alike;
     const rows = all.flatMap((c) => c.rows.filter(isBody));
     const left = mostCommon(rows, (r) => Math.round(r.x0)) ?? Math.min(...all.flatMap((c) => c.rows.map((r) => r.x0)));
-    const ends = rows.map((r) => r.x1).sort((a, b) => a - b);
-    const right = ends[Math.floor(ends.length * 0.95)] ?? Math.max(...all.flatMap((c) => c.rows.map((r) => r.x1)));
+    const right = usualEnd(rows, bodySize) ?? Math.max(...all.flatMap((c) => c.rows.map((r) => r.x1)));
     for (const c of group) { c.left = left; c.right = right; }
   }
 }

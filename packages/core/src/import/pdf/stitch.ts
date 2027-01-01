@@ -1,10 +1,13 @@
 import type { Element, Entry } from "./elements.ts";
 import type { Metrics } from "./layout.ts";
-import { endsParagraph, opensWithTerm } from "./read-column.ts";
+import { endsParagraph, opensWithTerm, runsOn } from "./paragraphs.ts";
 import { pieceText } from "./text.ts";
 
 /** Printed wherever there was room, so text can run on past them. */
 const FLOATS = new Set<Element["kind"]>(["caption", "table", "code"]);
+
+/** What holds sentences. */
+const TEXTS = new Set<Element["kind"]>(["paragraph", "bulletList", "numberedList", "quote"]);
 
 /** Joins what a page or column break, or a figure in between, has cut in two. */
 export function stitch(elements: readonly Element[], metrics: Metrics): Element[] {
@@ -24,8 +27,9 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
 function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, indents: boolean): boolean {
   const newColumn = a.last.page !== b.first.page || a.last.column !== b.first.column;
   if (b.kind === "paragraph") {
-    if (a.kind === "bulletList" || a.kind === "numberedList") return newColumn && !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
-    if (a.kind !== "paragraph" || (!newColumn && !overFloat)) return false;
+    if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics);
+    if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
+    if (a.kind !== "paragraph") return false;
     if (b.continues) return true;
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
     if (Math.abs(b.indent - Math.max(0, a.entries[0]!.lines.length > 1 ? a.textIndent : 0)) > metrics.bodySize * 0.4 && !b.first.besideDropCap) return false;
@@ -59,6 +63,7 @@ function merge(a: Element, b: Element): void {
   a.entries.push(...entries);
   a.label ??= b.label;
   a.last = b.last;
+  a.left = b.left;
   a.right = b.right;
   a.textIndent = b.textIndent;
 }

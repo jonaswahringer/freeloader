@@ -44,5 +44,7 @@ export interface Element {
   resumed?: boolean;
   /** Starts with a first-line indent. */
   opens?: boolean;
+  /** The edges of its column. */
+  left: number;
   right: number;
 }

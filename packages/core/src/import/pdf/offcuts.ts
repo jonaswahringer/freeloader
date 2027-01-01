@@ -27,8 +27,14 @@ function lineOf(group: readonly Entry[]): Line {
 
 const isProse = (group: readonly Entry[]) => (group.map((e) => e.cell.text).join(" ").match(/\p{L}{3,}/gu)?.length ?? 0) >= 3;
 
-/** Between the middles of the letters, as those of an index are lower than those of the text. */
-const distance = ({ main }: Entry, line: Dominant) => Math.abs(main.baseline - main.size * 0.3 - (line.baseline - line.size * 0.3));
+/** Brackets in parts and the like, which TeX hangs from their baseline. They often have no character of their own. */
+const HANGING = /^[\s\uFFFD\uE000-\uF8FF\u239B-\u23AD]+$/u;
+
+/** Between the middles of the signs, as those of an index are lower than those of the text. */
+function distance({ main, cell }: Entry, line: Dominant): number {
+  const middle = main.baseline + main.size * (HANGING.test(cell.text) ? 0.6 : -0.3);
+  return Math.abs(middle - (line.baseline - line.size * 0.3));
+}
 
 /** No other line of text has room so close to this one. */
 function isOffcut(entry: Entry, { main, x0, x1 }: Line): boolean {
