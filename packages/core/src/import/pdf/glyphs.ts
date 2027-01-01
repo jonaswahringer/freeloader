@@ -67,3 +67,25 @@ function compose(accent: string | undefined, letter: string | undefined): string
   // Under an accent, i and j are printed without their dot.
   return ((letter === "ı" ? "i" : letter === "ȷ" ? "j" : letter) + mark).normalize("NFC");
 }
+
+/** Korean syllables up to where the letters of formulas can be mistaken for them. */
+const KOREAN = /[\uAC00-\uD3FF]/;
+const CUT_LETTER = /[\uD400-\uD7FF]/g;
+
+/**
+ * The letters of formulas have numbers of five digits, such as 1D45B for an italic n. Some
+ * programs write only the last four, which name a Korean syllable. Puts the letter back
+ * where the document has no other Korean.
+ */
+export function restoreLetters(pages: readonly PdfLine[][]): PdfLine[][] {
+  const runs = pages.flat().flatMap((line) => line.runs);
+  if (!runs.some((run) => run.text.search(CUT_LETTER) >= 0) || runs.some((run) => KOREAN.test(run.text))) return [...pages];
+  const restored = (run: PdfRun) => ({ ...run, text: run.text.replace(CUT_LETTER, (sign) => plainLetter(String.fromCodePoint(0x10000 + sign.charCodeAt(0))) ?? sign) });
+  return pages.map((lines) => lines.map((line) => ({ ...line, runs: line.runs.map(restored) })));
+}
+
+/** One sign for one, as each has its place in the line. */
+function plainLetter(letter: string): string | undefined {
+  const plain = letter === "\u{1D455}" ? "h" : letter.normalize("NFKC");
+  return plain.length === 1 ? plain : undefined;
+}

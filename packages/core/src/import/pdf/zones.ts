@@ -3,7 +3,7 @@ import { captionType, isCaptionLabel, opensCaption, opensTableCaption } from "..
 import type { Box, PdfGraphic } from "./engine.ts";
 import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
-import type { Column, Metrics, Row } from "./layout.ts";
+import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -73,7 +73,7 @@ function inside(row: Row, box: Box): boolean {
   return middle > box.y0 && middle < box.y1;
 }
 
-function markNotes({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
+function markNotes({ page, rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
   const isSmaller = (r: Row) => r.size < bodySize - 0.7;
   const isSmall = (r: Row) => r.size < bodySize * 0.87;
   // Everything from the first note to the foot of the column is small print.
@@ -93,8 +93,13 @@ function markNotes({ rows, graphics, left, right }: Column, { bodySize, leading 
     const small = first(isSmall);
     start = rows.findIndex((r, n) => n >= small && noteMarker(r) !== undefined);
     const smaller = first(isSmaller);
-    const isApart = smaller > 0 && smaller < rows.length && rows[smaller]!.baseline - rows[smaller - 1]!.baseline > leading * bodySize * 1.8;
-    if (start < 0 && isApart && rows.length - smaller < 5) start = smaller;
+    const gap = smaller > 0 && smaller < rows.length ? rows[smaller]!.baseline - rows[smaller - 1]!.baseline : 0;
+    const isApart = (spaces: number) => gap > leading * bodySize * spaces;
+    // The first page has notes on the authors and on who may copy the text, and in others some are marked. More of them list where authors work.
+    const marked = rows.slice(smaller).filter((row) => noteMarker(row) !== undefined).length;
+    const isBelowText = rows.slice(0, smaller).filter((row) => !isSmaller(row) && countWords(row) > 2).length > 3;
+    const count = rows.length - smaller;
+    if (start < 0 && ((isApart(1.8) && count < 5) || (isApart(1.5) && count < 16 && isBelowText && (page === 1 || (marked > 0 && marked < 5))))) start = smaller;
   }
   if (start < 0) return;
   for (let i = start; i < rows.length; i++) claim(i, { type: "note" });
@@ -166,7 +171,7 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
  * isn't a drawing, whatever its caption calls it.
  */
 function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
-  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6;
+  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6 && countWords(r) > 2;
   rows.forEach((caption, i) => {
     const above = rows[i - 1];
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
@@ -208,7 +213,7 @@ function isFrame(shapes: readonly PdfGraphic[]): boolean {
 /** Code, or lines of words that follow each other. The labels of a drawing are short, or stand here and there. */
 function readsAsText(rows: readonly Row[]): boolean {
   if (rows.every((r) => r.mono || isLanguageTag(r))) return rows.some((r) => r.mono);
-  const ofWords = rows.filter((r) => (r.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 1).length;
+  const ofWords = rows.filter((r) => countWords(r) > 1).length;
   return ofWords * 2 >= rows.length && rows.every((r, i) => i === 0 || r.baseline - rows[i - 1]!.baseline < r.size * 3);
 }
 
@@ -251,8 +256,11 @@ function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leadin
 function continuesCaption(a: Row, b: Row): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
-  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+  return Math.abs(a.size - b.size) < 0.15 && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
 }
+
+/** In a justified line, the space after a sentence can be as wide as that between two cells. */
+const isSentences = ({ cells }: Row) => cells.slice(0, -1).every((cell) => /\p{L}{2}.*[.:?!]$/u.test(cell.text.trim()));
 
 /** Words drawn inside a figure: the small rows directly above its caption. */
 function markFigureText(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {

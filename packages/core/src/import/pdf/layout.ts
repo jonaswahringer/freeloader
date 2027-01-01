@@ -1,8 +1,9 @@
 import { entryOf, splitCell, toCells, type Cell, type Entry } from "./cells.ts";
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
-import { joinOverprints } from "./glyphs.ts";
+import { joinOverprints, restoreLetters } from "./glyphs.ts";
 import { joinOffcuts } from "./offcuts.ts";
+import { drawnUnderscores } from "./underscores.ts";
 import { findGutters, splitPage, type Region } from "./regions.ts";
 import { mostCommon } from "./statistics.ts";
 
@@ -62,7 +63,7 @@ const isPaper = ({ kind, box }: PdfGraphic, { width, height }: PdfPage) => kind 
 /** Turns pages into columns of rows, in reading order and without running heads. */
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
-  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
+  const content = restoreLetters(pages.map((page) => drawnUnderscores(page.lines.filter((line) => !furniture.has(line)).map(joinOverprints), page.graphics)));
   const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
   const gutters = findGutters(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
 
@@ -136,6 +137,9 @@ function rowOf(entries: readonly Entry[], page: number, column: number): Row {
   };
 }
 
+/** Signs, figures and single letters, as in a table or on an axis, are no words. */
+export const countWords = (row: Row): number => row.text.match(/\p{L}{2,}/gu)?.length ?? 0;
+
 /** Cuts a row in two at a position between two characters. */
 export function splitRow(row: Row, x: number): [Row, Row] | undefined {
   const [left, right]: [Cell[], Cell[]] = [[], []];
@@ -181,7 +185,7 @@ function usualEnd(rows: readonly Row[], bodySize: number): number | undefined {
 
 /** Text edges per column, apart for left and right pages, whose margins may differ. */
 function setEdges(columns: Column[], bodySize: number): void {
-  const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.text.length > 20 && !r.besideDropCap;
+  const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && countWords(r) > 2 && !r.besideDropCap;
   for (const parity of [0, 1]) for (const side of ["full", "left", "right"] as const) {
     const alike = columns.filter((c) => c.side === side);
     const group = alike.filter((c) => c.page % 2 === parity);

@@ -60,3 +60,19 @@ test("the colour of the whole page is no panel, and a large running head a littl
   const texts = await read(page(1), page(2), page(3));
   assert.deepEqual(texts.filter((t) => !t.startsWith("paragraph") || t.includes("stars")), []);
 });
+
+test("notes: the print at the foot of the first page is notes, and so is a marked one below another", async () => {
+  const note = (text: string, y: number) => line(text, y, { size: 9 });
+  const body = [...USUAL, line("The text ends.", 244)];
+  const foot = [note("The first author works in the north.", 280), note("The second one works in the south,", 290), note("where the days are long.", 300), note("Both can be reached by post.", 310), note("Copies are free.", 320)];
+  const footnotes = (texts: string[]) => texts.filter((t) => t.startsWith("footnote")).length > 0;
+  assert.ok(footnotes(await read({ lines: [...body, ...foot] })));
+  assert.ok(!footnotes(await read({ lines: USUAL }, { lines: [...body, ...foot] })));
+});
+
+test("captions: a wide space after a sentence does not end one", async () => {
+  const [first, second] = [line("Here are the stars. ", 282, { size: 9 }), line("The large one is ours.", 282, { size: 9, x: 200 })];
+  const row: PdfLine = { box: { ...first.box, x1: second.box.x1 }, runs: [...first.runs, ...second.runs] };
+  const texts = await read({ lines: [...USUAL, line("Figure 1. A map of the sky", 271, { size: 9 }), row, line("It is drawn by hand.", 293, { size: 9 }), line("The text goes on.", 330)] });
+  assert.ok(texts.some((t) => t.startsWith("caption") && /stars\.\s+The large one is ours\. It is drawn by hand\.$/.test(t)), texts.join("\n"));
+});

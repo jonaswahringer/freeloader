@@ -8,7 +8,7 @@ import { opensStatement, readNumber } from "./section-numbers.ts";
  */
 export function splitRunIn(row: Row): [title: Row, rest: Row] | undefined {
   const number = readNumber(row.text);
-  return number?.isPunctuated && !opensStatement(row.text.slice(number.length).trim()) ? splitAfterTitle(row, number.length) : undefined;
+  return number && (number.isPunctuated || number.parts.length > 1) && !opensStatement(row.text.slice(number.length).trim()) ? splitAfterTitle(row, number.length) : undefined;
 }
 
 /** The same where the title fills the line above, and ends in this one. */

@@ -51,3 +51,8 @@ test("run-in titles: in small capitals, or with a dash in a document without num
   const book = valid(await importPdf(new Uint8Array([1]), engine, { name: "book.pdf" }));
   assert.deepEqual(book.chapters.map((c) => c.title), ["Introduction.", "Methods.", "Conclusions."]);
 });
+
+test("run-in titles: a number with two parts needs no full stop after it", async () => {
+  const found = await outline(runIn("1.1 Main results.", "The first of them", 130), line("goes on here.", 142), runIn("1.2 Theorem.", "The rest", 180), line("is short.", 192));
+  assert.deepEqual(found.slice(1, -2), ["1.1 Main results.: The first of them goes on here. / 1.2 Theorem. The rest is short."]);
+});

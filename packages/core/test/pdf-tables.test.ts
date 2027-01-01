@@ -227,3 +227,19 @@ test("tables: the numbers along the axes of a chart are too small for a table", 
   const axis = [100, 110, 120, 130].flatMap((y) => row(y, [`${y}`, 70], [`${y}`, 300]).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 4 })) })));
   assert.deepEqual(await tablesIn(axis, [rule(92), rule(114), rule(134)]), []);
 });
+
+test("tables: a header above a title for some rows, and rows below the last line", async () => {
+  const lines = [
+    ...row(80, ["Name", 70], ["First", 180], ["Second", 260]),
+    ...row(100, ["Small ones", 185]),
+    ...row(113, ["alpha", 70], ["1.5", 180], ["2.500", 260]),
+    ...row(126, ["beta", 70], ["3.5", 180], ["4.5", 260]),
+    ...row(146, ["Large ones", 185]),
+    ...row(163, ["gamma", 70], ["5.5", 180], ["6.5", 260]),
+    ...row(176, ["delta", 70], ["7.5", 180], ["8.5", 260]),
+  ];
+  const [table, ...others] = await tablesIn(lines, [rule(85), rule(131), rule(151)]);
+  assert.deepEqual(others, []);
+  assert.equal(table![0], "Name|First|Second");
+  assert.deepEqual(table!.slice(-2), ["gamma|5.5|6.5", "delta|7.5|8.5"]);
+});

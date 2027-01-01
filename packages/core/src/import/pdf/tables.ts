@@ -73,8 +73,10 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
   });
   const tables = framed.flatMap((part) => {
     const table = readPart(part, shapes);
-    const header = table && headerAbove(rows, table.printed[0]!, table.columns, isFree);
-    return (header && readPart({ ...part, bands: [[header], ...part.bands] }, shapes)) ?? table ?? [];
+    const header = table && headerAbove(rows, table, isFree);
+    const more = table ? rowsBelow(rows, table, isFree) : [];
+    const bands = [...(header ? [[header]] : []), ...part.bands, ...(more.length > 0 ? [more] : [])];
+    return (bands.length > part.bands.length ? readPart({ ...part, bands }, shapes) : undefined) ?? table ?? [];
   });
   const taken = new Set(tables.flatMap((table) => table.printed));
   for (const rule of rules) {
@@ -228,11 +230,29 @@ function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]):
   return drawn.filter(({ pieces }) => height(pieces) > (y1 - y0) * 0.5);
 }
 
+const reachOf = (rows: readonly Row[]) => ({ x0: Math.min(...rows.map((row) => row.x0)), x1: Math.max(...rows.map((row) => row.x1)) });
+
 /** A header can stand above the first line: in bold, or with a few cells that each stand over a column. The first column often has none. */
-function headerAbove(rows: readonly Row[], first: Row, columns: number, isFree: (row: Row) => boolean): Row | undefined {
+function headerAbove(rows: readonly Row[], { printed, columns }: Table, isFree: (row: Row) => boolean): Row | undefined {
+  const first = printed[0]!;
   const row = rows[rows.indexOf(first) - 1];
   const before = rows[rows.indexOf(first) - 2];
   if (!row || !isFree(row) || first.baseline - row.baseline > row.size * 3) return undefined;
-  const isHeader = row.bold ? row.cells.length === columns : row.cells.length > 2 && row.cells.length >= columns - 1 && row.x0 > first.x0 - 1 && row.x1 < first.x1 + row.size;
+  const { x0, x1 } = reachOf(printed);
+  const isHeader = row.bold ? row.cells.length === columns : row.cells.length > 2 && row.cells.length >= columns - 1 && row.x0 > x0 - 1 && row.x1 < x1 + row.size;
   return !isHeader || (before && row.baseline - before.baseline < row.size * 1.5) ? undefined : row;
+}
+
+/** Rows below the last line, where none is drawn at the foot of the table. */
+function rowsBelow(rows: readonly Row[], { printed, columns }: Table, isFree: (row: Row) => boolean): Row[] {
+  const { x0, x1 } = reachOf(printed);
+  const more: Row[] = [];
+  let last = printed[printed.length - 1]!;
+  for (const row of rows.slice(rows.indexOf(last) + 1)) {
+    const isRow = isFree(row) && row.cells.length > 2 && row.cells.length >= columns - 2 && Math.abs(row.x0 - x0) < 1 && row.x1 < x1 + row.size && row.baseline - last.baseline < row.size * 1.8;
+    if (!isRow) break;
+    more.push(row);
+    last = row;
+  }
+  return more;
 }
