@@ -51,7 +51,10 @@ interface Group { lines: { line: Line; filled: Filled }[] }
  */
 export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly Divider[], isParted: (above: Row, below: Row) => boolean): Grid | undefined {
   const lines = bands.map((band) => linesOf(band));
-  const gaps = findGaps(lines, dividers);
+  // What stands above a line under some columns is the title of these.
+  const [header = [], ...body] = lines;
+  const names = header.filter((line, i) => !header.slice(i + 1).some((below) => isParted(line.row, below.row)));
+  const gaps = findGaps([names, ...body], dividers);
   if (gaps.length === 0) return undefined;
   const widths = widthsOf(lines.flat(), gaps);
   const filled = lines.map((band) => band.map((line) => ({ line, filled: fill(line, gaps, dividers) })));

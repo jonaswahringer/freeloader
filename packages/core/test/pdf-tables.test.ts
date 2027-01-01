@@ -243,3 +243,33 @@ test("tables: a header above a title for some rows, and rows below the last line
   assert.equal(table![0], "Name|First|Second");
   assert.deepEqual(table!.slice(-2), ["gamma|5.5|6.5", "delta|7.5|8.5"]);
 });
+
+test("tables: where the header is printed again, another table begins", async () => {
+  const half = (y: number, name: string) => [...row(y, [name, 70], ["First", 180], ["Second", 260]), ...row(y + 17, ["alpha", 70], ["1.5", 180], ["2.5", 260]), ...row(y + 34, ["beta", 70], ["3.5", 180], ["4.5", 260])];
+  const tables = await tablesIn([...half(100, "Small"), ...half(151, "Large")], [88, 105, 122, 139, 156, 173, 190].map((y) => rule(y)));
+  assert.deepEqual(tables, ["Small", "Large"].map((name) => [`${name}|First|Second`, "alpha|1.5|2.5", "beta|3.5|4.5"]));
+});
+
+test("tables: pairs of tables below each other all stay", async () => {
+  const half = (x: number, y: number, name: string) => [[name, "Yes", "No"], ["small", "1.5", "0.5"], ["large", "2.5", "3.5"]].flatMap(([a, b, c], i) => row(y + i * 17, [a!, x], [b!, x + 50], [c!, x + 90]));
+  const lines = [...half(65, 100, "A"), ...half(210, 100, "B"), ...half(65, 151, "C"), ...half(210, 151, "D")];
+  const ends: [number, number][] = [[60, 190], [205, 335]];
+  const tables = await tablesIn(lines, ends.flatMap(([x0, x1]) => [88, 105, 122, 139, 156, 173, 190].map((y) => rule(y, "stroke", x0, x1))));
+  assert.deepEqual(tables.map((t) => t[0]), ["A|Yes|No", "B|Yes|No", "C|Yes|No", "D|Yes|No"]);
+  assert.deepEqual(tables.map((t) => t.length), [3, 3, 3, 3]);
+});
+
+test("tables: two columns go on below the last line, and a header above the first line can have two rows", async () => {
+  const pairs = [...row(100, ["Name", 70], ["Value", 200]), ...row(118, ["alpha", 70], ["1.5", 200]), ...row(133, ["beta", 70], ["2.5", 200]), ...row(146, ["gamma", 70], ["3.5", 200])];
+  assert.deepEqual(await tablesIn(pairs, [rule(88), rule(105), rule(123)]), [["Name|Value", "alpha|1.5", "beta|2.5", "gamma|3.5"]]);
+  const header = [...row(68, ["First", 180], ["Second", 260]), ...row(80, ["Name", 70], ["(kg)", 180], ["(cm)", 260]), ...[100, 113, 126].flatMap((y) => row(y, [`part ${y}`, 70], ["1.5", 180], ["2.5", 260]))];
+  const [table] = await tablesIn(header, [rule(85), rule(131)]);
+  assert.match(table![0]!, /First.*\|Second/);
+  assert.equal(table!.at(-1), "part 126|1.5|2.5");
+});
+
+test("tables: a title above two columns with a line below it joins them not", async () => {
+  const lines = [...row(100, ["Results of the two runs", 165]), ...row(116, ["Name", 70], ["First", 160], ["Second", 240]), ...[134, 147].flatMap((y) => row(y, ["alpha", 70], ["1.5", 160], ["2.5", 240]))];
+  const [table] = await tablesIn(lines, [rule(88), rule(104, "stroke", 158, 290), rule(121), rule(152)]);
+  assert.deepEqual(table!.slice(1), ["Name|First|Second", "alpha|1.5|2.5", "alpha|1.5|2.5"]);
+});

@@ -16,7 +16,7 @@ const CIRCLE = "\u20DD";
 export function joinOverprints(line: PdfLine): PdfLine {
   const runs: PdfRun[] = [];
   for (const source of line.runs) {
-    const run = source.mono ? source : joinInside(source);
+    const run = source.mono ? source : joinInside({ ...source, text: withEpsilon(source.text) });
     const last = runs[runs.length - 1];
     const joined = last && !run.mono && !last.mono ? circled(last, run) ?? accented(last, run) : undefined;
     if (joined) runs[runs.length - 1] = joined;
@@ -47,6 +47,9 @@ function accented(before: PdfRun, letter: PdfRun): PdfRun | undefined {
     x1: Math.max(before.x1, letter.x1),
   };
 }
+
+/** TeX's epsilon is called "epsilon1", which is read as an o with a hook. Between letters it is one. */
+const withEpsilon = (text: string) => text.replace(/(?<!\p{L})ǫ(?!\p{L})/gu, "ϵ");
 
 /** Joins an accent and a letter that the engine left in one run, because they overlap only a little. */
 function joinInside(run: PdfRun): PdfRun {

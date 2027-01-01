@@ -4,6 +4,7 @@ import type { Box, PdfGraphic } from "./engine.ts";
 import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
 import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
+import { findPrograms } from "./programs.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -17,6 +18,8 @@ export type Zone =
   /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
   | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
   | { type: "code"; id: number }
+  /** A program in words, with signs and indents but no type of its own. */
+  | { type: "program"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
   | { type: "contents" }
@@ -35,6 +38,11 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   const claim = (i: number, zone: Zone) => { if (zones[i] === TEXT) zones[i] = zone; };
 
   markNotes(column, metrics, claim);
+  findPrograms(rows, graphics, width).forEach(({ title, steps }, id) => {
+    const zone: Zone = { type: "caption", of: "listing" };
+    for (const row of title) claim(rows.indexOf(row), zone);
+    for (const row of steps) claim(rows.indexOf(row), { type: "program", id });
+  });
   markFigures(column, metrics, claim);
   markPanels(rows, graphics, width, metrics, claim);
   markCode(rows, zones, metrics, claim);

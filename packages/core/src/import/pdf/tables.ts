@@ -24,7 +24,7 @@ interface Part {
 /** The tables of a column, found by the ruled lines above, in and below them. `isFree` says which rows may be in one. */
 export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, isFree: (row: Row) => boolean): Table[] {
   const shapes = graphics.filter((g) => g.kind !== "image").map((g) => g.box);
-  const beside = sideBySide(alignedRules(rulesOf(shapes, width), width)).flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width) ?? []);
+  const beside = sideBySide(alignedRules(rulesOf(shapes, width), width)).flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width));
   const taken = new Set(beside.flatMap((table) => table.printed));
   return [...beside, ...stackedTables(rows, shapes, width, (row) => isFree(row) && !taken.has(row))];
 }
@@ -49,19 +49,24 @@ function sideBySide(groups: readonly Rule[][]): Rule[][][] {
   })));
 }
 
-/** The tables between lines that stand next to each other, as the one at the left with the others beside it. */
-function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: readonly Box[], width: number): Table | undefined {
+/** The tables between lines that stand next to each other, as the ones at the left with the others beside them. */
+function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: readonly Box[], width: number): Table[] {
   const [top, bottom] = [Math.min(...sides.map((s) => s[0]!.y0)), Math.max(...sides.map((s) => s[s.length - 1]!.y1))];
   const printed = rows.filter((row) => row.baseline > top && row.baseline < bottom);
   let rest: readonly Row[] = printed;
-  const tables = sides.map(([line], i): Table | undefined => {
+  const stacks = sides.map(([line], i) => {
     const end = sides[i + 1] ? (line!.x1 + sides[i + 1]![0]!.x0) / 2 : Infinity;
     const parts = rest.map((row) => splitRow(row, end) ?? (row.x0 < end ? [row, undefined] : [undefined, row]));
     rest = parts.flatMap(([, right]) => right ?? []);
-    return stackedTables(parts.flatMap(([left]) => left ?? []), shapes.filter((b) => b.x0 > line!.x0 - 4 && b.x1 < line!.x1 + 4), width, () => true)[0];
+    return stackedTables(parts.flatMap(([left]) => left ?? []), shapes.filter((b) => b.x0 > line!.x0 - 4 && b.x1 < line!.x1 + 4), width, () => true);
   });
-  const [first, ...others] = tables.flatMap((table) => table ?? []);
-  return first && others.length === sides.length - 1 ? { ...first, printed, beside: others } : undefined;
+  // Each side has as many, or they are no tables that stand in rows.
+  if (stacks.some((tables) => tables.length !== stacks[0]!.length)) return [];
+  return stacks[0]!.map((first, i) => {
+    const beside = stacks.slice(1).map((tables) => tables[i]!);
+    const lines = [first, ...beside].flatMap((table) => table.printed.map((row) => row.baseline));
+    return { ...first, beside, printed: printed.filter((row) => row.baseline >= Math.min(...lines) - 1 && row.baseline <= Math.max(...lines) + 1) };
+  });
 }
 
 /** Tables below each other. */
@@ -71,11 +76,13 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
     const bands = group.slice(1).map((rule, n) => rows.filter((row) => isFree(row) && row.baseline > group[n]!.y0 && row.baseline < rule.y1));
     return split(bands, group, shapes).map((part): Part => ({ bands: part, top: group[0]!, mostTight: group.length === 2 ? 0.35 : isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1, isLined: group.length > 2 }));
   });
-  const tables = framed.flatMap((part) => {
-    const table = readPart(part, shapes);
-    const header = table && headerAbove(rows, table, isFree);
-    const more = table ? rowsBelow(rows, table, isFree) : [];
-    const bands = [...(header ? [[header]] : []), ...part.bands, ...(more.length > 0 ? [more] : [])];
+  const read = framed.map((part) => ({ part, table: readPart(part, shapes) }));
+  const between = new Set(read.flatMap(({ table }) => table?.printed ?? []));
+  const isOutside = (row: Row) => isFree(row) && !between.has(row);
+  const tables = read.flatMap(({ part, table }) => {
+    const header = table && headerAbove(rows, table, part.top, isOutside);
+    const more = table ? rowsBelow(rows, table, part.top, isOutside) : [];
+    const bands = [...(header ? [header] : []), ...part.bands, ...(more.length > 0 ? [more] : [])];
     return (bands.length > part.bands.length ? readPart({ ...part, bands }, shapes) : undefined) ?? table ?? [];
   });
   const taken = new Set(tables.flatMap((table) => table.printed));
@@ -213,7 +220,21 @@ function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly
     if (isPart) parts[parts.length - 1]!.push(band);
     else parts.push([]);
   });
-  return parts.filter((part) => part.length > 0 && (hasCells(part.flat()) || isParted(part)));
+  return parts.flatMap(atRepeatedHeader).filter((part) => part.length > 0 && (hasCells(part.flat()) || isParted(part)));
+}
+
+/** The corner of a table can have a name of its own. */
+const isSame = (row: Row, header: Row) => row.cells.length === header.cells.length && row.cells.slice(1).every((cell, i) => cell.text.trim() === header.cells[i + 1]!.text.trim());
+
+/** Where the header is printed again, another table begins. A title on a line of its own can stand above it. */
+function atRepeatedHeader(part: Row[][]): Row[][][] {
+  const columns = Math.max(0, ...part.flat().map((row) => row.cells.length));
+  // It names each column, where a line for some of them can stand in the middle as well.
+  const header = part[0]?.find((row) => row.cells.length > 2 && row.cells.length >= columns - 1 && new Set(row.cells.map((cell) => cell.text.trim())).size === row.cells.length);
+  const again = header ? part.findIndex((band, i) => i > 1 && band.some((row) => isSame(row, header))) : -1;
+  if (again < 0) return [part];
+  const isTitle = (band: readonly Row[]) => band.length === 1 && band[0]!.cells.length === 1;
+  return [part.slice(0, isTitle(part[again - 1]!) ? again - 1 : again), ...atRepeatedHeader(part.slice(again))];
 }
 
 /** The lines drawn between columns, in one piece or one piece for each row. */
@@ -230,27 +251,31 @@ function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]):
   return drawn.filter(({ pieces }) => height(pieces) > (y1 - y0) * 0.5);
 }
 
-const reachOf = (rows: readonly Row[]) => ({ x0: Math.min(...rows.map((row) => row.x0)), x1: Math.max(...rows.map((row) => row.x1)) });
+/** Each cell starts where one of the table does. */
+const isAligned = (row: Row, printed: readonly Row[]) => row.cells.every(({ box }) => printed.some((other) => other.cells.some((cell) => Math.abs(cell.box.x0 - box.x0) < 1)));
 
 /** A header can stand above the first line: in bold, or with a few cells that each stand over a column. The first column often has none. */
-function headerAbove(rows: readonly Row[], { printed, columns }: Table, isFree: (row: Row) => boolean): Row | undefined {
-  const first = printed[0]!;
-  const row = rows[rows.indexOf(first) - 1];
-  const before = rows[rows.indexOf(first) - 2];
-  if (!row || !isFree(row) || first.baseline - row.baseline > row.size * 3) return undefined;
-  const { x0, x1 } = reachOf(printed);
-  const isHeader = row.bold ? row.cells.length === columns : row.cells.length > 2 && row.cells.length >= columns - 1 && row.x0 > x0 - 1 && row.x1 < x1 + row.size;
-  return !isHeader || (before && row.baseline - before.baseline < row.size * 1.5) ? undefined : row;
+function headerAbove(rows: readonly Row[], { printed, columns }: Table, { x0, x1 }: Rule, isFree: (row: Row) => boolean): Row[] | undefined {
+  const header: Row[] = [];
+  let next = printed[0]!;
+  let row = rows[rows.indexOf(next) - 1];
+  while (row && isFree(row) && next.baseline - row.baseline < row.size * (header.length > 0 ? 1.5 : 3) && row.x0 > x0 - 4 && row.x1 < x1 + 4) {
+    header.unshift(row);
+    next = row;
+    row = rows[rows.indexOf(next) - 1];
+  }
+  const isHeader = (own: Row) => (own.bold ? own.cells.length === columns : own.cells.length >= columns - 1 && (own.cells.length > 2 || (own.cells.length === columns && isAligned(own, printed))));
+  return header.length < 4 && header.some(isHeader) && !(row && next.baseline - row.baseline < next.size * 1.5) ? header : undefined;
 }
 
 /** Rows below the last line, where none is drawn at the foot of the table. */
-function rowsBelow(rows: readonly Row[], { printed, columns }: Table, isFree: (row: Row) => boolean): Row[] {
-  const { x0, x1 } = reachOf(printed);
+function rowsBelow(rows: readonly Row[], { printed, columns }: Table, { x1 }: Rule, isFree: (row: Row) => boolean): Row[] {
+  const x0 = Math.min(...printed.map((row) => row.x0));
   const more: Row[] = [];
   let last = printed[printed.length - 1]!;
   for (const row of rows.slice(rows.indexOf(last) + 1)) {
-    const isRow = isFree(row) && row.cells.length > 2 && row.cells.length >= columns - 2 && Math.abs(row.x0 - x0) < 1 && row.x1 < x1 + row.size && row.baseline - last.baseline < row.size * 1.8;
-    if (!isRow) break;
+    const isFull = row.cells.length > 2 ? row.cells.length >= columns - 2 : row.cells.length === columns && isAligned(row, printed);
+    if (!isFree(row) || !isFull || Math.abs(row.x0 - x0) >= 1 || row.x1 >= x1 + 4 || row.baseline - last.baseline >= row.size * 1.8) break;
     more.push(row);
     last = row;
   }

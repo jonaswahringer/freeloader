@@ -1,6 +1,6 @@
 import { finishBook, type BookDraft, type DraftBlock, type DraftItem } from "../../format/draft.ts";
 import { contentHash } from "../../format/hash.ts";
-import { EMPTY, plain, type RichText } from "../../format/rich-text.ts";
+import { EMPTY, type RichText } from "../../format/rich-text.ts";
 import type { BlockKind, Book, Diagnostic } from "../../format/schema.ts";
 import { splitCaptionLabel } from "../caption.ts";
 import { ImportError } from "../errors.ts";
@@ -149,7 +149,7 @@ function toBlock(element: Element, text: ToText): DraftBlock {
     }
     case "code": return {
       ...base, kind, language: element.language,
-      items: codeLines(element.entries).map((line) => ({ content: plain(line) })),
+      items: codeLines(element.entries).map((line) => ({ content: toRichText(line, { keepSpaces: true }) })),
     };
     case "verse": return { ...base, kind, items: element.entries.map((e) => ({ content: toRichText(e.lines[0]!, { keepSpaces: true }) })) };
     case "table": return {

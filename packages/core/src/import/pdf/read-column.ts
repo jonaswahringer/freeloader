@@ -1,6 +1,6 @@
 import type { Picture } from "../../format/schema.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
-import { codeEntry } from "./code.ts";
+import { codeEntry, programEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
 import { isBetweenLines, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
@@ -81,6 +81,10 @@ class Reader {
         return;
       }
       case "code": return this.#code(this.#take((_, z) => same(z)));
+      case "program": {
+        const steps = this.#take((_, z) => same(z));
+        return this.#push("code", steps, steps.map((row) => programEntry(row, this.#column.left)));
+      }
       case "box": return this.#box(this.#take((_, z) => same(z)));
       case "equation": return this.#equation(this.#take((_, z) => same(z)), zone.label, zone.picture);
       case "table": {
