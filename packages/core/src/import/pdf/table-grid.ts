@@ -114,8 +114,9 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divide
   const usual = whiteIn(regular, Math.floor(regular.length / 6)).map((gap) => empty.find((e) => e.x0 >= gap.x0 && e.x1 <= gap.x1) ?? gap);
   const beside = besideLabels(body.length > 1 ? bands.slice(1) : bands).filter((c) => !usual.some((g) => c.x1 > g.x0 && c.x0 < g.x1));
   const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular);
-  const drawn = dividers.filter(({ x }) => gaps.every((g) => x < g.x0 || x > g.x1)).map(({ x }) => ({ x0: x, x1: x }));
-  const both = [...gaps, ...drawn].sort((a, b) => a.x0 - b.x0);
+  // A line drawn in the white says where one column ends and the next begins.
+  const drawn = dividers.map(({ x }) => ({ x0: x, x1: x }));
+  const both = [...gaps.filter((g) => drawn.every(({ x0 }) => x0 < g.x0 || x0 > g.x1)), ...drawn].sort((a, b) => a.x0 - b.x0);
   const filled = new Set(bands.flat().flatMap((l) => l.words).map((w) => columnAt(middle(w), both)));
   return withoutSpanned(both.filter((_, i) => filled.has(i + 1) && (i > 0 || filled.has(0))), all);
 }
@@ -240,7 +241,7 @@ function fill({ row, words: printed }: Line, gaps: readonly Gap[], dividers: rea
 
 /** The gaps that a tight header runs across, when one of its words starts exactly where each of these columns does. */
 function tightGaps(phrases: readonly Span[], words: readonly Word[], gaps: readonly Gap[]): Gap[] {
-  const crossed = gaps.filter((gap) => phrases.some((p) => p.x0 < gap.x0 && p.x1 > gap.x1));
+  const crossed = gaps.filter((gap) => gap.x0 < gap.x1 && phrases.some((p) => p.x0 < gap.x0 && p.x1 > gap.x1));
   return crossed.length > 1 && crossed.every((gap) => words.some((w) => startsAt(w, gap))) ? crossed : [];
 }
 

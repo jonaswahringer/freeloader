@@ -26,7 +26,17 @@ export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[]
   const shapes = graphics.filter((g) => g.kind !== "image").map((g) => g.box);
   const beside = sideBySide(alignedRules(rulesOf(shapes, width), width)).flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width));
   const taken = new Set(beside.flatMap((table) => table.printed));
-  return [...beside, ...stackedTables(rows, shapes, width, (row) => isFree(row) && !taken.has(row))];
+  return apart([...beside, ...stackedTables(rows, shapes, width, (row) => isFree(row) && !taken.has(row))]);
+}
+
+/** A row stands in one table only: of two that share some, the longer one is right. */
+function apart(tables: readonly Table[]): Table[] {
+  const taken = new Set<Row>();
+  return [...tables].sort((a, b) => b.printed.length - a.printed.length).filter(({ printed }) => {
+    const isFree = !printed.some((row) => taken.has(row));
+    if (isFree) for (const row of printed) taken.add(row);
+    return isFree;
+  });
 }
 
 /** Groups of lines that stand next to each other, from the left, with no line across them. */
@@ -83,7 +93,10 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
     const header = table && headerAbove(rows, table, part.top, isOutside);
     const more = table ? rowsBelow(rows, table, part.top, isOutside) : [];
     const bands = [...(header ? [header] : []), ...part.bands, ...(more.length > 0 ? [more] : [])];
-    return (bands.length > part.bands.length ? readPart({ ...part, bands }, shapes) : undefined) ?? table ?? [];
+    if (bands.length === part.bands.length) return table ?? [];
+    // Below its header, which is above the first line, the next table can begin with the same one.
+    const whole = atRepeatedHeader(bands).flatMap((own) => readPart({ ...part, bands: own }, shapes) ?? []);
+    return whole.length > 0 ? whole : table ?? [];
   });
   const taken = new Set(tables.flatMap((table) => table.printed));
   for (const rule of rules) {
@@ -187,7 +200,13 @@ function alignedRules(rules: readonly Rule[], width: number): Rule[][] {
     else if (rule.y0 - last!.y1 < 4) last!.y1 = rule.y1;
     else group.push({ ...rule });
   }
-  return groups.filter((g) => g.length > (isNarrow(g[0]!, width) ? 2 : 1));
+  return groups.filter((g) => g.length > (isNarrow(g[0]!, width) ? 2 : 1) && !groups.some((other) => isUnder(g, other)));
+}
+
+/** Lines under some columns of a table, such as in the headers of several ones, with lines of its full width between them. */
+function isUnder(part: readonly Rule[], whole: readonly Rule[]): boolean {
+  const [{ x0, x1, y0 }, { y1 }] = [part[0]!, part[part.length - 1]!];
+  return part !== whole && whole[0]!.x0 < x0 + 3 && whole[0]!.x1 > x1 - 3 && whole.filter((rule) => rule.y0 > y0 && rule.y1 < y1).length > 1;
 }
 
 /** Many rows have cells side by side, or the header has and most rows stand beside one another, as a cell in the middle of two lines does. */
@@ -226,11 +245,17 @@ function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly
 /** The corner of a table can have a name of its own. */
 const isSame = (row: Row, header: Row) => row.cells.length === header.cells.length && row.cells.slice(1).every((cell, i) => cell.text.trim() === header.cells[i + 1]!.text.trim());
 
+/** The names of columns are different ones, or the same few words for each group of them. */
+function areNames(texts: readonly string[]): boolean {
+  const different = new Set(texts).size;
+  return texts.slice(1).every((text) => /\p{L}/u.test(text)) && (different === texts.length || (different > 2 && texts.every((text) => /\p{L}{3}/u.test(text))));
+}
+
 /** Where the header is printed again, another table begins. A title on a line of its own can stand above it. */
 function atRepeatedHeader(part: Row[][]): Row[][][] {
   const columns = Math.max(0, ...part.flat().map((row) => row.cells.length));
   // It names each column, where a line for some of them can stand in the middle as well.
-  const header = part[0]?.find((row) => row.cells.length > 2 && row.cells.length >= columns - 1 && new Set(row.cells.map((cell) => cell.text.trim())).size === row.cells.length);
+  const header = part[0]?.find((row) => row.cells.length > 2 && row.cells.length >= columns - 1 && areNames(row.cells.map((cell) => cell.text.trim())));
   const again = header ? part.findIndex((band, i) => i > 1 && band.some((row) => isSame(row, header))) : -1;
   if (again < 0) return [part];
   const isTitle = (band: readonly Row[]) => band.length === 1 && band[0]!.cells.length === 1;

@@ -284,3 +284,22 @@ test("tables: columns begin where their widest cells do, also where most rows ha
   const [table] = await tablesIn(lines, [rule(88), rule(105), rule(219)]);
   assert.deepEqual(table!.slice(0, 4), ["|Counted|Merged|Quick", "Best|0.9991|0.9992313|0.9993", "Random|||", "run 0|0.9991|-|0.9993"]);
 });
+
+test("tables: a line drawn between two columns says where they end, however wide the header above is", async () => {
+  const lines = [...row(100, ["Sort", 70], ["A = b", 136], ["A = c", 206]), ...[118, 131, 144].flatMap((y) => row(y, ["one", 70], ["x", 150], ["y", 220]))];
+  const [table] = await tablesIn(lines, [rule(88), rule(105), rule(150), ...upright(128, 100, 118, 131, 144), ...upright(198, 100, 118, 131, 144)]);
+  assert.deepEqual(table!.slice(0, 2), ["Sort|A = b|A = c", "one|x|y"]);
+});
+
+test("tables: two tables with the same header under other titles are two, and none of their rows is lost", async () => {
+  const part = (y: number, ...titles: string[]) => [
+    ...row(y, [titles[0]!, 172], [titles[1]!, 272]),
+    ...row(y + 14, ...["Mean", "Part", "Time", "Mean", "Part", "Time"].map((name, i): [string, number] => [name, 130 + i * 35])),
+    ...[30, 44, 58].flatMap((step, i) => row(y + step, [`model ${i}`, 70], ...[1, 2, 3, 4, 5, 6].map((n): [string, number] => [`${n}.5`, 95 + n * 35]))),
+  ];
+  const rules = (y: number) => [rule(y - 11, "stroke", 125), rule(y + 3, "stroke", 125), ...[18, 33, 47, 62].map((step) => rule(y + step))];
+  const tables = await tablesIn([...part(100, "Cats", "Dogs"), ...part(184, "Birds", "Fish")], [...rules(100), ...rules(184)]);
+  assert.deepEqual(tables.map((t) => t.length), [5, 5]);
+  assert.match(tables[1]![0]!, /Birds.*Fish/);
+  assert.equal(tables[1]!.at(-1), "model 2|1.5|2.5|3.5|4.5|5.5|6.5");
+});
