@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { PdfLine } from "../src/index.ts";
+import { findGutter, splitPage } from "../src/import/pdf/regions.ts";
+import { line } from "./helpers.ts";
+
+/** Forty letters in a column of 200 points. */
+const TEXT = "these are words in one of the two colums.";
+const width = 500;
+const columns = (from: number, count: number): PdfLine[] =>
+  Array.from({ length: count }, (_, i) => [line(TEXT, from + i * 12, { x: 30 }), line(TEXT, from + i * 12, { x: 265 })]).flat();
+
+function read(lines: PdfLine[]): string[] {
+  const gutter = findGutter([{ width, lines: [...lines, ...columns(0, 30)] }], 10)!;
+  return splitPage(lines, [], gutter).map((r) => `${r.side} ${r.lines.length}`);
+}
+
+test("regions: a title goes across, and the columns follow below it", () => {
+  assert.deepEqual(read([line("A title across both of the columns", 50, { x: 110, size: 16 }), ...columns(100, 10)]), ["full 1", "left 10", "right 10"]);
+});
+
+test("regions: what goes across in the middle is read between the columns above and below", () => {
+  const caption = line("Figure 1: a caption that goes across both of the two columns of this page.", 260, { x: 60 });
+  assert.deepEqual(read([...columns(100, 10), caption, ...columns(300, 5)]), ["left 10", "right 10", "full 1", "left 5", "right 5"]);
+});
+
+test("regions: a line that is too long for its column stays in it", () => {
+  const long = line("a formula that reaches into the other column by far too much", 220, { x: 30 });
+  assert.deepEqual(read([...columns(100, 10), long, line(TEXT, 220, { x: 265 }), ...columns(232, 5)]).length, 2);
+});
+
+test("regions: pages of a document in one column are not cut", () => {
+  assert.equal(findGutter([{ width, lines: Array.from({ length: 30 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) }], 10), undefined);
+});

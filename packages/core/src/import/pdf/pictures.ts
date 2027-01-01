@@ -114,9 +114,10 @@ class ColumnInk {
       && row.baseline > f.baseline && row.baseline - f.baseline < metrics.leading * row.size * 1.1));
     this.#fixed = new Set(column.rows.filter((row, i) => fixed.includes(row) || (isOpen(zones[i]!) && equationLabel(row, column) === undefined && goesOn(row))));
     const middle = (column.left + column.right) / 2;
-    const reach = column.of === 1 ? Infinity : (column.right - column.left) / 2 + metrics.bodySize;
+    const reach = column.side === "full" ? Infinity : (column.right - column.left) / 2 + metrics.bodySize;
     for (const mark of drawing.marks) {
-      if (Math.abs((mark.box.x0 + mark.box.x1) / 2 - middle) > reach) continue;
+      const y = (mark.box.y0 + mark.box.y1) / 2;
+      if (Math.abs((mark.box.x0 + mark.box.x1) / 2 - middle) > reach || y < column.top || y > column.bottom) continue;
       if (mark.kind === "glyph") {
         const key = Math.round(mark.baseline!);
         const row = [key, key - 1, key + 1].flatMap((k) => lines.get(k) ?? []).find((l) => mark.x! >= l.x0 && mark.x! <= l.x1)?.row;

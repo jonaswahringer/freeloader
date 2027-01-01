@@ -1,6 +1,7 @@
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
 import { joinOverprints } from "./glyphs.ts";
+import { findGutter, splitPage, type Region } from "./regions.ts";
 import { mostCommon } from "./statistics.ts";
 import { pieceText, piecesOf, type Piece } from "./text.ts";
 
@@ -34,14 +35,15 @@ export interface Row {
   besideDropCap: boolean;
 }
 
-/** One column of one page: the unit the reader's eye runs down. */
+/** One column of one page, or a part that goes across: the unit the reader's eye runs down. */
 export interface Column {
   page: number;
   index: number;
-  /** How many columns the page has. */
-  of: 1 | 2;
+  side: Region["side"];
   left: number;
   right: number;
+  top: number;
+  bottom: number;
   rows: Row[];
   graphics: PdfGraphic[];
   /** Where running heads and page numbers stand on the page. They are not among the rows. */
@@ -66,45 +68,26 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
   const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
   const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
-  const twoColumns = usesTwoColumns(pages, content, bodySize);
+  const gutter = findGutter(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
 
   const columns: Column[] = [];
   pages.forEach((page, p) => {
-    const middle = page.width / 2;
-    // A contents page or a wide table can use the full width in a two-column book.
-    const wide = content[p]!.filter((l) => l.box.x0 < page.width * 0.4 && l.box.x1 > page.width * 0.6).length;
-    const of = twoColumns && wide < Math.max(3, content[p]!.length * 0.1) ? 2 : 1;
-    const heads = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
+    const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
     const graphics = page.graphics.map(asLine);
-    for (let index = 0; index < of; index++) {
-      const mine = (box: Box) => of === 1 || ((box.x0 + box.x1) / 2 < middle ? 0 : 1) === index;
-      const lines = content[p]!.filter((l) => mine(l.box));
+    const regions = gutter ? splitPage(content[p]!, graphics, gutter) : [{ side: "full" as const, top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }];
+    regions.forEach(({ lines, ...region }, index) => {
       const rows = toRows(lines, p + 1, index);
-      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: graphics.filter((g) => mine(g.box)), furniture: heads });
-    }
+      if (rows.length > 0) columns.push({ ...region, page: p + 1, index, left: 0, right: 0, rows, furniture: furnitureHere });
+    });
   });
   setEdges(columns, bodySize);
-  return { metrics: { bodySize, ...measure(columns, bodySize), columns: twoColumns ? 2 : 1 }, columns };
+  return { metrics: { bodySize, ...measure(columns, bodySize), columns: gutter ? 2 : 1 }, columns };
 }
 
 /** Some programs draw a ruled line as a picture of one dot, stretched. */
 function asLine(graphic: PdfGraphic): PdfGraphic {
   const { kind, box } = graphic;
   return kind === "image" && Math.min(box.x1 - box.x0, box.y1 - box.y0) < 1.5 ? { box, kind: "fill" } : graphic;
-}
-
-function usesTwoColumns(pages: readonly PdfPage[], content: readonly (readonly PdfLine[])[], bodySize: number): boolean {
-  let left = 0, right = 0, total = 0;
-  pages.forEach((page, p) => {
-    for (const line of content[p]!) {
-      const length = line.runs.reduce((n, r) => n + r.text.length, 0);
-      if (length < 15 || Math.abs(line.runs[0]!.size - bodySize) > 0.3) continue;
-      total += length;
-      if (line.box.x1 < page.width * 0.51) left += length;
-      else if (line.box.x0 > page.width * 0.49) right += length;
-    }
-  });
-  return total > 0 && left + right > total * 0.7 && Math.min(left, right) > total * 0.15;
 }
 
 function toRows(source: readonly PdfLine[], page: number, column: number): Row[] {
@@ -231,8 +214,8 @@ export function splitCell(cell: Cell, x: number): [Cell, Cell] | undefined {
 /** Text edges per column, apart for left and right pages, whose margins may differ. */
 function setEdges(columns: Column[], bodySize: number): void {
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.text.length > 20 && !r.besideDropCap;
-  for (const parity of [0, 1]) for (const [of, index] of [[1, 0], [2, 0], [2, 1]] as const) {
-    const alike = columns.filter((c) => c.of === of && c.index === index);
+  for (const parity of [0, 1]) for (const side of ["full", "left", "right"] as const) {
+    const alike = columns.filter((c) => c.side === side);
     const group = alike.filter((c) => c.page % 2 === parity);
     if (group.length === 0) continue;
     const all = group.some((c) => c.rows.some(isBody)) ? group : alike;

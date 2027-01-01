@@ -1,0 +1,135 @@
+import type { Box, PdfGraphic, PdfLine, PdfRun } from "./engine.ts";
+import { mostCommon } from "./statistics.ts";
+
+/** A part of a page that is read from its top to its foot before the next one. */
+export interface Region {
+  side: "full" | "left" | "right";
+  lines: PdfLine[];
+  graphics: PdfGraphic[];
+  /** Where it begins and ends on the page. The first and the last reach to the page's edges. */
+  top: number;
+  bottom: number;
+}
+
+/** The space between the two columns of a document, and what they look like. */
+export interface Gutter {
+  /** The outer edges of the columns. */
+  left: number;
+  right: number;
+  /** The space itself. */
+  x0: number;
+  x1: number;
+  bodySize: number;
+}
+
+interface Span { y0: number; y1: number }
+
+const lengthOf = (line: PdfLine) => line.runs.reduce((n, r) => n + r.text.trim().length, 0);
+
+/** Finds where two columns of text stand on the pages, if most of the text does. */
+export function findGutter(pages: readonly { width: number; lines: readonly PdfLine[] }[], bodySize: number): Gutter | undefined {
+  const ofText = pages.flatMap(({ width, lines }) => lines.filter((l) => lengthOf(l) >= 15 && Math.abs(l.runs[0]!.size - bodySize) <= 0.3).map((line) => ({ line, width })));
+  const left = ofText.filter(({ line, width }) => line.box.x1 < width * 0.51);
+  const right = ofText.filter(({ line, width }) => line.box.x0 > width * 0.49);
+  const count = (list: typeof ofText) => list.reduce((n, { line }) => n + lengthOf(line), 0);
+  if (count(left) + count(right) <= count(ofText) * 0.6 || Math.min(count(left), count(right)) <= count(ofText) * 0.15) return undefined;
+  const edge = (list: typeof ofText, x: (box: Box) => number) => mostCommon(list, ({ line }) => Math.round(x(line.box)))!;
+  return { left: edge(left, (b) => b.x0), right: edge(right, (b) => b.x1), x0: edge(left, (b) => b.x1), x1: edge(right, (b) => b.x0), bodySize };
+}
+
+/**
+ * Cuts a page into what goes across both columns, such as the title, and the columns
+ * above and below it. What goes across is read where it stands.
+ */
+export function splitPage(source: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Region[] {
+  const lines = source.flatMap((line) => splitAtGutter(line, gutter));
+  const spans = wideSpans(lines, graphics, gutter);
+  const regions: Region[] = [];
+  let top = -Infinity;
+  spans.forEach((span, i) => {
+    // The columns reach down to where their last line ends.
+    const above = lines.filter((l) => middle(l) > top && middle(l) < span.y0);
+    const start = above.length > 0 ? (Math.max(...above.map((l) => l.box.y1)) + span.y0) / 2 : top;
+    const end = spans[i + 1] || lines.some((l) => middle(l) > span.y1) ? span.y1 : Infinity;
+    if (above.length > 0) regions.push(...columnsIn(top, start));
+    regions.push(regionOf("full", start, end, () => true));
+    top = end;
+  });
+  if (top < Infinity) regions.push(...columnsIn(top, Infinity));
+  return regions.filter((r) => r.lines.length > 0);
+
+  function columnsIn(from: number, to: number): Region[] {
+    const isLeft = ({ x0, x1 }: Box) => x0 + x1 < gutter.x0 + gutter.x1;
+    return [regionOf("left", from, to, isLeft), regionOf("right", from, to, (box) => !isLeft(box))];
+  }
+
+  function regionOf(side: Region["side"], from: number, to: number, isMine: (box: Box) => boolean): Region {
+    const within = (box: Box) => (box.y0 + box.y1) / 2 > from && (box.y0 + box.y1) / 2 <= to;
+    return {
+      side, top: from, bottom: to,
+      lines: lines.filter((l) => middle(l) > from && middle(l) <= to && isMine(l.box)),
+      graphics: graphics.filter((g) => within(g.box) && isMine(g.box)),
+    };
+  }
+}
+
+const middle = (line: PdfLine) => (line.box.y0 + line.box.y1) / 2;
+
+/** Two lines side by side arrive as one when they almost touch. */
+function splitAtGutter(line: PdfLine, { x0, x1 }: Gutter): PdfLine[] {
+  if (line.box.x0 > x0 || line.box.x1 < x1) return [line];
+  const [left, right]: [PdfRun[], PdfRun[]] = [[], []];
+  for (const run of line.runs) {
+    const at = run.starts.findIndex((x, i) => x > x1 - 2 && run.text[i]!.trim() !== "");
+    if (run.x1 <= x1 - 2 || at < 0) left.push(run);
+    else if (at === 0) right.push(run);
+    else {
+      left.push({ ...run, text: run.text.slice(0, at), starts: run.starts.slice(0, at), x1: run.starts[at]! });
+      right.push({ ...run, text: run.text.slice(at), starts: run.starts.slice(at), x0: run.starts[at]! });
+    }
+  }
+  const end = left.flatMap((r) => [...r.text].flatMap((c, i) => (c.trim() ? [r.starts[i + 1] ?? r.x1] : []))).at(-1);
+  const start = right[0]?.x0;
+  if (end === undefined || start === undefined || end > x0 + 2 || start > x1 + 2 + (x1 - x0)) return [line];
+  return [{ box: { ...line.box, x1: end }, runs: left }, { box: { ...line.box, x0: start }, runs: right }];
+}
+
+/** From where to where something goes across both columns, from the top. */
+function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Span[] {
+  const { x0, x1, bodySize } = gutter;
+  const width = gutter.right - gutter.left;
+  const crosses = (box: Box) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize
+    && (box.x1 - box.x0 > width * 0.7 || Math.abs((box.x0 + box.x1) / 2 - (x0 + x1) / 2) < width * 0.1);
+  const isWide = lines.map((l) => crosses(l.box));
+  const prose = lines.filter((l, i) => !isWide[i] && Math.abs(l.runs[0]!.size - bodySize) < 0.3 && l.box.x1 - l.box.x0 > (x0 - gutter.left) * 0.75);
+  const proseIn = ({ y0, y1 }: Span) => prose.filter((l) => middle(l) > y0 && middle(l) < y1);
+  const isClear = (span: Span) => proseIn(span).length === 0;
+  // The last line of a text that goes across can be as long as a line of a column.
+  const hasColumns = (span: Span) => proseIn(span).length > 1;
+
+  const across: Span[] = lines.filter((l, i) => isWide[i] && isClear(l.box)).map((l) => ({ y0: l.box.y0, y1: l.box.y1 }));
+  const shapes = graphics.filter((g) => crosses(g.box)).map((g) => g.box);
+  across.push(...shapes.filter((box) => box.y1 - box.y0 > 4 && isClear(box)));
+  // A table goes from the first to the last of its ruled lines.
+  const rules = shapes.filter((box) => box.y1 - box.y0 <= 4).sort((a, b) => a.y0 - b.y0);
+  rules.forEach((rule, i) => {
+    const next = rules.slice(i + 1).find((r) => Math.abs(r.x0 - rule.x0) < 3 && Math.abs(r.x1 - rule.x1) < 3);
+    const between = next && { y0: rule.y0, y1: next.y1 };
+    if (between && isClear(between) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
+  });
+
+  const spans: Span[] = [];
+  for (const span of across.sort((a, b) => a.y0 - b.y0)) {
+    const last = spans[spans.length - 1];
+    if (last && !hasColumns({ y0: last.y1, y1: span.y0 })) last.y1 = Math.max(last.y1, span.y1);
+    else spans.push({ ...span });
+  }
+  // The labels of a drawing stand above its caption, and the last line of a text can be short.
+  if (spans[0] && !hasColumns({ y0: -Infinity, y1: spans[0].y0 })) spans[0].y0 = -Infinity;
+  const down = [...lines].sort((a, b) => middle(a) - middle(b));
+  for (const span of spans) for (const line of down) {
+    const isNext = middle(line) > span.y1 && line.runs[0]!.baseline - span.y1 < bodySize * 1.1;
+    if (isNext && !lines.some((l) => l !== line && l.box.y1 > middle(line) && l.box.y0 < middle(line))) span.y1 = line.box.y1;
+  }
+  return spans;
+}
