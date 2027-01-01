@@ -108,3 +108,28 @@ test("tables: a header with a cell across two columns has two rows, in a ruled t
   const [table] = await tablesIn(lines, [88, 117, 137, 155, 173].map((y) => rule(y)));
   assert.deepEqual(table!.slice(1), ["|First|Second", "alpha|1.5|2.5", "beta|1.5|2.5", "gamma|1.5|2.5"]);
 });
+
+test("tables: cells with as many lines each are one row where a word is cut at the end of a line", async () => {
+  const lines = [
+    ...row(100, ["Name", 70], ["Meaning", 200]),
+    ...row(120, ["the first let-", 70], ["what stands at", 200]), ...row(132, ["ter of all", 70], ["the beginning", 200]),
+    ...row(150, ["second", 70], ["the next one", 200]),
+  ];
+  assert.deepEqual((await tablesIn(lines, [rule(88), rule(105), rule(155)]))[0]!.length, 3);
+});
+
+test("tables: a header above the first line needs no bold type, and none over the first column", async () => {
+  const header = row(100, ["one", 130], ["two", 190], ["six", 250]);
+  const body = [120, 133, 146].flatMap((y, i) => row(y, [["low", "mid", "high"][i]!, 70], [`${i}.1`, 130], [`${i}.2`, 190], [`${i}.3`, 250]));
+  const found = await tablesIn([...header, ...body], [rule(108), rule(124.5), rule(151)]);
+  assert.deepEqual(found, [["|one|two|six", "low|0.1|0.2|0.3", "mid|1.1|1.2|1.3", "high|2.1|2.2|2.3"]]);
+});
+
+test("tables: signs printed beside each other at slightly different heights are one row", async () => {
+  const lines = [
+    ...row(100, ["Part", 70], ["Share", 260]),
+    ...row(118, ["(", 70]), ...row(125.5, ["sum", 82], ["1.5", 260]),
+    ...row(143, ["(", 70]), ...row(150.5, ["rest", 82], ["2.5", 260]),
+  ];
+  assert.deepEqual((await tablesIn(lines, [rule(88), rule(105), rule(156)]))[0]!.length, 3);
+});

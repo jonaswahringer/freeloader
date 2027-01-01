@@ -164,10 +164,11 @@ function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]):
   return [...drawn].filter(([, height]) => height > (y1 - y0) * 0.5).map(([x]) => x);
 }
 
-/** A header can stand above the first line. */
+/** A header can stand above the first line: in bold, or with a few cells that each stand over a column. The first column often has none. */
 function headerAbove(rows: readonly Row[], first: Row, columns: number, isFree: (row: Row) => boolean): Row | undefined {
   const row = rows[rows.indexOf(first) - 1];
   const before = rows[rows.indexOf(first) - 2];
-  if (!row || !isFree(row) || !row.bold || row.cells.length !== columns || first.baseline - row.baseline > row.size * 3) return undefined;
-  return before && row.baseline - before.baseline < row.size * 1.5 ? undefined : row;
+  if (!row || !isFree(row) || first.baseline - row.baseline > row.size * 3) return undefined;
+  const isHeader = row.bold ? row.cells.length === columns : row.cells.length > 2 && row.cells.length >= columns - 1 && row.x0 > first.x0 - 1 && row.x1 < first.x1 + row.size;
+  return !isHeader || (before && row.baseline - before.baseline < row.size * 1.5) ? undefined : row;
 }

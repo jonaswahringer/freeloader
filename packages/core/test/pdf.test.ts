@@ -152,6 +152,15 @@ test("accents and circles printed over a letter become one character, and others
   assert.deepEqual(blocksOf(await read(pages)).map(blockText), ["René and László", "©2015", "a ~ b, `quoted` and ^caret", `${full("Two lines that show ")} the distance.`, "a = `x`"]);
 });
 
+test("an accent over a tall letter is printed higher, and one without a character of its own becomes a mark", async () => {
+  const raised = (sign: string, letter: string): PdfLine => {
+    const [accent, text] = [line(sign, 98, { x: 51 }), line(letter, 100)];
+    return { box: { ...text.box, y0: accent.box.y0 }, runs: [...accent.runs, ...text.runs] };
+  };
+  const found = blocksOf(await read([page([raised("ˆ", "Hopital is open"), line("and more.", 113)]), page([raised("˜", "Dx is small"), line("and more.", 113)])])).map(blockText).join(" ");
+  assert.ok(found.includes("Ĥopital is open") && found.includes("D\u0303x is small"), found);
+});
+
 test("each footnote stands with its own page, though every chapter counts from one", async () => {
   const cited = (n: number) => {
     const text = line(full(`Claim ${n} needs support`).slice(0, 58), 100);

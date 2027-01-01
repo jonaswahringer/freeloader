@@ -209,12 +209,16 @@ function cutAt(word: Word, gaps: readonly Gap[]): Word[] {
 
 /** In a row of wrapped cells most columns have fewer lines than the longest, in several rows they have about the same. */
 function isOneRow(band: readonly { filled: Filled }[]): boolean {
-  const cells = band[0]!.filled.map((_, column) => band.flatMap((l) => (l.filled[column] ? [l.filled[column].map((w) => w.text).join(" ")] : [])));
+  const cells = band[0]!.filled.map((_, column) => band.flatMap((l) => (l.filled[column] ? [textIn(l.filled[column])] : [])));
   const counts = cells.map((c) => c.length);
+  if (cells.some((c) => c.some((text, i) => i > 0 && isHyphenated(c[i - 1]!, text)))) return true;
   // A number is short enough for one line.
   if (cells.some((c) => c.length > 1 && !c.some((text) => /\p{L}/u.test(text)))) return false;
   return counts.filter((n) => n === Math.max(...counts)).length * 2 <= counts.length;
 }
+
+/** A word that is cut at the end of a line goes on in the next one. */
+const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{Ll}{2}/u.test(below);
 
 /** A cell with more text than fits in its column goes on in the next printed line. */
 function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[]): Group[] {
@@ -233,15 +237,21 @@ function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, 
   const size = Math.max(line.row.size, last.line.row.size);
   const own = filled.flatMap((words, column) => (words ? [{ words, above: group.lines.filter((l) => l.filled[column]).at(-1)?.filled[column], width: widths[column]! }] : []));
   // Raised or lowered signs, and a cell set between the lines of its neighbours.
-  if (step < size * 0.5 || (step < size * 0.85 && own.every((c) => !c.above))) return true;
+  if (step < size * 0.5 || (step < size * 0.85 && own.every((c) => !c.above || areBeside(c.above, c.words)))) return true;
+  if (step < size * 1.5 && own.some((c) => c.above && isHyphenated(textIn(c.above), textIn(c.words)))) return true;
   if (own.length * 2 > widths.length && widths.length > 2) return false;
   const all = group.lines.reduce((n, l) => Math.max(n, l.filled.filter(Boolean).length), 0);
   return step < size * 1.5 && own.length < all && own.every(({ words, above, width }) => {
-    const text = words.map((w) => w.text).join(" ");
+    const text = textIn(words);
     const room = above ? width - (above[above.length - 1]!.x1 - above[0]!.x0) : 0;
     return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && words[0]!.x1 - words[0]!.x0 + size * 0.25 > room;
   });
 }
+
+const textIn = (words: readonly Word[]) => words.map((w) => w.text).join(" ");
+
+/** Whether two parts of a cell have their own room each, such as a sign and a fraction next to it. */
+const areBeside = (a: readonly Word[], b: readonly Word[]) => a[a.length - 1]!.x1 <= b[0]!.x0 + 0.5 || b[b.length - 1]!.x1 <= a[0]!.x0 + 0.5;
 
 // MARK: Cells
 
