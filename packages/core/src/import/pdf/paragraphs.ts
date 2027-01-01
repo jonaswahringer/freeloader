@@ -88,13 +88,17 @@ export function isBetweenLines(above: Row, row: Row, below: Row | undefined, { l
   return isLimit || below.baseline - row.baseline < line * 0.8;
 }
 
+/** Large brackets, roots and sums. Most have no character of their own, and they push lines apart. */
+const TALL_SIGN = /[\uFFFD\uE000-\uF8FF∑∏]/u;
+
 /** A sentence that stops near the edge and goes on below, whatever the lines look like. Small letters say so most clearly. */
 export function runsOn(above: Row, row: Row, { left, right }: { left: number; right: number }, leading: number): boolean {
   const step = row.baseline - above.baseline;
-  if (step <= 0 || step >= leading * row.size * 1.7 || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || endsSentence(above)) return false;
+  const isPushed = TALL_SIGN.test(above.text) || TALL_SIGN.test(row.text);
+  if (step <= 0 || step >= leading * row.size * (isPushed ? 2.3 : 1.7) || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || endsSentence(above)) return false;
   const room = right - above.x1;
   if (startsSmall(row)) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
-  return room < above.size * 1.5 && step < leading * row.size * 1.5;
+  return room < above.size * 1.5 && step < leading * row.size * (isPushed ? 2.1 : 1.5);
 }
 
 const ABBREVIATION = /(?:\bet al|\bi\.e|\be\.g|\bcf|\bvs|\b(?:Fig|Eq|Ref|Sec|Tab)s?|\bresp)\.$/;

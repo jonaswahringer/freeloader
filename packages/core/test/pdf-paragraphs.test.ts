@@ -76,3 +76,9 @@ test("paragraphs: an abbreviation at the end of a line ends no sentence", async 
   assert.equal((await read(line(`${"x".repeat(44)} as Lovelace et al.`, 100), line("(1984) showed first.", 112, { x: 62 }))).length, 1);
   assert.equal((await read(line(`${"x".repeat(44)} as Lovelace sees.`, 100), line("(1984) showed first.", 112, { x: 62 }))).length, 2);
 });
+
+test("paragraphs: tall brackets push the next line down and cut nothing", async () => {
+  const after = (text: string) => read(line(fill(text), 100), line("Ada says it is so.", 122));
+  assert.equal((await after("It is enough to look at the \uFFFD 0 1 \uFFFD and"))?.length, 1);
+  assert.equal((await after("It is enough to look at the numbers and"))?.length, 2);
+});

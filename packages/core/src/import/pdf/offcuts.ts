@@ -30,6 +30,9 @@ const isProse = (group: readonly Entry[]) => (group.map((e) => e.cell.text).join
 /** Roots, brackets in parts and the like, which TeX hangs from their baseline. Many have no character of their own. */
 const HANGING = /^[\s√\uFFFD\uE000-\uF8FF\u239B-\u23AD]+$/u;
 
+/** A sign that is taller than the text, such as a sum, with the limits that were drawn along with it. */
+const TALL = /^\s*[\uFFFD\uE000-\uF8FF∑∏∫⋃⋂]\S{0,4}\s*$/u;
+
 /** Between the middles of the signs, as those of an index are lower than those of the text. */
 function distance({ main, cell }: Entry, line: Dominant): number {
   const middle = main.baseline + main.size * (HANGING.test(cell.text) ? 0.6 : -0.3);
@@ -38,8 +41,9 @@ function distance({ main, cell }: Entry, line: Dominant): number {
 
 /** No other line of text has room so close to this one. */
 function isOffcut(entry: Entry, { main, x0, x1 }: Line): boolean {
-  const { box } = entry.cell;
-  return entry.main.size < main.size * 1.05 && distance(entry, main) < main.size * 0.8 && box.x0 > x0 && box.x0 < x1 + main.size * 2;
+  const { box, text } = entry.cell;
+  const opensLine = TALL.test(text) && Math.abs(box.x1 - x0) < main.size * 0.4;
+  return entry.main.size < main.size * 1.05 && distance(entry, main) < main.size * 0.8 && (opensLine || (box.x0 > x0 && box.x0 < x1 + main.size * 2));
 }
 
 /** Joins the pieces that touch where one of them is an index. Table cells that touch stay apart. */

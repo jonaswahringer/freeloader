@@ -28,3 +28,10 @@ test("offcuts: the next line of text, a formula on its own line and table cells 
   assert.deepEqual(read([line("a + b", 100)], [lowered("i", 100, 60)]), ["a + b", "i"]);
   assert.deepEqual(read([line("first column here", 100), line("second column", 100, { x: 136 })]), ["first column here | second column"]);
 });
+
+test("offcuts: a tall sum with its limit that opens a line goes back to it, and one in the margin does not", () => {
+  const text = (x: number) => line("over all the numbers is finite.", 107, { x });
+  const sum = line("\uFFFDn", 100);
+  assert.deepEqual(read([sum], [text(sum.box.x1)]), ["\uFFFDnover all the numbers is finite."]);
+  assert.deepEqual(read([sum], [text(sum.box.x1 + 20)]), ["\uFFFDn", "over all the numbers is finite."]);
+});
