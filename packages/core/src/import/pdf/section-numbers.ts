@@ -26,7 +26,7 @@ export function readNumber(text: string): SectionNumber | undefined {
   if (sign === undefined) return undefined;
   if (sign === sign.toLowerCase()) return mark ? { kind: "small", parts: [letterValue(sign)], ...rest } : undefined;
   if (roman !== undefined) {
-    if (!mark && !/^(?:appendix|section)/i.test(text.trim()) && roman.length === 1 && roman === "I") return undefined;
+    if (!mark && !/^(?:appendix|section)/i.test(text.trim()) && /^\s*I\s+\P{Lu}/u.test(text)) return undefined;
     const also = roman.length === 1 ? { also: { kind: "letter" as const, parts: [letterValue(roman)] } } : {};
     return { kind: "roman", parts: [romanValue(roman)], ...rest, ...also };
   }
@@ -72,7 +72,9 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
   /** The level of titles with one number, by kind and look. */
   const levels = new Map<string, number>();
   for (const item of items) {
-    for (const reading of readingsOf(item)) {
+    // "I" after "H" is a letter.
+    const follows = ({ kind, parts }: Reading) => open.some((o) => o.kind === kind && o.value + 1 === parts[0]);
+    for (const reading of readingsOf(item).sort((a, b) => Number(follows(b)) - Number(follows(a)))) {
       const level = reading.parts.length > 1 ? levelOfParts(reading.parts) : levelOfSingle(reading, item);
       if (level === undefined) continue;
       open.length = Math.min(open.length, level - 1);

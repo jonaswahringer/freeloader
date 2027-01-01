@@ -52,6 +52,7 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   const lowest = openings.length > 2 && known.length > 0 ? Math.max(...known.map((k) => k.level)) + 1 : undefined;
 
   const isLoud = (c: Candidate) => (c.runIn ? hasDashed && isDashed(c) : standsOut(c, metrics));
+  let inside = 0;
   const between = isOutlined ? quietLevels(numbered, candidates, metrics) : undefined;
   const plain = isOutlined ? undefined : withQuietTitles(candidates.filter(isLoud), candidates, metrics);
 
@@ -59,7 +60,8 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   const taken = new Set<Row>();
   for (const candidate of candidates) {
     if (taken.has(candidate.row)) continue;
-    const level = plain ? plain.get(candidate) : numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics) ?? between?.get(candidate));
+    inside = numbered.get(candidate) ?? inside;
+    const level = plain ? plain.get(candidate) : numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics, inside) ?? between?.get(candidate));
     if (plain ? !plain.has(candidate) : level === undefined) continue;
     id++;
     if (candidate.runIn) separate(candidate, candidate.runIn);
@@ -145,7 +147,7 @@ function isBelowNumber(row: Row, next: Row): boolean {
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
   const found = candidates.flatMap((candidate): (Numbered & { candidate: Candidate })[] => {
     const number = readNumber(candidate.row.text);
-    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size }] : [];
+    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size }] : [];
   });
   return new Map(sequences(found).map(({ item, level }) => [item.candidate, level]));
 }
@@ -156,13 +158,16 @@ function hasLikeNumber({ row, look }: Candidate, number: SectionNumber): boolean
   return first === undefined || first.strong === look.bold || first.text.trim().length > number.length;
 }
 
-function readsAsTitle({ rows, row, zoned }: Candidate, number: SectionNumber): boolean {
+function readsAsTitle(candidate: Candidate, number: SectionNumber, metrics: Metrics): boolean {
+  const { rows, row, look, zoned } = candidate;
   const title = rows.map((r) => r.text).join(" ").trim().slice(number.length).trim();
   const { left, right } = zoned.column;
-  if (row.x0 > (left + right) / 2 || title.length > 200 || opensStatement(title)) return false;
+  if (row.x0 > (left + right) / 2 || title.length > 300 || opensStatement(title)) return false;
   // A single letter can be a sign as well.
-  if (number.kind === "letter" && !number.isPunctuated && !/^\p{Lu}\p{L}/u.test(title)) return false;
-  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^\p{Ll}[\p{Ll}-]\p{Ll}?/u.test(title) && /\p{L}{3}|^\p{Lu}{2}$|\p{L}{2}-\p{L}{2}/u.test(title) && !/[;,]$/.test(title);
+  if (number.kind === "letter" && !number.isPunctuated && (!/^\p{Lu}\p{L}/u.test(title) || !isDistinct(look, metrics))) return false;
+  // After a number such as "4.1." or with white around it, a title can be as short as "46Sc".
+  const isLong = /\p{L}{3}|^\p{Lu}{2}$|\p{L}{2}-\p{L}{2}/u.test(title) || (number.parts.length > 1 && (number.isPunctuated || isParted(candidate)) && /\p{Lu}/u.test(title));
+  return isLong && /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^\p{Ll}[\p{Ll}-]\p{Ll}?/u.test(title) && !/[;,]$/.test(title);
 }
 
 /** A title stands apart from the text above it, and one in the style of the text also from the text below. */
@@ -197,7 +202,7 @@ function titleOf(front: readonly Candidate[], { bodySize }: Metrics): Candidate 
 interface Known { look: Look; level: number }
 
 /** A title without a number has the level of those it looks like. On the first page, names look like titles too. */
-function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront: boolean, metrics: Metrics): number | undefined {
+function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront: boolean, metrics: Metrics, inside: number): number | undefined {
   const { look, row, rows, above } = candidate;
   if (candidate.runIn) return undefined;
   const text = rows.map((r) => r.text).join(" ").trim();
@@ -207,12 +212,14 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   const isNamed = UNNUMBERED.test(text);
   const isAlone = isParted(candidate);
   // Words in italics stand apart in many places, such as theorems. Only a usual title needs no type of its own.
+  const isLikeKnown = isAlone && /[\p{L}]\.$/u.test(text) && look.size > metrics.bodySize * 1.05 && known.some((k) => keyOf(k.look) === keyOf(look));
   const isStrong = look.bold || look.capitals || look.size > metrics.bodySize * 1.05 || (isNamed && look.centred && isAlone);
-  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed) || !/^[\p{L}\p{N}"“‘(].*\p{L}{3}/u.test(text)) return undefined;
+  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed && !isLikeKnown) || !/^[\p{L}\p{N}"“‘(].*\p{L}{3}/u.test(text)) return undefined;
   if ((isFront && row.page === 1 && !isNamed) || endsPlain(candidate)) return undefined;
   const alike = known.filter((k) => keyOf(k.look) === keyOf(look));
   const levels = alike.filter((k) => k.look.capitals === look.capitals).map((k) => k.level);
-  if (levels.length > 0) return Math.min(...levels);
+  // Where the titles of several levels look the same, one without a number is a part of the one before it.
+  if (levels.length > 0) return new Set(levels).size > 1 && inside > 1 && !isNamed ? inside + 1 : Math.min(...levels);
   // Below titles in capitals, the same type in small letters is one further down.
   const isBelow = !isNamed && !look.capitals && alike.some((k) => k.look.centred === look.centred);
   if (isBelow && above !== undefined && isAlone) return Math.max(...alike.map((k) => k.level)) + 1;

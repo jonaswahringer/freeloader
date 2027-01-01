@@ -94,3 +94,20 @@ test("headings: names with the signs of their notes are no title, in a document 
   const found = await titles([large("The Stars Above", 60), large("Ann Lee1, Bo Yang2∗, Cy Fox1", 90), full("The text", 130), full("goes on", 142)]);
   assert.ok(!found.some((t) => t.includes("Lee")), found.join(" | "));
 });
+
+test("headings: after a number with several parts a title can be a short sign", async () => {
+  const found = await titles(paper(names, [bold("2.1. 46Sc", 154), full("It decays", 178), full("fast", 190), bold("2.2. 7Be", 224), full("It decays", 248), full("slowly", 260)]));
+  assert.ok(found.includes("  2.1. 46Sc") && found.includes("  2.2. 7Be"), found.join(" | "));
+});
+
+test("headings: one sentence that opens with a letter in the type of the text is no title", async () => {
+  const found = await titles([...paper(names, [full("Some text", 154), line("A Dynkin diagram has nodes", 190), full("Some text", 226)])]);
+  assert.ok(!found.some((t) => /Dynkin/.test(t)), found.join(" | "));
+});
+
+test("headings: a title like the known ones can end with a full stop where it is larger than the text", async () => {
+  const large = (text: string, y: number): PdfLine => line(text, y, { bold: true, size: 13 });
+  const found = await titles([large("1 Introduction", 60), full("The first text", 90), full("goes on", 102), large("2 Methods", 140), full("Some text", 170), full("goes on", 182),
+    large("Thanks to all.", 230), full("They helped", 260), full("a lot", 272), large("3 Results", 310), full("The last text", 340), full("goes on", 352)]);
+  assert.ok(found.some((t) => t.trim() === "Thanks to all."), found.join(" | "));
+});

@@ -45,3 +45,9 @@ test("section numbers: a list in the text is no section", () => {
 test("section numbers: the places where the authors work are counted before the sections, in smaller type", () => {
   assert.deepEqual(levels("text|1 School of Words", "text|2 School of Letters", "big|1 Introduction", "big|2 Method", "big|3 Results"), ["1 1 Introduction", "1 2 Method", "1 3 Results"]);
 });
+
+test("section numbers: I after H is a letter, and alone a roman number before a capital", () => {
+  assert.deepEqual(levels("big|1. Introduction", "big|2. Method", ..."ABCDEFGHIJ".split("").map((l) => `big|${l}. Part`)).slice(-3), ["1 H. Part", "1 I. Part", "1 J. Part"]);
+  assert.equal(readNumber("I INTRODUCTION")?.kind, "roman");
+  assert.equal(readNumber("I have seen it"), undefined);
+});
