@@ -122,8 +122,9 @@ function isAlgorithm(printed: readonly Row[]): boolean {
 
 /** The rows of a table whose only line is the one below its header. */
 function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => boolean): Row[][] | undefined {
+  // Groups of rows can stand further apart than lines of text.
   const fits = (row: Row | undefined, near: number): row is Row =>
-    row !== undefined && isFree(row) && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * 2;
+    row !== undefined && isFree(row) && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * (row.cells.length > 2 ? 2.6 : 2);
   const next = rows.findIndex((row) => row.baseline > rule.y1);
   const isIndex = (row: Row) => neighbours(rows, row).some((other) => row.size < other.size * 0.85 && Math.abs(other.baseline - row.baseline) < other.size * 0.8);
   const [above, below]: [Row[], Row[]] = [[], []];

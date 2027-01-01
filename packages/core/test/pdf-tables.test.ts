@@ -205,3 +205,25 @@ test("tables: two tables next to each other are two, and lines under groups of c
   assert.deepEqual(await tablesIn(lines, sides), [["Steps|Error", "small|1.5", "large|2.5"], ["Width|Error", "small|1.5", "large|2.5"]]);
   assert.equal((await tablesIn(lines, [rule(86), ...sides, rule(140)])).length, 1);
 });
+
+test("tables: values with their errors stand in columns of their own, however close", async () => {
+  const lines = [...row(100, ["Method", 70], ["first", 150], ["second", 205]), ...[118, 131, 144].flatMap((y, i) => row(y, [`model ${i}`, 70], [`2.6${i}±0.1`, 150], [`3.1${i}±0.02`, 199]))];
+  assert.equal((await tablesIn(lines, [rule(88), rule(105), rule(150)]))[0]![1], "model 0|2.60±0.1|3.10±0.02");
+});
+
+test("tables: a header cell in the middle of two lines makes one row of them", async () => {
+  const lines = [...row(100, ["Power", 150], ["Power", 250]), ...row(106, ["Part", 70]), ...row(112, ["(sent)", 150], ["(asleep)", 250]), ...[130, 143].flatMap((y) => row(y, ["radio", 70], ["12.5", 150], ["0.5", 250]))];
+  assert.equal((await tablesIn(lines, [rule(88), rule(118), rule(150)]))[0]![0], "Part|Power (sent)|Power (asleep)");
+});
+
+test("tables: a list or a sentence in a cell goes on below, in one or in all columns", async () => {
+  const list = [...row(100, ["Sector", 70], ["Names", 150]), ...row(118, ["Food", 70], ["Miller and Sons, Baker,", 150]), ...row(130, ["Cook and Partners", 150]), ...row(142, ["Energy", 70], ["Collier and Daughters, Wood", 150])];
+  assert.deepEqual((await tablesIn(list, [rule(88), rule(105), rule(150)]))[0]!.slice(1), ["Food|Miller and Sons, Baker, Cook and Partners", "Energy|Collier and Daughters, Wood"]);
+  const pairs = [...row(100, ["First", 70], ["Second", 200], ["Label", 310]), ...row(118, ["A dog runs on a", 70], ["A cat sits on a", 200], ["no", 310]), ...row(130, ["beach.", 70], ["roof.", 200]), ...row(142, ["It rains.", 70], ["It is wet.", 200], ["yes", 310])];
+  assert.deepEqual((await tablesIn(pairs, [rule(88), rule(105), rule(150)]))[0]!.slice(1), ["A dog runs on a beach.|A cat sits on a roof.|no", "It rains.|It is wet.|yes"]);
+});
+
+test("tables: the numbers along the axes of a chart are too small for a table", async () => {
+  const axis = [100, 110, 120, 130].flatMap((y) => row(y, [`${y}`, 70], [`${y}`, 300]).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 4 })) })));
+  assert.deepEqual(await tablesIn(axis, [rule(92), rule(114), rule(134)]), []);
+});

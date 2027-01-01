@@ -58,7 +58,7 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
   // With a line under each row, what stands between two lines is one row. Around groups or in a header with cells across several columns it is not.
   const isRuled = lines.length > 3;
   const isSpanned = lines[0]!.some((line, i) => i > 0 && isParted(lines[0]![i - 1]!.row, line.row)) || lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
-  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths, i === 0 ? isParted : () => false)));
+  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths, i === 0 ? isParted : undefined)));
   return {
     columns: widths.length,
     rows: groups.flat().map((g) => cellsOf(g, widths.length)),
@@ -185,7 +185,7 @@ function areFigures(lines: readonly Line[], gap: Gap): boolean {
 }
 
 /** A number, or the dash where there is none. */
-const isFigure = (text: string) => /^(?:[+\-−–—]?[\d.,]*\d(?:[-−]\d+)?%?|[\-−–—])$/.test(text);
+const isFigure = (text: string) => /^(?:[+\-−–—]?[\d.,]*\d(?:[-−±]\d[\d.]*)?%?|[\-−–—])$/.test(text);
 
 const middle = ({ x0, x1 }: { x0: number; x1: number }) => (x0 + x1) / 2;
 const columnAt = (x: number, gaps: readonly Gap[]) => gaps.filter((g) => middle(g) < x).length;
@@ -279,31 +279,40 @@ function attached({ line, filled }: { line: Line; filled: Filled }, last: { line
 /** A word that is cut at the end of a line goes on in the next one. */
 const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{L}\p{Ll}/u.test(below);
 
-/** A cell with more text than fits in its column goes on in the next printed line. */
-function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], isParted: (above: Row, below: Row) => boolean): Group[] {
+/** A cell with more text than fits in its column goes on in the next printed line. Only a header has `isParted`. */
+function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], isParted?: (above: Row, below: Row) => boolean): Group[] {
   const groups: Group[] = [];
   for (const next of lines) {
     const group = groups[groups.length - 1];
-    if (group && !isParted(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
+    if (group && !isParted?.(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths, isParted !== undefined)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
   return groups;
 }
 
-function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, widths: readonly number[]): boolean {
+function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, widths: readonly number[], isHeader: boolean): boolean {
   const last = group.lines[group.lines.length - 1]!;
   const step = line.row.baseline - last.line.row.baseline;
   const size = Math.max(line.row.size, last.line.row.size);
-  const own = filled.flatMap((words, column) => (words ? [{ words, above: group.lines.filter((l) => l.filled[column]).at(-1)?.filled[column], width: widths[column]! }] : []));
+  const own = filled.flatMap((words, column) => (words ? [{ words, isLabel: column === 0, above: group.lines.filter((l) => l.filled[column]).at(-1)?.filled[column], width: widths[column]! }] : []));
   // Raised or lowered signs, and a cell set between the lines of its neighbours.
   if (step < size * 0.5 || (step < size * 0.85 && own.every((c) => !c.above || areBeside(c.above, c.words)))) return true;
   if (step < size * 1.5 && own.some((c) => c.above && isHyphenated(textIn(c.above), textIn(c.words)))) return true;
+  // A cell in the middle of two lines, which fill the same columns without it, has both beside it.
+  const first = group.lines[0]!;
+  const isSame = filled.every((words, column) => (words === undefined) === (first.filled[column] === undefined));
+  const isInWords = isHeader && ![...group.lines.map((l) => l.line), line].some(({ row }) => /\d/.test(row.text));
+  if (isInWords && group.lines.length === 2 && step < size * 0.85 && last.line.row.baseline - first.line.row.baseline < size * 0.85 && isSame) return true;
+  // Sentences that go on in small letters, in however many columns.
+  if (step < size * 1.5 && own.every(({ words, above }) => above !== undefined && above.length > 2 && !/[.:;!?]$/.test(textIn(above)) && /^\p{Ll}{2}/u.test(textIn(words)))) return true;
   if (own.length * 2 > widths.length && widths.length > 2) return false;
   const all = group.lines.reduce((n, l) => Math.max(n, l.filled.filter(Boolean).length), 0);
-  return step < size * 1.5 && own.length < all && own.every(({ words, above, width }) => {
+  return step < size * 1.5 && own.length < all && own.every(({ words, above, width, isLabel }) => {
     const text = textIn(words);
     const room = above ? width - (above[above.length - 1]!.x1 - above[0]!.x0) : 0;
-    return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && words[0]!.x1 - words[0]!.x0 + size * 0.25 > room;
+    // A sentence or a list beside its label is not over yet.
+    const isOpen = above !== undefined && (/\p{L}{3}\)?,$/u.test(textIn(above)) || /^[(\[]?\p{Ll}{2,}(?![\p{L}\p{N}_(])/u.test(text) || (!isLabel && widths.length === 2 && above.length > 3));
+    return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && (isOpen || words[0]!.x1 - words[0]!.x0 + size * 0.25 > room);
   });
 }
 

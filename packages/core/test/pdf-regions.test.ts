@@ -43,3 +43,9 @@ test("regions: pages in two columns before an appendix in one column are cut, an
   const small = { width, lines: columns(50, 30).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) })) };
   assert.deepEqual(cut(two, two, two, small, one, one, one, one), [2, 2, 2, 2, 1, 1, 1, 1]);
 });
+
+test("regions: references in small type stand in columns above a text that goes across", () => {
+  const small = columns(50, 8).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) }));
+  const across = Array.from({ length: 4 }, (_, i) => line(TEXT + TEXT, 200 + i * 12, { x: 40 }));
+  assert.deepEqual(read([...small, ...across]), ["left 8", "right 8", "full 4"]);
+});

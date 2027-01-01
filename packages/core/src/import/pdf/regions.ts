@@ -135,6 +135,13 @@ function splitAtGutter(line: PdfLine, { x0, x1 }: Gutter): PdfLine[] {
   return [{ box: { ...line.box, x1: end }, runs: left }, { box: { ...line.box, x0: start }, runs: right }];
 }
 
+/** One of many lines that end at the edge of a column, whatever their size, such as those of references. The caption of a figure has fewer. */
+function isInBlock(line: PdfLine, lines: readonly PdfLine[], { left, right, x0, x1 }: Gutter): boolean {
+  const fills = ({ box }: PdfLine) => [[left, x0], [x1, right]].some(([from, to]) => Math.abs(box.x1 - to!) < 2 && box.x0 > from! - 2 && box.x1 - box.x0 > (to! - from!) * 0.75);
+  const isNear = ({ box }: PdfLine) => Math.abs(box.x1 - line.box.x1) < 2 && Math.abs(box.y0 - line.box.y0) < (line.box.y1 - line.box.y0) * 8;
+  return fills(line) && lines.filter((other) => isNear(other) && fills(other)).length > 4;
+}
+
 /** From where to where something goes across both columns, from the top. */
 function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Span[] {
   const { x0, x1, bodySize } = gutter;
@@ -142,7 +149,8 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   const crosses = (box: Box) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize
     && (box.x1 - box.x0 > width * 0.7 || Math.abs((box.x0 + box.x1) / 2 - (x0 + x1) / 2) < width * 0.1);
   const isWide = lines.map((l) => crosses(l.box));
-  const prose = lines.filter((l, i) => !isWide[i] && Math.abs(l.runs[0]!.size - bodySize) < 0.3 && l.box.x1 - l.box.x0 > (x0 - gutter.left) * 0.75);
+  const isText = (l: PdfLine) => Math.abs(l.runs[0]!.size - bodySize) < 0.3 && l.box.x1 - l.box.x0 > (x0 - gutter.left) * 0.75;
+  const prose = lines.filter((l, i) => !isWide[i] && (isText(l) || isInBlock(l, lines, gutter)));
   const proseIn = ({ y0, y1 }: Span) => prose.filter((l) => middle(l) > y0 && middle(l) < y1);
   const isClear = (span: Span) => proseIn(span).length === 0;
   // The last line of a text that goes across can be as long as a line of a column.

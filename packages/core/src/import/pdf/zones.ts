@@ -41,7 +41,8 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markCaptions(rows, zones, metrics, claim);
   markFigureText(rows, zones, metrics, claim);
   for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
-  for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT)) {
+  // Nobody can read a table as small as the numbers along the axes of a chart.
+  for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45)) {
     for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
   }
   markTextCaptions(rows, zones, metrics, claim);
