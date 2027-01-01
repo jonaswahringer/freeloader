@@ -36,3 +36,10 @@ test("headings: below titles in capitals, the same type in small letters is a ti
   assert.ok((await small(24)).includes("  Samples of water"));
   assert.ok(!(await small(13)).includes("  Samples of water"));
 });
+
+test("headings: a usual title in the middle of an empty stretch needs no type of its own", async () => {
+  const middle = (y: number) => line("Acknowledgement", y, { x: 162.5 });
+  const end = (y: number) => [full("We thank all", y), full("of them", y + 12)];
+  assert.ok((await titles([...paper(names, []), middle(470), ...end(494)])).includes("Acknowledgement"));
+  assert.ok(!(await titles([...paper(names, []), middle(448), ...end(460)])).includes("Acknowledgement"));
+});

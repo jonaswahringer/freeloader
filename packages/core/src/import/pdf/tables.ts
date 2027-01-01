@@ -1,6 +1,6 @@
 import type { Box, PdfGraphic } from "./engine.ts";
 import type { Row } from "./layout.ts";
-import { readGrid, type Grid } from "./table-grid.ts";
+import { readGrid, type Divider, type Grid } from "./table-grid.ts";
 
 export interface Table extends Grid {
   /** Everything printed in it, from the top. */
@@ -25,7 +25,7 @@ export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[]
   const rules = rulesOf(shapes, width);
   const framed = alignedRules(rules, width).flatMap((group) => {
     const bands = group.slice(1).map((rule, n) => rows.filter((row) => isFree(row) && row.baseline > group[n]!.y0 && row.baseline < rule.y1));
-    return split(bands, group).map((part): Part => ({ bands: part, top: group[0]!, mostTight: group.length === 2 ? 0.35 : isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1, isLined: group.length > 2 }));
+    return split(bands, group, shapes).map((part): Part => ({ bands: part, top: group[0]!, mostTight: group.length === 2 ? 0.35 : isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1, isLined: group.length > 2 }));
   });
   const tables = framed.flatMap((part) => {
     const table = readPart(part, shapes);
@@ -78,8 +78,14 @@ function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => bool
   const isIndex = (row: Row) => neighbours(rows, row).some((other) => row.size < other.size * 0.85 && Math.abs(other.baseline - row.baseline) < other.size * 0.8);
   const [above, below]: [Row[], Row[]] = [[], []];
   for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0) && (rows[i]!.cells.length > 1 || isIndex(rows[i]!)); i--) above.unshift(rows[i]!);
-  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && rows[i]!.cells.length > 1; i++) below.push(rows[i]!);
+  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && (rows[i]!.cells.length > 1 || isWrapped(rows[i]!, below)); i++) below.push(rows[i]!);
   return above.some((row) => row.cells.length > 1) && above.length > 0 && below.length > 0 ? [above, below] : undefined;
+}
+
+/** Goes on with a cell of the row above, but not with the first one. */
+function isWrapped(row: Row, before: readonly Row[]): boolean {
+  const last = before.filter((other) => other.cells.length > 1).at(-1);
+  return last !== undefined && row.baseline - before[before.length - 1]!.baseline < row.size * 1.3 && last.cells.slice(1).some((cell) => Math.abs(cell.box.x0 - row.x0) < 1);
 }
 
 const isNarrow = ({ x0, x1 }: Rule, width: number) => x1 - x0 < width * 0.4;
@@ -137,11 +143,13 @@ const isBeside = (a: Row, b: Row) => Math.abs(a.baseline - b.baseline) < Math.ma
  * Two tables can have lines of the same width, and so can the line under a running head:
  * running text between two lines is not in a table, and neither is what stands far from them.
  */
-function split(bands: readonly Row[][], rules: readonly Rule[]): Row[][][] {
+function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly Box[]): Row[][][] {
   const parts: Row[][][] = [[]];
   const width = rules[0]!.x1 - rules[0]!.x0;
   const isText = (row: Row) => row.cells.length === 1 && row.x1 - row.x0 > width * 0.8;
   const isLoose = (row: Row, before: number) => row.baseline - before > row.size * 3.2;
+  // Lines between the columns say as much as cells do, below a header in words. In a chart there are numbers.
+  const isParted = (part: readonly Row[][]) => part.length > 1 && part[0]!.some((row) => row.cells.length > 1 && /\p{L}{3}/u.test(row.text)) && dividersOf(shapes, rules[0]!, part.flat()).length > 0;
   bands.forEach((band, i) => {
     const isPart = band.length > 0 && band.filter(isText).length < 2
       && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1))
@@ -149,19 +157,21 @@ function split(bands: readonly Row[][], rules: readonly Rule[]): Row[][][] {
     if (isPart) parts[parts.length - 1]!.push(band);
     else parts.push([]);
   });
-  return parts.filter((part) => part.length > 0 && hasCells(part.flat()));
+  return parts.filter((part) => part.length > 0 && (hasCells(part.flat()) || isParted(part)));
 }
 
-/** Where lines are drawn between columns, in one piece or one piece for each row. */
-function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]): number[] {
+/** The lines drawn between columns, in one piece or one piece for each row. */
+function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]): Divider[] {
   const [y0, y1] = [printed[0]!.top, printed[printed.length - 1]!.bottom];
-  const drawn = new Map<number, number>();
+  const drawn: { x: number; pieces: Box[] }[] = [];
   for (const box of shapes) {
     if (box.x1 - box.x0 > 4 || box.y1 - box.y0 < 4 || box.y1 < y0 || box.y0 > y1 || box.x0 < top.x0 + 4 || box.x1 > top.x1 - 4) continue;
-    const at = [...drawn.keys()].find((x) => Math.abs(x - box.x0) < 2) ?? box.x0;
-    drawn.set(at, (drawn.get(at) ?? 0) + Math.min(box.y1, y1) - Math.max(box.y0, y0));
+    const same = drawn.find(({ x }) => Math.abs(x - box.x0) < 2);
+    if (same) same.pieces.push(box);
+    else drawn.push({ x: box.x0, pieces: [box] });
   }
-  return [...drawn].filter(([, height]) => height > (y1 - y0) * 0.5).map(([x]) => x);
+  const height = (pieces: readonly Box[]) => pieces.reduce((sum, p) => sum + Math.min(p.y1, y1) - Math.max(p.y0, y0), 0);
+  return drawn.filter(({ pieces }) => height(pieces) > (y1 - y0) * 0.5);
 }
 
 /** A header can stand above the first line: in bold, or with a few cells that each stand over a column. The first column often has none. */

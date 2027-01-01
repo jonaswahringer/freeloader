@@ -26,7 +26,7 @@ interface Candidate {
 interface Look { size: number; bold: boolean; italic: boolean; capitals: boolean; centred: boolean }
 
 /** A title that most papers print without a number, in whatever style the others have. */
-const UNNUMBERED = /^(?:abstract|summary|contents|references|bibliography|acknowledge?ments?|appendix|appendices|preface|foreword|index)[.:]?$/i;
+const UNNUMBERED = /^(?:abstract|summary|contents|references|bibliography|acknowledge?ments?|appendix|appendices|preface|foreword|index|introduction|conclusions?|discussion)[.:]?$/i;
 
 /**
  * Finds the headings of the whole document and marks their rows. Numbers say most:
@@ -171,17 +171,18 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   if (candidate.runIn) return undefined;
   const text = rows.map((r) => r.text).join(" ").trim();
   const isLabelled = isLabel(candidate.zoned.column.rows[candidate.index - 1]?.text ?? "");
-  // Words in italics stand apart in many places, such as theorems.
-  const isStrong = look.bold || look.capitals || look.size > metrics.bodySize * 1.05;
-  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || /[,;:]$|\w\.$/.test(text) || !/\p{L}{3}/u.test(text)) return undefined;
   const isNamed = UNNUMBERED.test(text);
+  const isAlone = (above === undefined || above > 1.5) && candidate.below !== undefined && candidate.below > 1.3;
+  // Words in italics stand apart in many places, such as theorems. Only a usual title needs no type of its own.
+  const isStrong = look.bold || look.capitals || look.size > metrics.bodySize * 1.05 || (isNamed && look.centred && isAlone);
+  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed) || !/\p{L}{3}/u.test(text)) return undefined;
   if (isFront && row.page === 1 && !isNamed) return undefined;
   const alike = known.filter((k) => keyOf(k.look) === keyOf(look));
   const levels = alike.filter((k) => k.look.capitals === look.capitals).map((k) => k.level);
   if (levels.length > 0) return Math.min(...levels);
   // Below titles in capitals, the same type in small letters is one further down.
   const isBelow = !isNamed && !look.capitals && alike.some((k) => k.look.centred === look.centred);
-  if (isBelow && above !== undefined && above > 1.5 && candidate.below !== undefined && candidate.below > 1.3) return Math.max(...alike.map((k) => k.level)) + 1;
+  if (isBelow && above !== undefined && isAlone) return Math.max(...alike.map((k) => k.level)) + 1;
   if (isNamed) return bySize(look, known);
   return standsOut(candidate, metrics) ? bySize(look, known) : undefined;
 }

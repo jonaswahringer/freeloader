@@ -133,3 +133,41 @@ test("tables: signs printed beside each other at slightly different heights are 
   ];
   assert.deepEqual((await tablesIn(lines, [rule(88), rule(105), rule(156)]))[0]!.length, 3);
 });
+
+/** An upright line beside each row of a table. */
+const upright = (x: number, ...rows: number[]): PdfGraphic[] => rows.map((y) => ({ kind: "stroke", box: { x0: x, x1: x + 0.4, y0: y - 9, y1: y + 4 } }));
+
+test("tables: drawn lines part cells that nearly touch, and a header in words with such lines makes a table", async () => {
+  const lines = [
+    ...row(100, ["Meaning", 70], ["One", 262]),
+    ...row(118, ["This is a claim with many words and", 70]), ...row(130, ["another line of them, all in the same", 70]), ...row(136, ["0", 275]), ...row(142, ["cell of this", 70]), ...row(154, ["table.", 70]),
+    ...row(172, ["Here is one more claim of this table,", 70], ["1", 258.5]), ...row(190, ["And the last one.", 70], ["0", 275]),
+  ];
+  const found = await tablesIn(lines, [rule(88), rule(105), rule(159), rule(177), rule(195), ...upright(256.5, 100, 118, 130, 142, 154, 172, 190)]);
+  assert.deepEqual(found.map((t) => t.map((r) => r.split("|").length)), [[2, 2, 2, 2]]);
+  assert.equal(found[0]![2], "Here is one more claim of this table,|1");
+});
+
+test("tables: figures with the same small white between them in every row stand in two columns, groups of three in one", async () => {
+  const body = (right: string[]) => [118, 131, 144].flatMap((y, i) => row(y, [["first", "second", "third"][i]!, 70], ["0.25", 160], [right[i]!, 183.5]));
+  const rules = [rule(88), rule(105), rule(149)];
+  const header = row(100, ["Name", 70], ["Share", 165]);
+  assert.equal((await tablesIn([...header, ...body(["0.50", "0.75", "0.15"])], rules))[0]![1], "first|0.25|0.50");
+  const grouped = [118, 131, 144].flatMap((y) => row(y, ["name", 70], ["18", 160], ["960", 173.5]));
+  assert.equal((await tablesIn([...header, ...grouped], rules))[0]![1], "name|18 960");
+});
+
+test("tables: the words of a tight header stand over the columns they start with", async () => {
+  const header = row(100, ["Group", 70], ["Big bias", 150], ["Change", 193], ["Mean", 226]);
+  const body = [118, 131, 144].flatMap((y) => row(y, ["a", 70], ["1.5", 150], ["2.5", 193], ["3.5", 226]));
+  assert.equal((await tablesIn([...header, ...body], [rule(88), rule(105), rule(149)]))[0]![0], "Group|Big bias|Change|Mean");
+});
+
+test("tables: below the only line, a cell can go on in the rows after it", async () => {
+  const lines = [
+    ...row(100, ["Project", 70], ["Guideline", 130]),
+    ...row(118, ["Calcite", 70], ["Run the scan and when it is done", 130]), ...row(129, ["look at it.", 130]),
+    ...row(140, ["Drill", 70], ["Format the code.", 130]),
+  ];
+  assert.equal((await tablesIn(lines, [rule(105)]))[0]!.at(-1), "Drill|Format the code.");
+});
