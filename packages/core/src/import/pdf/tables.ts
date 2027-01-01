@@ -1,5 +1,4 @@
 import type { Box, PdfGraphic } from "./engine.ts";
-import { LEADER } from "./contents.ts";
 import type { Row } from "./layout.ts";
 import { readGrid, type Grid } from "./table-grid.ts";
 
@@ -36,7 +35,11 @@ export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[]
   const taken = new Set(tables.flatMap((table) => table.printed));
   for (const rule of rules) {
     const bands = aroundRule(rows, rule, (row) => isFree(row) && !taken.has(row));
-    const table = bands && !isDrawing(marksIn(shapes, bands.flat(), bands[0]![0]!.size * 2), bands.flat()) && readPart({ bands, top: rule, mostTight: 0, isLined: false }, shapes);
+    if (!bands || isDrawing(marksIn(shapes, bands.flat(), bands[0]![0]!.size * 2), bands.flat())) continue;
+    // Above regular rows, signs in the header can be raised or lowered.
+    const isRegular = bands[1]!.length > 2 && !isFormula(bands[1]!, 0) && bands[1]!.every((row) => row.cells.length === bands[1]![0]!.cells.length);
+    const mostTight = isRegular ? 1 : 0;
+    const table = readPart({ bands, top: rule, mostTight, isLined: false }, shapes);
     if (!table || table.printed.some((row) => neighbours(rows, row).some((other) => taken.has(other)))) continue;
     tables.push(table);
     for (const row of table.printed) taken.add(row);
@@ -47,9 +50,15 @@ export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[]
 function readPart({ bands, top, mostTight, isLined }: Part, shapes: readonly Box[]): Table | undefined {
   const printed = bands.flat();
   const marks = marksIn(shapes, printed);
-  if (ALGORITHM.test(printed[0]!.text) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight) || printed.filter((row) => LEADER.test(row.text)).length * 3 > printed.length) return undefined;
+  if (ALGORITHM.test(printed[0]!.text) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight)) return undefined;
   const grid = readGrid(bands, dividersOf(shapes, top, printed));
-  return grid && { ...grid, printed };
+  return grid && grid.rows.length > 1 && !isScattered(grid) ? { ...grid, printed } : undefined;
+}
+
+/** The labels around a chart stand in many columns, and most of these are empty in each row. */
+function isScattered({ rows, columns }: Grid): boolean {
+  const filled = rows.flat().filter((cell) => cell.length > 0).length;
+  return filled < rows.length * columns * 0.4;
 }
 
 /** The rows directly above and below. */
@@ -64,12 +73,13 @@ const ALGORITHM = /^(?:algorithm|procedure|listing)\s+\d/i;
 /** The rows of a table whose only line is the one below its header. */
 function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => boolean): Row[][] | undefined {
   const fits = (row: Row | undefined, near: number): row is Row =>
-    row !== undefined && isFree(row) && row.cells.length > 1 && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * 2;
+    row !== undefined && isFree(row) && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * 2;
   const next = rows.findIndex((row) => row.baseline > rule.y1);
+  const isIndex = (row: Row) => neighbours(rows, row).some((other) => row.size < other.size * 0.85 && Math.abs(other.baseline - row.baseline) < other.size * 0.8);
   const [above, below]: [Row[], Row[]] = [[], []];
-  for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0); i--) above.unshift(rows[i]!);
-  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1); i++) below.push(rows[i]!);
-  return above.length > 0 && below.length > 0 ? [above, below] : undefined;
+  for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0) && (rows[i]!.cells.length > 1 || isIndex(rows[i]!)); i--) above.unshift(rows[i]!);
+  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && rows[i]!.cells.length > 1; i++) below.push(rows[i]!);
+  return above.some((row) => row.cells.length > 1) && above.length > 0 && below.length > 0 ? [above, below] : undefined;
 }
 
 const isNarrow = ({ x0, x1 }: Rule, width: number) => x1 - x0 < width * 0.4;
@@ -114,7 +124,14 @@ function alignedRules(rules: readonly Rule[], width: number): Rule[][] {
   return groups.filter((g) => g.length > (isNarrow(g[0]!, width) ? 2 : 1));
 }
 
-const hasCells = (rows: readonly Row[], share: number) => rows.filter((row) => row.cells.length > 1).length >= rows.length * share;
+/** Many rows have cells side by side, or the header has and most rows stand beside one another, as a cell in the middle of two lines does. */
+function hasCells(rows: readonly Row[]): boolean {
+  const inCells = rows.filter((row) => row.cells.length > 1);
+  const beside = rows.filter((row, i) => row.cells.length === 1 && [rows[i - 1], rows[i + 1]].some((other) => other && isBeside(row, other)));
+  return inCells.length >= rows.length * 0.35 || (inCells[0] === rows[0] && inCells.length + beside.length > rows.length * 0.7);
+}
+
+const isBeside = (a: Row, b: Row) => Math.abs(a.baseline - b.baseline) < Math.max(a.size, b.size) * 0.8 && (a.x1 < b.x0 || b.x1 < a.x0);
 
 /**
  * Two tables can have lines of the same width, and so can the line under a running head:
@@ -132,7 +149,7 @@ function split(bands: readonly Row[][], rules: readonly Rule[]): Row[][][] {
     if (isPart) parts[parts.length - 1]!.push(band);
     else parts.push([]);
   });
-  return parts.filter((part) => part.length > 0 && hasCells(part.flat(), 0.35));
+  return parts.filter((part) => part.length > 0 && hasCells(part.flat()));
 }
 
 /** Where lines are drawn between columns, in one piece or one piece for each row. */

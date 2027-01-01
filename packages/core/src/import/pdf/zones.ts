@@ -1,7 +1,7 @@
 import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
-import { LEADER } from "./contents.ts";
+import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 import { findTables, type Table } from "./tables.ts";
@@ -19,6 +19,7 @@ export type Zone =
   | { type: "code"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
+  | { type: "contents" }
   | { type: "table"; table: Table };
 
 const TEXT: Zone = { type: "text" };
@@ -39,6 +40,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markCode(rows, zones, metrics, claim);
   markCaptions(rows, zones, metrics, claim);
   markFigureText(rows, zones, metrics, claim);
+  for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
   for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT)) {
     for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
   }
@@ -105,7 +107,8 @@ export function noteMarker(row: Row): string | undefined {
 }
 
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {
-  const panels = findPanels(graphics.map((g) => (g.kind === "fill" && g.box.x1 - g.box.x0 >= width * 0.6 ? g.box : undefined)));
+  const isPanel = ({ kind, box }: PdfGraphic) => kind === "fill" && box.x1 - box.x0 >= width * 0.6 && box.y1 - box.y0 > bodySize * 0.4;
+  const panels = findPanels(graphics.map((g) => (isPanel(g) ? g.box : undefined)));
   graphics.forEach((g, i) => {
     const id = panels[i];
     if (id === undefined) return;

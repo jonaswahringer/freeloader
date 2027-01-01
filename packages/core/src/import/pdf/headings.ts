@@ -1,6 +1,6 @@
 import type { Column, Metrics, Row } from "./layout.ts";
 import { isLabel } from "./chapters.ts";
-import { LEADER } from "./contents.ts";
+import { pageOf } from "./contents.ts";
 import { splitRunIn } from "./run-in.ts";
 import { opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
 import type { Zone } from "./zones.ts";
@@ -90,8 +90,7 @@ function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
 
 /** A line of a table of contents: a title with the number of its page at the edge. */
 function isEntry(row: Row, column: Column): boolean {
-  const last = row.cells[row.cells.length - 1]!;
-  return LEADER.test(row.text) || (row.cells.length > 1 && /^\s*\d{1,4}\s*$/.test(last.text) && column.right - last.box.x1 < row.size);
+  return pageOf(row) !== undefined && column.right - row.x1 < row.size;
 }
 
 /** Whether a title runs on in the next row. In the style of the text, only a full line does, or a long one in the middle. */

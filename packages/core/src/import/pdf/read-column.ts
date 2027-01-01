@@ -86,9 +86,11 @@ class Reader {
       case "table": {
         const { table } = zone;
         const rows = this.#take((_, z) => z.type === "table" && z.table === table);
-        this.#push("table", rows, table.rows.map((cells) => ({ lines: [], cells })), { headerRows: table.headerRows });
+        // Something else can stand between two of its rows, but it is one table.
+        if (rows[0] === table.printed[0]) this.#push("table", rows, table.rows.map((cells) => ({ lines: [], cells })), { headerRows: table.headerRows });
         return;
       }
+      case "contents": return this.#contents();
       case "quote": return this.#quote(this.#take((_, z) => same(z)));
       default: this.#text();
     }
@@ -167,7 +169,6 @@ class Reader {
 
   #text(): void {
     const row = this.#row()!;
-    if (this.#isContents(row)) return this.#contents();
     if (ORNAMENT.test(row.text) && row.x0 > this.#column.left + this.#m.bodySize * 2) {
       this.#at++;
       this.#out.ornaments++;
@@ -182,16 +183,8 @@ class Reader {
     this.#paragraphs();
   }
 
-  /** Dots lead to a page number. Beside such lines, chapters have a number at the edge but no dots. */
-  #isContents(row: Row): boolean {
-    if (LEADER.test(row.text)) return true;
-    const last = row.cells[row.cells.length - 1]!;
-    return row.cells.length > 1 && /^\s*\d{1,4}\s*$/.test(last.text) && this.#column.rows.filter((r) => LEADER.test(r.text)).length > 2
-      && this.#column.rows.some((r) => LEADER.test(r.text) && Math.abs(r.x1 - last.box.x1) < 2);
-  }
-
   #contents(): void {
-    const rows = this.#take((r, z) => z.type === "text" && (this.#isContents(r) || /\s\d{1,4}$/.test(r.text)));
+    const rows = this.#take((r, z) => z.type === "contents" || (z.type === "text" && /\s\d{1,4}$/.test(r.text)));
     this.#push("contents", rows, rows.map((row) => {
       const line = linesOf(row);
       const title = pieceText(line).replace(/\s+\d{1,4}\s*$/, "").replace(ENTRY_END, "");

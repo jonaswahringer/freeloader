@@ -74,3 +74,22 @@ test("tables: dashes between the rows are lines and no drawing", async () => {
   const dashes = Array.from({ length: 35 }, (_, i) => rule(126, "stroke", 60 + i * 8, 65 + i * 8));
   assert.deepEqual(await tablesIn(lines, [rule(88), rule(105), ...dashes, rule(145)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
 });
+
+test("tables: a cell in the middle of two lines makes a row with both of them", async () => {
+  const pair = (y: number, name: string) => [line("first step", y, { x: 180 }), line(name, y + 6, { x: 70 }), line("second step", y + 12, { x: 180 })];
+  const lines = [...row(100, ["Name", 70], ["Steps", 180]), ...pair(120, "alpha"), ...pair(146, "beta")];
+  const [table] = await tablesIn(lines, [rule(88), rule(105), rule(163)]);
+  assert.equal(table?.[0], "Name|Steps");
+  assert.match(table!.join(" "), /alpha\|first step.*beta\|first step/);
+});
+
+test("tables: the labels around a chart between ruled lines are none", async () => {
+  const labels = [0, 1, 2, 3, 4, 5].flatMap((i) => [line(`0.${i}`, 100 + i * 20, { x: 70 + i * 50 }), line(`1.${i}`, 106 + i * 20, { x: 90 + i * 40 })]);
+  assert.deepEqual(await tablesIn(labels, [88, 110, 150, 215].map((y) => rule(y))), []);
+});
+
+test("tables: a thick line between two rows is no panel, and cuts no table in two", async () => {
+  const lines = [...row(100, ["Name", 70], ["Value", 260]), ...row(120, ["alpha", 70], ["1.5", 260]), ...row(138, ["beta", 70], ["2.5", 260])];
+  const thick: PdfGraphic = { kind: "fill", box: { x0: 60, x1: 340, y0: 115, y1: 118 } };
+  assert.deepEqual(await tablesIn(lines, [rule(88), thick, rule(145)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
+});
