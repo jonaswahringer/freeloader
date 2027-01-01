@@ -6,7 +6,7 @@ import { readNumber, sequences } from "../src/import/pdf/section-numbers.ts";
 function levels(...titles: string[]): string[] {
   const items = titles.map((t) => {
     const [look, text] = t.split("|") as [string, string];
-    return { text, look, number: readNumber(text)!, isCapitals: text === text.toUpperCase(), isDistinct: look !== "text" };
+    return { text, look, number: readNumber(text)!, isCapitals: text === text.toUpperCase(), isDistinct: look !== "text", size: look === "big" ? 14 : 10 };
   });
   return sequences(items).map(({ item, level }) => `${level} ${item.text}`);
 }
@@ -40,4 +40,8 @@ test("section numbers: letters in the style of the sections are appendices", () 
 
 test("section numbers: a list in the text is no section", () => {
   assert.deepEqual(levels("big|1 Introduction", "text|1. Take one", "text|2. Take two", "big|2 Results"), ["1 1 Introduction", "1 2 Results"]);
+});
+
+test("section numbers: the places where the authors work are counted before the sections, in smaller type", () => {
+  assert.deepEqual(levels("text|1 School of Words", "text|2 School of Letters", "big|1 Introduction", "big|2 Method", "big|3 Results"), ["1 1 Introduction", "1 2 Method", "1 3 Results"]);
 });

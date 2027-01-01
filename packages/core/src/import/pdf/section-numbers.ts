@@ -48,6 +48,7 @@ export interface Numbered {
   isCapitals: boolean;
   /** Whether that look differs from running text. */
   isDistinct: boolean;
+  size: number;
 }
 
 type Kind = SectionNumber["kind"];
@@ -111,7 +112,7 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
   }
 }
 
-interface Chain { kind: Kind; look: string; last: number; length: number; worth: number; capitals: number }
+interface Chain { kind: Kind; look: string; last: number; length: number; worth: number; size: number; capitals: number }
 
 /** The sections themselves: the first numbers that count up in one look, and go far enough. */
 function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCapitals: boolean } | undefined {
@@ -119,7 +120,7 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   for (const item of items) for (const { kind, parts } of readingsOf(item)) {
     if (parts.length > 1 || kind === "small" || item.number.isItem) continue;
     const key = `${kind} ${item.look}`;
-    const chain = chains.get(key) ?? { kind, look: item.look, last: 0, length: 0, worth: item.isDistinct ? 3 : 1, capitals: 0 };
+    const chain = chains.get(key) ?? { kind, look: item.look, last: 0, length: 0, worth: item.isDistinct ? 3 : 1, size: item.size, capitals: 0 };
     chains.set(key, chain);
     if (!isNext(parts[0]!, chain.last)) continue;
     chain.last = parts[0]!;
@@ -128,7 +129,9 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   }
   // The sections begin before their subsections do, of which there can be more.
   const most = Math.max(0, ...[...chains.values()].map((c) => c.length * c.worth));
-  const best = [...chains.values()].find((c) => c.length > 1 && c.length * c.worth >= most / 3);
+  const fit = [...chains.values()].filter((c) => c.length > 1 && c.length * c.worth >= most / 3);
+  // Nothing within a section has a title in larger type. Before the sections, the places where the authors work may be counted.
+  const best = fit.find((c) => fit.every((other) => other.size < c.size + 0.5));
   return best && { kind: best.kind, look: best.look, isCapitals: best.capitals * 2 > best.length };
 }
 

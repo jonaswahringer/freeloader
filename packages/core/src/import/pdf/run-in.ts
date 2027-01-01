@@ -13,7 +13,8 @@ export function splitRunIn(row: Row): [title: Row, rest: Row] | undefined {
   const letters = row.cells.flatMap((cell) => cell.runs).flatMap((run) => [...run.starts].map((x, i) => ({ x, run, text: run.text[i]! })))
     .filter(({ text }) => text.trim() !== "" && skip-- <= 0);
   const isLetter = (text: string) => /\p{L}/u.test(text);
-  const style = letters.find((l) => isLetter(l.text))?.run;
+  // A title can open with a formula, which says nothing about its style.
+  const style = letters.find((l) => /\p{L}{3}/u.test(l.run.text))?.run;
   if (!style || !(style.bold || style.italic)) return undefined;
   const isStyled = (run: PdfRun) => (style.bold ? run.bold : run.italic);
   // A title can hold a formula in another style, and a formula in the style of the title can open the text.

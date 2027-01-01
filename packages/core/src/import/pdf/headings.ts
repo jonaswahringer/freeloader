@@ -94,7 +94,7 @@ function isEntry(row: Row, column: Column): boolean {
   return LEADER.test(row.text) || (row.cells.length > 1 && /^\s*\d{1,4}\s*$/.test(last.text) && column.right - last.box.x1 < row.size);
 }
 
-/** Whether a title runs on in the next row. In the style of the text, only a full line does. */
+/** Whether a title runs on in the next row. In the style of the text, only a full line does, or a long one in the middle. */
 function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, metrics: Metrics): boolean {
   const last = rows[rows.length - 1]!;
   if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
@@ -104,7 +104,8 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
   }
   if (Math.abs(next.size - last.size) >= 0.15) return false;
   const after = column.rows[column.rows.indexOf(next) + 1];
-  return rows.length < 3 && column.right - last.x1 < metrics.bodySize * 4 && after !== undefined && after.baseline - next.baseline > metrics.leading * metrics.bodySize * 1.12;
+  const isFull = column.right - last.x1 < metrics.bodySize * 4 || (look.centred && lookOf(next, column).centred && last.x1 - last.x0 > (column.right - column.left) * 0.5);
+  return rows.length < 3 && isFull && after !== undefined && after.baseline - next.baseline > metrics.leading * metrics.bodySize * 1.12;
 }
 
 // MARK: With numbers
@@ -112,7 +113,7 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
   const found = candidates.flatMap((candidate): (Numbered & { candidate: Candidate })[] => {
     const number = readNumber(candidate.row.text);
-    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number) ? [{ number, candidate, look: keyOf(candidate.look), isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics) }] : [];
+    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number) ? [{ number, candidate, look: keyOf(candidate.look), isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size }] : [];
   });
   return new Map(sequences(found).map(({ item, level }) => [item.candidate, level]));
 }
@@ -123,16 +124,22 @@ function readsAsTitle({ rows, row, zoned }: Candidate, number: SectionNumber): b
   if (row.x0 > (left + right) / 2 || title.length > 200 || opensStatement(title)) return false;
   // A single letter can be a sign as well.
   if (number.kind === "letter" && !number.isPunctuated && !/^\p{Lu}\p{L}/u.test(title)) return false;
-  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^[\p{Ll}]{2,}/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,:]$/.test(title);
+  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^[\p{Ll}]{2,}/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,]$/.test(title);
 }
 
 /** A title stands apart from the text above it, and one in the style of the text also from the text below. */
-function isApart({ above, below, look, rows, zoned }: Candidate, number: SectionNumber, metrics: Metrics): boolean {
-  if (isDistinct(look, metrics)) return above === undefined || above > 1.15;
+function isApart({ above, below, look, rows, zoned, runIn }: Candidate, number: SectionNumber, metrics: Metrics): boolean {
+  if (isDistinct(look, metrics)) return above === undefined || above > 1.15 || (runIn !== undefined && !hangs(runIn.printed, zoned.column));
   // "2.1" can't open a line of text that ends early, unless it is a title.
   const endsEarly = zoned.column.right - rows[rows.length - 1]!.x1 > metrics.bodySize * 4;
   if (number.parts.length > 1 && number.isPunctuated && endsEarly && (above === undefined || above > 1.2)) return true;
   return (above === undefined || above > 1.2) && below !== undefined && below > 1.12;
+}
+
+/** The further lines of a point in a list are set in below its text. Those of a paragraph start at the edge. */
+function hangs(row: Row, column: Column): boolean {
+  const next = column.rows[column.rows.indexOf(row) + 1];
+  return !next || next.x0 > column.left + 2;
 }
 
 // MARK: Without numbers

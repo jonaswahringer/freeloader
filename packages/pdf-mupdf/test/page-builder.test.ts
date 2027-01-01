@@ -12,9 +12,9 @@ function style(name: string): string {
   return [run.bold && "bold", run.italic && "italic"].filter(Boolean).join(" ");
 }
 
-test("TeX fonts that set no flags are bold or italic by their name", () => {
-  assert.deepEqual(["ABCDEF+CMBX10", "SFBX1200", "CMSSBX10", "LMBX12"].map(style), ["bold", "bold", "bold", "bold"]);
-  assert.deepEqual(["CMTI10", "ABCDEF+CMSL8", "SFTI1000"].map(style), ["italic", "italic", "italic"]);
+test("fonts that set no flags are bold or italic by their name", () => {
+  assert.deepEqual(["ABCDEF+CMBX10", "SFBX1200", "CMSSBX10", "LMBX12", "NimbusRomNo9L-Medi"].map(style), ["bold", "bold", "bold", "bold", "bold"]);
+  assert.deepEqual(["CMTI10", "ABCDEF+CMSL8", "SFTI1000", "NimbusRomNo9L-ReguItal"].map(style), ["italic", "italic", "italic", "italic"]);
   assert.equal(style("CMBXTI10"), "bold italic");
   assert.deepEqual(["CMR10", "CMMI10", "CMSY10", "CMBSY10", "Times-Roman"].map(style), ["", "", "", "", ""]);
 });
