@@ -2,6 +2,7 @@ import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import type { Cell, Column, Metrics, Row } from "./layout.ts";
+import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
   | { type: "text" }
@@ -16,7 +17,7 @@ export type Zone =
   | { type: "code"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
-  | { type: "table"; id: number; band: number };
+  | { type: "table"; table: Table };
 
 const TEXT: Zone = { type: "text" };
 
@@ -36,7 +37,9 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markCode(rows, zones, metrics, claim);
   markCaptions(rows, zones, metrics, claim);
   markFigureText(rows, zones, metrics, claim);
-  markTables(rows, graphics, width, claim);
+  for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT)) {
+    for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
+  }
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
     rows.forEach((row, i) => {
@@ -219,32 +222,6 @@ function continuesCaption(a: Row, b: Row): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
   return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
-}
-
-/** Rows between horizontal rules of equal length. `band` counts the rules above a row. */
-function markTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, claim: Claim): void {
-  const rules = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && g.box.x1 - g.box.x0 > width * 0.4).map((g) => g.box).sort((a, b) => a.y0 - b.y0);
-  let id = 0;
-  while (rules.length > 0) {
-    const group = [rules.shift()!];
-    for (let i = 0; i < rules.length; ) {
-      const last = group[group.length - 1]!;
-      const aligned = Math.abs(rules[i]!.x0 - last.x0) < 3 && Math.abs(rules[i]!.x1 - last.x1) < 3;
-      if (aligned) group.push(...rules.splice(i, 1));
-      else i++;
-    }
-    // The rule under a running head or a chapter title can be as wide as the
-    // table's. It is part of the table only if cells follow it.
-    const bands = group.slice(1).map((rule, n) => rows.map((row, i) => ({ row, i })).filter(({ row }) => row.baseline > group[n]!.y0 && row.baseline < rule.y1));
-    const isTabular = (band: (typeof bands)[number]) => band.filter(({ row }) => row.cells.length > 1).length * 2 >= band.length && band.length > 0;
-    let open = false;
-    bands.forEach((band, n) => {
-      const tabular = isTabular(band);
-      if (tabular && !open) id++;
-      open = tabular;
-      if (tabular) for (const { i } of band) claim(i, { type: "table", id, band: n });
-    });
-  }
 }
 
 /** Words drawn inside a figure: the small rows directly above its caption. */

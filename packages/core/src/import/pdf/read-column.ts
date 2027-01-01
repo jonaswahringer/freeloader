@@ -1,5 +1,5 @@
 import type { Picture } from "../../format/schema.ts";
-import { splitCell, type Cell, type Column, type Metrics, type Row } from "./layout.ts";
+import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
@@ -82,7 +82,12 @@ class Reader {
       case "code": return this.#code(this.#take((_, z) => same(z)));
       case "box": return this.#box(this.#take((_, z) => same(z)));
       case "equation": return this.#equation(this.#take((_, z) => same(z)), zone.label, zone.picture);
-      case "table": return this.#table(zone.id);
+      case "table": {
+        const { table } = zone;
+        const rows = this.#take((_, z) => z.type === "table" && z.table === table);
+        this.#push("table", rows, table.rows.map((cells) => ({ lines: [], cells })), { headerRows: table.headerRows });
+        return;
+      }
       case "quote": return this.#quote(this.#take((_, z) => same(z)));
       default: this.#text();
     }
@@ -139,49 +144,6 @@ class Reader {
     const body = labelled ? rows.slice(1) : rows;
     const right = Math.max(...body.map((r) => r.x1));
     this.#push("box", rows, splitParagraphs(body, { left: body[0]!.x0, right, ragged: true }, this.#m).map((p) => ({ lines: p.rows.map(linesOf) })), labelled ? { label: [linesOf(rows[0]!)] } : {});
-  }
-
-  #table(id: number): void {
-    const bands: { band: number; rows: Row[] }[] = [];
-    const rows = this.#take((row, z) => {
-      if (z.type !== "table" || z.id !== id) return false;
-      const last = bands[bands.length - 1];
-      if (last?.band === z.band) last.rows.push(row);
-      else bands.push({ band: z.band, rows: [row] });
-      return true;
-    });
-    // One rule per row: rows between two rules are one row with wrapped cells.
-    // Rules only around the header: every printed row is a row.
-    const ruled = bands.length > 2;
-    const grid = ruled ? bands.map((b) => b.rows) : bands.flatMap((b) => b.rows.map((r) => [r]));
-    const columns = columnsOf(rows);
-    const header = this.#takeHeader(rows[0]!, columns.length);
-    if (header) {
-      grid.unshift([header]);
-      rows.unshift(header);
-    }
-    const entries = grid.map((group): Entry => {
-      const cells: TextLine[][] = columns.map(() => []);
-      for (const row of group) {
-        const printed = row.cells.length < columns.length ? row.cells.flatMap((c) => cutAtColumns(c, columns)) : row.cells;
-        printed.forEach((cell, i) => {
-          const at = printed.length === columns.length ? i : nearest(columns, cell.box);
-          cells[at]!.push(cell.pieces);
-        });
-      }
-      return { lines: [], cells };
-    });
-    this.#push("table", rows, entries, { headerRows: header || ruled ? 1 : bands.length > 1 ? bands[0]!.rows.length : 0 });
-  }
-
-  /** A header printed above the table's first rule was read as text; take it back. */
-  #takeHeader(first: Row, columns: number): Row | undefined {
-    const above = this.#out.elements[this.#out.elements.length - 1];
-    const row = above?.last;
-    if (above?.kind !== "paragraph" || !row || row !== above.first || row.cells.length !== columns || columns < 2 || !row.bold) return undefined;
-    if (row.page !== first.page || first.baseline - row.baseline > row.size * 3) return undefined;
-    this.#out.elements.pop();
-    return row;
   }
 
   #quote(rows: readonly Row[]): void {
@@ -372,33 +334,6 @@ function dropPrefix(line: TextLine, count: number): TextLine {
     left -= n;
   }
   return trimPieces(out);
-}
-
-interface Extent { x0: number; x1: number }
-
-/** The horizontal extent of each table column, from the rows that fill all of them. */
-function columnsOf(rows: readonly Row[]): Extent[] {
-  const count = Math.max(...rows.map((r) => r.cells.length));
-  const full = rows.filter((r) => r.cells.length === count);
-  return Array.from({ length: count }, (_, i) => ({
-    x0: Math.min(...full.map((r) => r.cells[i]!.box.x0)),
-    x1: Math.max(...full.map((r) => r.cells[i]!.box.x1)),
-  }));
-}
-
-/** Two cells that touch arrive as one. The columns say where the second one starts. */
-function cutAtColumns(cell: Cell, columns: readonly Extent[]): Cell[] {
-  for (const c of columns) {
-    if (c.x0 < cell.box.x0 + 3 || c.x0 > cell.box.x1 - 3) continue;
-    const parts = splitCell(cell, c.x0);
-    if (parts) return [parts[0], ...cutAtColumns(parts[1], columns)];
-  }
-  return [cell];
-}
-
-function nearest(columns: readonly Extent[], cell: Extent): number {
-  const distance = (c: Extent) => Math.max(c.x0 - cell.x1, cell.x0 - c.x1);
-  return columns.reduce((best, c, i) => (distance(c) < distance(columns[best]!) ? i : best), 0);
 }
 
 // MARK: Paragraphs
