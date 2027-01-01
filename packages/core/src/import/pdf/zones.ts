@@ -7,6 +7,7 @@ import type { Cell } from "./cells.ts";
 import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
 import { isAsLarge, markFigures, markFigureText } from "./figures.ts";
 import { findCounted, findPrograms } from "./programs.ts";
+import { mostCommonNear } from "./statistics.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -85,7 +86,10 @@ function inside(row: Row, box: Box): boolean {
   return middle > box.y0 && middle < box.y1;
 }
 
-function markNotes({ page, rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
+function markNotes({ page, rows, graphics, left, right }: Column, { bodySize: usual, leading }: Metrics, claim: Claim): void {
+  // A list of the authors or an appendix can be in small type as a whole.
+  const hasText = rows.some((r) => r.size > usual - 0.7 && countWords(r) > 3);
+  const bodySize = hasText ? usual : Math.min(usual, mostCommonNear(rows, (r) => r.size, 0.25, (r) => r.text.length) ?? usual);
   const isSmaller = (r: Row) => r.size < bodySize - 0.7;
   const isSmall = (r: Row) => r.size < bodySize * 0.87;
   // Everything from the first note to the foot of the column is small print.

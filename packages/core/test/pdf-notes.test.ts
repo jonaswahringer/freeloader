@@ -76,3 +76,18 @@ test("captions: a wide space after a sentence does not end one", async () => {
   const texts = await read({ lines: [...USUAL, line("Figure 1. A map of the sky", 271, { size: 9 }), row, line("It is drawn by hand.", 293, { size: 9 }), line("The text goes on.", 330)] });
   assert.ok(texts.some((t) => t.startsWith("caption") && /stars\.\s+The large one is ours\. It is drawn by hand\.$/.test(t)), texts.join("\n"));
 });
+
+test("notes: in a list in small type as a whole, a line that begins with a number is no note", async () => {
+  const small = Array.from({ length: 6 }, (_, i) => ({ number: line(`${i + 1}`, 100 + i * 10, { size: 6 }), name: line("Institute of the stars and the planets", 100 + i * 10, { size: 8, x: PAGE.left + 6 }) }))
+    .map(({ number, name }) => ({ box: { ...name.box, x0: PAGE.left }, runs: [...number.runs, ...name.runs] }));
+  const texts = await read({ lines: USUAL }, { lines: USUAL }, { lines: small });
+  assert.deepEqual(texts.filter((t) => t.startsWith("footnote")), []);
+});
+
+test("notes: the usual size is known although it is rounded in several ways", async () => {
+  const sizes = [10.8, 10.9, 11];
+  const body = Array.from({ length: 12 }, (_, i) => line(fill("usual text ", 11), 100 + i * 13, { size: sizes[i % 3]! }));
+  const small = Array.from({ length: 5 }, (_, i) => line(fill("1 usual text ", 9), 300 + i * 11, { size: 9 }));
+  const texts = await read({ lines: [...body, ...small], graphics: [rule(288)] });
+  assert.deepEqual(texts.map((t) => t.split(" ")[0]), ["paragraph", "footnote"]);
+});

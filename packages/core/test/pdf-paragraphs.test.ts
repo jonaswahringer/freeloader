@@ -67,3 +67,12 @@ test("paragraphs: a small name over a sign in the next line cuts nothing", async
   const lines = [line(fill("There is a map that goes from one"), 100), line("ind", 114, { size: 7, x: 200 }), line("to the other and back.", 120)];
   assert.equal((await read(...lines)).length, 1);
 });
+
+test("paragraphs: a marked point whose further lines are set in is one paragraph, also below the end of a sentence", async () => {
+  assert.deepEqual(await read(line(`(1) ${"x".repeat(43)} of the sky.`, 100), line("Ada has drawn them.", 112, { x: 68 }), line("(2) The others.", 124)), ["paragraph (1) … of the sky. Ada has drawn them.", "paragraph (2) The others."]);
+});
+
+test("paragraphs: an abbreviation at the end of a line ends no sentence", async () => {
+  assert.equal((await read(line(`${"x".repeat(44)} as Lovelace et al.`, 100), line("(1984) showed first.", 112, { x: 62 }))).length, 1);
+  assert.equal((await read(line(`${"x".repeat(44)} as Lovelace sees.`, 100), line("(1984) showed first.", 112, { x: 62 }))).length, 2);
+});

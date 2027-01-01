@@ -32,8 +32,10 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
     const gap = row.baseline - above.baseline > leading * row.size * 1.25;
     const ragged = !metrics.justified || opensWithTerm(current.rows[0]!) || edges.ragged === true;
     const ended = endsParagraph(above, row, edges.right, ragged);
-    // A term in bold whose further lines are set in: a definition, not an indent.
-    if (current.rows.length === 1 && indented && !gap && !ended && !current.indented && opensWithTerm(current.rows[0]!)) hangsAt = row.x0;
+    // A term in bold or a marker whose further lines are set in: a definition or a point, not an indent.
+    const opener = current.rows[0]!;
+    const isHanging = (!current.indented && opensWithTerm(opener)) || (opensWithMarker(opener) && row.x0 > opener.x0 + row.size * 0.5);
+    if (current.rows.length === 1 && indented && !gap && !ended && isHanging) hangsAt = row.x0;
     const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
     const back = hangsAt !== undefined && !hangs;
     if (back || (!runsOn(above, row, edges, leading) && (gap || (ended && !row.besideDropCap) || (indented && !hangs)))) {
@@ -58,6 +60,9 @@ export function opensWithTerm(row: Row): boolean {
   const pieces = row.cells[0]!.pieces.filter((p) => p.text.trim());
   return pieces.length > 1 && pieces[0]!.strong && !pieces[1]!.strong;
 }
+
+/** "(1) The first", "(a) The first", "(ii) The second". */
+const opensWithMarker = (row: Row) => /^\s*\((?:\d{1,2}|[a-z]|[ivx]{2,4})\)\s/i.test(row.text);
 
 /**
  * True when `row` stops short of the right edge although the next word would
@@ -92,8 +97,10 @@ export function runsOn(above: Row, row: Row, { left, right }: { left: number; ri
   return room < above.size * 1.5 && step < leading * row.size * 1.5;
 }
 
+const ABBREVIATION = /(?:\bet al|\bi\.e|\be\.g|\bcf|\bvs|\b(?:Fig|Eq|Ref|Sec|Tab)s?|\bresp)\.$/;
+
 /** Ends with a full stop or the like. The number of a note can follow, or the box at the end of a proof. */
-const endsSentence = (row: Row) => /[.!?:;]["”’)\]]*(?:\d*|\s*[^\p{L}\p{N}\p{P}\s]{1,2})$/u.test(row.text.trim());
+const endsSentence = (row: Row) => !ABBREVIATION.test(row.text.trim()) && /[.!?:;]["”’)\]]*(?:\d*|\s*[^\p{L}\p{N}\p{P}\s]{1,2})$/u.test(row.text.trim());
 
 /** Opens with a word in small letters, which no sentence does. A single letter can be a sign in a formula. */
 export const startsSmall = (row: Row) => /^\p{Ll}{2,}(?![\p{L}\p{N}(])/u.test(row.text.trim());

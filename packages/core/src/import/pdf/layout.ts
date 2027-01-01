@@ -5,7 +5,7 @@ import { joinOverprints, restoreLetters } from "./glyphs.ts";
 import { joinOffcuts } from "./offcuts.ts";
 import { drawnUnderscores } from "./underscores.ts";
 import { findGutters, splitPage, type Region } from "./regions.ts";
-import { mostCommon } from "./statistics.ts";
+import { mostCommon, mostCommonNear } from "./statistics.ts";
 import { splitAtFigures } from "./wraps.ts";
 
 /** Everything printed on one baseline of one column. */
@@ -65,7 +65,7 @@ const isPaper = ({ kind, box }: PdfGraphic, { width, height }: PdfPage) => kind 
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
   const content = restoreLetters(pages.map((page) => drawnUnderscores(page.lines.filter((line) => !furniture.has(line)).map(joinOverprints), page.graphics)));
-  const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
+  const bodySize = mostCommonNear(content.flat().flatMap((l) => l.runs), (r) => r.size, 0.25, (r) => r.text.trim().length) ?? 10;
   const gutters = findGutters(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
 
   const columns: Column[] = [];
