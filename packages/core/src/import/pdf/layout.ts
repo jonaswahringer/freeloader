@@ -75,15 +75,22 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     const wide = content[p]!.filter((l) => l.box.x0 < page.width * 0.4 && l.box.x1 > page.width * 0.6).length;
     const of = twoColumns && wide < Math.max(3, content[p]!.length * 0.1) ? 2 : 1;
     const heads = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
+    const graphics = page.graphics.map(asLine);
     for (let index = 0; index < of; index++) {
       const mine = (box: Box) => of === 1 || ((box.x0 + box.x1) / 2 < middle ? 0 : 1) === index;
       const lines = content[p]!.filter((l) => mine(l.box));
       const rows = toRows(lines, p + 1, index);
-      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: page.graphics.filter((g) => mine(g.box)), furniture: heads });
+      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: graphics.filter((g) => mine(g.box)), furniture: heads });
     }
   });
   setEdges(columns, bodySize);
   return { metrics: { bodySize, ...measure(columns, bodySize), columns: twoColumns ? 2 : 1 }, columns };
+}
+
+/** Some programs draw a ruled line as a picture of one dot, stretched. */
+function asLine(graphic: PdfGraphic): PdfGraphic {
+  const { kind, box } = graphic;
+  return kind === "image" && Math.min(box.x1 - box.x0, box.y1 - box.y0) < 1.5 ? { box, kind: "fill" } : graphic;
 }
 
 function usesTwoColumns(pages: readonly PdfPage[], content: readonly (readonly PdfLine[])[], bodySize: number): boolean {
