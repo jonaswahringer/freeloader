@@ -273,3 +273,14 @@ test("tables: a title above two columns with a line below it joins them not", as
   const [table] = await tablesIn(lines, [rule(88), rule(104, "stroke", 158, 290), rule(121), rule(152)]);
   assert.deepEqual(table!.slice(1), ["Name|First|Second", "alpha|1.5|2.5", "alpha|1.5|2.5"]);
 });
+
+test("tables: columns begin where their widest cells do, also where most rows have a dash, and a label above indented ones is a title", async () => {
+  const lines = [
+    ...row(100, ["Counted", 150], ["Merged", 190], ["Quick", 260]),
+    ...row(118, ["Best", 70], ["0.9991", 150], ["0.9992313", 190], ["0.9993", 260]),
+    ...row(130, ["Random", 70]),
+    ...[142, 154, 166, 178, 190, 202, 214].flatMap((y, i) => row(y, [`run ${i}`, 76], ["0.9991", 150], ["-", 212], ["0.9993", 260])),
+  ];
+  const [table] = await tablesIn(lines, [rule(88), rule(105), rule(219)]);
+  assert.deepEqual(table!.slice(0, 4), ["|Counted|Merged|Quick", "Best|0.9991|0.9992313|0.9993", "Random|||", "run 0|0.9991|-|0.9993"]);
+});

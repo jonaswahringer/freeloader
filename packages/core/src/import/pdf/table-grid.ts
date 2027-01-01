@@ -109,7 +109,9 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divide
   // The words of a header can be wider than the cells below them.
   const body = bands.slice(1).flat().filter((l) => l.isRegular);
   const regular = body.length > 1 ? body : all;
-  const usual = whiteIn(regular, Math.floor(regular.length / 6));
+  const empty = whiteIn(regular, 0).sort((a, b) => b.x1 - b.x0 - (a.x1 - a.x0));
+  // Where nothing at all stands in such white, the columns begin and end right beside that.
+  const usual = whiteIn(regular, Math.floor(regular.length / 6)).map((gap) => empty.find((e) => e.x0 >= gap.x0 && e.x1 <= gap.x1) ?? gap);
   const beside = besideLabels(body.length > 1 ? bands.slice(1) : bands).filter((c) => !usual.some((g) => c.x1 > g.x0 && c.x0 < g.x1));
   const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular);
   const drawn = dividers.filter(({ x }) => gaps.every((g) => x < g.x0 || x > g.x1)).map(({ x }) => ({ x0: x, x1: x }));
@@ -285,12 +287,18 @@ const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above)
 /** A cell with more text than fits in its column goes on in the next printed line. Only a header has `isParted`. */
 function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], isParted?: (above: Row, below: Row) => boolean): Group[] {
   const groups: Group[] = [];
-  for (const next of lines) {
+  for (const [i, next] of lines.entries()) {
     const group = groups[groups.length - 1];
-    if (group && !isParted?.(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths, isParted !== undefined)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
+    if (group && !isTitle(next, lines[i + 1]) && !isParted?.(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths, isParted !== undefined)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
   return groups;
+}
+
+/** A label alone is the title of the rows below it, when theirs are indented. */
+function isTitle({ line, filled }: { line: Line; filled: Filled }, below: { line: Line; filled: Filled } | undefined): boolean {
+  const indent = (below?.filled[0]?.[0]?.x0 ?? 0) - (filled[0]?.[0]?.x0 ?? Infinity);
+  return indent > line.row.size * 0.5 && filled.slice(1).every((words) => words === undefined) && below!.filled.filter(Boolean).length > 1;
 }
 
 function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, widths: readonly number[], isHeader: boolean): boolean {
