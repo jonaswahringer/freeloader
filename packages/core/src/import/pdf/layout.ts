@@ -3,7 +3,7 @@ import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
 import { joinOverprints } from "./glyphs.ts";
 import { joinOffcuts } from "./offcuts.ts";
-import { findGutter, splitPage, type Region } from "./regions.ts";
+import { findGutters, splitPage, type Region } from "./regions.ts";
 import { mostCommon } from "./statistics.ts";
 
 /** Everything printed on one baseline of one column. */
@@ -61,12 +61,13 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
   const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
   const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
-  const gutter = findGutter(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
+  const gutters = findGutters(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
 
   const columns: Column[] = [];
   pages.forEach((page, p) => {
     const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
     const graphics = page.graphics.map(asLine);
+    const gutter = gutters[p];
     const regions = gutter ? splitPage(content[p]!, graphics, gutter) : [{ side: "full" as const, top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }];
     regions.forEach(({ lines, ...region }, index) => {
       const rows = toRows(lines, p + 1, index);
@@ -74,7 +75,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     });
   });
   setEdges(columns, bodySize);
-  return { metrics: { bodySize, ...measure(columns, bodySize), columns: gutter ? 2 : 1 }, columns };
+  return { metrics: { bodySize, ...measure(columns, bodySize), columns: gutters.some(Boolean) ? 2 : 1 }, columns };
 }
 
 /** Some programs draw a ruled line as a picture of one dot, stretched. */

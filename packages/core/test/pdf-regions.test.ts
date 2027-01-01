@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PdfLine } from "../src/index.ts";
-import { findGutter, splitPage } from "../src/import/pdf/regions.ts";
+import { findGutter, findGutters, splitPage } from "../src/import/pdf/regions.ts";
 import { line } from "./helpers.ts";
 
 /** Forty letters in a column of 200 points. */
@@ -31,4 +31,13 @@ test("regions: a line that is too long for its column stays in it", () => {
 
 test("regions: pages of a document in one column are not cut", () => {
   assert.equal(findGutter([{ width, lines: Array.from({ length: 30 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) }], 10), undefined);
+});
+
+test("regions: pages in two columns before an appendix in one column are cut, and a single page that looks so is not", () => {
+  const two = { width, lines: columns(50, 30) };
+  const one = { width, lines: Array.from({ length: 40 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) };
+  const cut = (...pages: (typeof two)[]) => findGutters(pages, 10).map((gutter) => (gutter ? 2 : 1));
+  assert.deepEqual(cut(two, two, two, one, one, one, one), [2, 2, 2, 1, 1, 1, 1]);
+  assert.deepEqual(cut(one, two, one, one), [1, 1, 1, 1]);
+  assert.deepEqual(cut(two, two, two, two, two, two, one), [2, 2, 2, 2, 2, 2, 1]);
 });

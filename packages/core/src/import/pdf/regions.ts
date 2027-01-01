@@ -26,8 +26,39 @@ interface Span { y0: number; y1: number }
 
 const lengthOf = (line: PdfLine) => line.runs.reduce((n, r) => n + r.text.trim().length, 0);
 
+interface Printed { width: number; lines: readonly PdfLine[] }
+
+/** A single page can have two columns by chance, such as in a wide table. */
+const FEWEST_PAGES = 3;
+
+/** The gutter of each page. Most of a document has two columns, or a part of it does, such as all before the appendix. */
+export function findGutters(pages: readonly Printed[], bodySize: number): (Gutter | undefined)[] {
+  const gutter = findGutter(pages, bodySize);
+  if (gutter) return pages.map((page) => (isAcross(page, gutter) ? undefined : gutter));
+  const gutters: (Gutter | undefined)[] = pages.map(() => undefined);
+  const own = pages.map((page) => findGutter([page], bodySize));
+  const isSame = (a: Gutter, b: Gutter | undefined) => b !== undefined && Math.abs(a.x0 - b.x0) < bodySize && Math.abs(a.x1 - b.x1) < bodySize;
+  for (let from = 0; from < pages.length; from++) {
+    const first = own[from];
+    if (!first) continue;
+    let to = from + 1;
+    while (isSame(first, own[to])) to++;
+    if (to - from >= FEWEST_PAGES) gutters.fill(findGutter(pages.slice(from, to), bodySize), from, to);
+    from = to - 1;
+  }
+  return gutters;
+}
+
+/** Whether much of the text on a page goes across both columns, and no lines fill the right one. */
+function isAcross({ lines }: Printed, { x0, x1, right, bodySize }: Gutter): boolean {
+  const text = lines.filter((line) => lengthOf(line) >= 15);
+  const crossing = text.filter(({ box }) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize);
+  const filling = lines.filter(({ box }) => Math.abs(box.x0 - x1) < bodySize && Math.abs(box.x1 - right) < bodySize);
+  return crossing.length > text.length * 0.4 && filling.length < 2;
+}
+
 /** Finds where two columns of text stand on the pages, if most of the text does. */
-export function findGutter(pages: readonly { width: number; lines: readonly PdfLine[] }[], bodySize: number): Gutter | undefined {
+export function findGutter(pages: readonly Printed[], bodySize: number): Gutter | undefined {
   const ofText = pages.flatMap(({ width, lines }) => lines.filter((l) => lengthOf(l) >= 15 && Math.abs(l.runs[0]!.size - bodySize) <= 0.3).map((line) => ({ line, width })));
   const left = ofText.filter(({ line, width }) => line.box.x1 < width * 0.51);
   const right = ofText.filter(({ line, width }) => line.box.x0 > width * 0.49);
