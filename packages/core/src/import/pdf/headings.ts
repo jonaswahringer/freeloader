@@ -97,6 +97,8 @@ function isEntry(row: Row, column: Column): boolean {
 function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, metrics: Metrics): boolean {
   const last = rows[rows.length - 1]!;
   if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
+  // "2.1" below "2" opens a title of its own.
+  if (isBelowNumber(rows[0]!, next)) return false;
   if (isDistinct(look, metrics)) {
     const own = lookOf(next, column);
     return Math.abs(own.size - look.size) < 0.15 && own.bold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals);
@@ -105,6 +107,12 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
   const after = column.rows[column.rows.indexOf(next) + 1];
   const isFull = column.right - last.x1 < metrics.bodySize * 4 || (look.centred && lookOf(next, column).centred && last.x1 - last.x0 > (column.right - column.left) * 0.5);
   return rows.length < 3 && isFull && after !== undefined && after.baseline - next.baseline > metrics.leading * metrics.bodySize * 1.12;
+}
+
+/** Whether two rows open with section numbers, the second one a part of the first. */
+function isBelowNumber(row: Row, next: Row): boolean {
+  const [outer, inner] = [readNumber(row.text), readNumber(next.text)];
+  return outer !== undefined && inner !== undefined && inner.parts.length === outer.parts.length + 1 && outer.parts.every((part, i) => part === inner.parts[i]);
 }
 
 // MARK: With numbers
@@ -123,12 +131,13 @@ function readsAsTitle({ rows, row, zoned }: Candidate, number: SectionNumber): b
   if (row.x0 > (left + right) / 2 || title.length > 200 || opensStatement(title)) return false;
   // A single letter can be a sign as well.
   if (number.kind === "letter" && !number.isPunctuated && !/^\p{Lu}\p{L}/u.test(title)) return false;
-  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^[\p{Ll}]{2,}/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,]$/.test(title);
+  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^\p{Ll}[\p{Ll}-]\p{Ll}?/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,]$/.test(title);
 }
 
 /** A title stands apart from the text above it, and one in the style of the text also from the text below. */
-function isApart({ above, below, look, rows, zoned, runIn }: Candidate, number: SectionNumber, metrics: Metrics): boolean {
-  if (isDistinct(look, metrics)) return above === undefined || above > 1.15 || (runIn !== undefined && !hangs(runIn.printed, zoned.column));
+function isApart({ above, below, look, row, rows, index, zoned, runIn }: Candidate, number: SectionNumber, metrics: Metrics): boolean {
+  const before = zoned.column.rows[index - 1];
+  if (isDistinct(look, metrics)) return before === undefined || above! > 1.15 || isBelowNumber(before, row) || (runIn !== undefined && !hangs(runIn.printed, zoned.column));
   // "2.1" can't open a line of text that ends early, unless it is a title.
   const endsEarly = zoned.column.right - rows[rows.length - 1]!.x1 > metrics.bodySize * 4;
   if (number.parts.length > 1 && number.isPunctuated && endsEarly && (above === undefined || above > 1.2)) return true;
@@ -167,8 +176,12 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || /[,;:]$|\w\.$/.test(text) || !/\p{L}{3}/u.test(text)) return undefined;
   const isNamed = UNNUMBERED.test(text);
   if (isFront && row.page === 1 && !isNamed) return undefined;
-  const alike = known.filter((k) => keyOf(k.look) === keyOf(look) && k.look.capitals === look.capitals).map((k) => k.level);
-  if (alike.length > 0) return Math.min(...alike);
+  const alike = known.filter((k) => keyOf(k.look) === keyOf(look));
+  const levels = alike.filter((k) => k.look.capitals === look.capitals).map((k) => k.level);
+  if (levels.length > 0) return Math.min(...levels);
+  // Below titles in capitals, the same type in small letters is one further down.
+  const isBelow = !isNamed && !look.capitals && alike.some((k) => k.look.centred === look.centred);
+  if (isBelow && above !== undefined && above > 1.5 && candidate.below !== undefined && candidate.below > 1.3) return Math.max(...alike.map((k) => k.level)) + 1;
   if (isNamed) return bySize(look, known);
   return standsOut(candidate, metrics) ? bySize(look, known) : undefined;
 }
