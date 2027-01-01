@@ -1,5 +1,5 @@
 import type { Picture } from "../../format/schema.ts";
-import { captionType, opensCaption } from "../caption.ts";
+import { captionType, isCaptionLabel, opensCaption, opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
@@ -44,6 +44,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT)) {
     for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
   }
+  markTextCaptions(rows, zones, metrics, claim);
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
     rows.forEach((row, i) => {
@@ -227,8 +228,23 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
     // One object for all its rows, which tells it from a caption right below it.
     const zone: Zone = { type: "caption", of };
     claim(i, zone);
+    const isBelowLabel = (next: Row) => isCaptionLabel(row.text) && next.cells.length === 1 && next.size < row.size + 0.15 && next.baseline - row.baseline < row.size * 1.8;
+    if (rows[i + 1] && zones[i + 1]!.type === "text" && isBelowLabel(rows[i + 1]!)) claim(++i, zone);
     while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
+}
+
+/** A caption in the size of the text, apart from the text above it: that of a table, or of a figure whose drawing was not found. */
+function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leading }: Metrics, claim: Claim): void {
+  const isNext = (i: number) => zones[i]?.type === "text" && Math.abs(rows[i]!.size - rows[i - 1]!.size) < 0.15 && rows[i]!.baseline - rows[i - 1]!.baseline < leading * rows[i]!.size * 1.2;
+  rows.forEach((row, i) => {
+    const of = opensTableCaption(row.text) ? "table" : opensCaption(row.text) ? "figure" : undefined;
+    if (!of || zones[i]!.type !== "text" || (i > 0 && isNext(i))) return;
+    const zone: Zone = { type: "caption", of };
+    claim(i, zone);
+    // A short line is the last one.
+    for (let n = i + 1; isNext(n) && rows[n]!.x1 < rows[n - 1]!.x1 + row.size * 3; n++) claim(n, zone);
+  });
 }
 
 function continuesCaption(a: Row, b: Row): boolean {

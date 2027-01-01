@@ -43,10 +43,20 @@ export function findGutters(pages: readonly Printed[], bodySize: number): (Gutte
     if (!first) continue;
     let to = from + 1;
     while (isSame(first, own[to])) to++;
-    if (to - from >= FEWEST_PAGES) gutters.fill(findGutter(pages.slice(from, to), bodySize), from, to);
+    const gutter = to - from >= FEWEST_PAGES ? findGutter(pages.slice(from, to), bodySize) : undefined;
+    // References in small type can follow.
+    while (gutter && to < pages.length && standsBeside(pages[to]!, gutter)) to++;
+    if (gutter) gutters.fill(gutter, from, to);
     from = to - 1;
   }
   return gutters;
+}
+
+/** Whether the text of a page stands on both sides of a gutter, in whatever size. */
+function standsBeside({ lines }: Printed, { left, right, x0, x1 }: Gutter): boolean {
+  const text = lines.filter((line) => lengthOf(line) >= 15);
+  const fills = (from: number, to: number) => text.filter(({ box }) => box.x0 > from - 2 && box.x1 < to + 2 && box.x1 - box.x0 > (to - from) * 0.8).length;
+  return Math.min(fills(left, x0), fills(x1, right)) > text.length * 0.2;
 }
 
 /** Whether much of the text on a page goes across both columns, and no lines fill the right one. */

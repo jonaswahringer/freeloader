@@ -18,17 +18,36 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
     // Figures, tables and listings float: look for the text before them.
     if (element.kind === "paragraph") while (at >= 0 && FLOATS.has(out[at]!.kind)) at--;
     const before = out[at];
-    if (before && joins(before, element, at < out.length - 1, metrics, indents)) merge(before, element);
+    const partner = before && joins(before, element, at < out.length - 1, metrics, indents) ? before : beyondAsides(out, element);
+    if (partner) merge(partner, element);
     else out.push(element);
   }
   return out;
 }
 
+/** The sentence that goes on in `b`, past the notes at the foot of a column and the words in a figure at the top of the next one. */
+function beyondAsides(out: readonly Element[], b: Element): Element | undefined {
+  if (b.kind !== "paragraph" || !startsSmall(b.first)) return undefined;
+  let isFigure = false;
+  for (let at = out.length - 1; at >= 0; at--) {
+    const a = out[at]!;
+    if (TEXTS.has(a.kind) && !isFinished(a) && goesOnInSmall(a, b)) return at < out.length - 1 && isNewColumn(a, b) ? a : undefined;
+    if (a.kind === "caption") isFigure = true;
+    const isRunning = Math.abs(a.first.size - b.first.size) < 0.4 && !(isFigure && a.first === a.last);
+    if (a.kind === "heading" || (isRunning && !FLOATS.has(a.kind))) return undefined;
+  }
+  return undefined;
+}
+
+const isNewColumn = (a: Element, b: Element) => a.last.page !== b.first.page || a.last.column !== b.first.column;
+
+const isFinished = (a: Element) => /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
+
 function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, indents: boolean): boolean {
-  const newColumn = a.last.page !== b.first.page || a.last.column !== b.first.column;
+  const newColumn = isNewColumn(a, b);
   if (b.kind === "paragraph") {
     if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics.leading);
-    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
+    const finished = isFinished(a);
     if (TEXTS.has(a.kind) && !finished && goesOnInSmall(a, b)) return true;
     if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
     if (a.kind !== "paragraph") return false;

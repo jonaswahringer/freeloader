@@ -35,3 +35,22 @@ test("notes: a short line with others beside it belongs to a table, and begins n
   const texts = await read({ lines: [...USUAL, ...cells], graphics: [rule(239, PAGE.left, 100), rule(239, 190, 240)] });
   assert.deepEqual(texts.filter((t) => t.startsWith("footnote")), []);
 });
+
+test("captions: in the size of the text, with a dash, or under a label of their own", async () => {
+  const after = Array.from({ length: 3 }, (_, i) => line(fill("usual text "), 400 + i * 12));
+  const texts = await read(
+    { lines: [...USUAL, line("Table 1 – Results of the survey", 270), ...after] },
+    { lines: [...USUAL, line("TABLE II", 270, { size: 8 }), line("RESULTS OF THE SURVEY", 282, { size: 6.4 }), ...after] },
+    { lines: [...USUAL, line("Fig 3. A map", 270), ...after] },
+    { lines: [...USUAL, line("Table 1 shows what we found.", 270), ...after] },
+  );
+  assert.deepEqual(texts.filter((t) => t.startsWith("caption")), ["caption Results of the survey", "caption RESULTS OF THE SURVEY", "caption A map"]);
+});
+
+test("a sentence goes on past the words of a figure with a caption, and not past a heading or another text", async () => {
+  const top = (...lines: PdfLine[]) => read({ lines: USUAL }, { lines: [...lines, line("goes on here.", 300)] });
+  const isJoined = (texts: string[]) => /goes on here/.test(texts[0]!);
+  assert.ok(isJoined(await top(line("width of the box", 100, { size: 7, x: 120 }), line("height", 130, { size: 7, x: 200 }), line("Figure 1: A box", 160, { size: 9 }))));
+  assert.ok(!isJoined(await top(line("2. Methods", 100, { size: 16, bold: true }))));
+  assert.ok(!isJoined(await top(line("Another text that has its own end.", 100))));
+});

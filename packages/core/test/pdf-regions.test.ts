@@ -40,4 +40,6 @@ test("regions: pages in two columns before an appendix in one column are cut, an
   assert.deepEqual(cut(two, two, two, one, one, one, one), [2, 2, 2, 1, 1, 1, 1]);
   assert.deepEqual(cut(one, two, one, one), [1, 1, 1, 1]);
   assert.deepEqual(cut(two, two, two, two, two, two, one), [2, 2, 2, 2, 2, 2, 1]);
+  const small = { width, lines: columns(50, 30).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) })) };
+  assert.deepEqual(cut(two, two, two, small, one, one, one, one), [2, 2, 2, 2, 1, 1, 1, 1]);
 });
