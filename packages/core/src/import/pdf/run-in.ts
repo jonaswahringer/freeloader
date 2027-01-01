@@ -27,3 +27,12 @@ export function splitRunIn(row: Row): [title: Row, rest: Row] | undefined {
   const stop = stops.find(opensText) ?? stops.filter((i) => i < upright).at(-1) ?? -1;
   return stop > 2 && !opensStatement(row.text.slice(number.length).trim()) ? splitRow(row, letters[stop + 1]!.x) : undefined;
 }
+
+/** Cuts words in bold from the text after them, where nothing but the type parts the two: "Data sets We use the following". */
+export function splitBoldOpening(row: Row): [title: Row, rest: Row] | undefined {
+  const letters = row.cells.flatMap((cell) => cell.runs).flatMap((run) => [...run.starts].map((x, i) => ({ x, text: run.text[i]!, bold: run.bold }))).filter((l) => l.text.trim() !== "");
+  const end = letters.findIndex((l) => !l.bold);
+  const title = letters.slice(0, Math.max(end, 0)).map((l) => l.text).join("");
+  if (!/^\p{Lu}[\p{L}-]{4,}$/u.test(title) || /^proof/i.test(title) || !/\p{Lu}/u.test(letters[end]!.text)) return undefined;
+  return splitRow(row, letters[end]!.x);
+}

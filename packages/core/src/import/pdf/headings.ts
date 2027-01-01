@@ -1,7 +1,7 @@
 import type { Column, Metrics, Row } from "./layout.ts";
 import { isLabel } from "./chapters.ts";
 import { pageOf } from "./contents.ts";
-import { splitRunIn } from "./run-in.ts";
+import { splitBoldOpening, splitRunIn } from "./run-in.ts";
 import { opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
 import type { Zone } from "./zones.ts";
 
@@ -20,6 +20,8 @@ interface Candidate {
   look: Look;
   /** For a title whose text goes on in the same line: that line as it is printed, and the text. */
   runIn?: { printed: Row; rest: Row };
+  /** Only its type parts that title from the text. */
+  isOpening?: boolean;
 }
 
 /** How a title is printed, apart from its number, which is sometimes set in another style. */
@@ -43,13 +45,17 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   const title = isOutlined ? titleOf(front, metrics) : undefined;
   const known = [...numbered].filter(([c]) => isDistinct(c.look, metrics)).map(([c, level]) => ({ look: c.look, level }));
 
+  // One of them can be anything. Several are how this document prints its smallest titles.
+  const openings = candidates.filter((c) => c.isOpening);
+  const lowest = openings.length > 2 && known.length > 0 ? Math.max(...known.map((k) => k.level)) + 1 : undefined;
+
   let id = 0;
   const taken = new Set<Row>();
   for (const candidate of candidates) {
     if (taken.has(candidate.row)) continue;
     let level: number | undefined;
     if (isOutlined) {
-      level = numbered.get(candidate) ?? (candidate === title ? 1 : unnumberedLevel(candidate, known, front.includes(candidate), metrics));
+      level = numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics));
       if (level === undefined) continue;
     } else if (candidate.runIn || !standsOut(candidate, metrics)) continue;
     id++;
@@ -77,13 +83,15 @@ function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
     const above = before && (row.baseline - before.baseline) / line;
     const [title, rest] = splitRunIn(row) ?? [];
     if (title && rest) return [{ row: title, zoned, index, rows: [title], look: lookOf(title, column), above, below: undefined, runIn: { printed: row, rest } }];
+    const [opening, after] = (above === undefined || above > 1.5 ? splitBoldOpening(row) : undefined) ?? [];
+    if (opening && after) return [{ row: opening, zoned, index, rows: [opening], look: lookOf(opening, column), above, below: undefined, runIn: { printed: row, rest: after }, isOpening: true }];
     const look = lookOf(row, column);
     const rows = [row];
     for (let next = index + 1; column.rows[next] && zones[next]!.type === "text" && goesOn(rows, column.rows[next]!, column, look, metrics); next++) rows.push(column.rows[next]!);
-    const after = column.rows[index + rows.length];
+    const below = column.rows[index + rows.length];
     return [{
       row, zoned, index, rows, look, above,
-      below: after && (after.baseline - rows[rows.length - 1]!.baseline) / line,
+      below: below && (below.baseline - rows[rows.length - 1]!.baseline) / line,
     }];
   });
 }
@@ -101,7 +109,9 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
   if (isBelowNumber(rows[0]!, next)) return false;
   if (isDistinct(look, metrics)) {
     const own = lookOf(next, column);
-    return Math.abs(own.size - look.size) < 0.15 && own.bold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals);
+    // The further words of small capitals may all begin with a small one.
+    const isAlike = Math.abs(own.size - look.size) < 0.15 || (look.capitals && own.centred && look.centred && own.size < look.size && own.size > look.size * 0.75);
+    return isAlike && own.bold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals);
   }
   if (Math.abs(next.size - last.size) >= 0.15) return false;
   const after = column.rows[column.rows.indexOf(next) + 1];
@@ -131,7 +141,7 @@ function readsAsTitle({ rows, row, zoned }: Candidate, number: SectionNumber): b
   if (row.x0 > (left + right) / 2 || title.length > 200 || opensStatement(title)) return false;
   // A single letter can be a sign as well.
   if (number.kind === "letter" && !number.isPunctuated && !/^\p{Lu}\p{L}/u.test(title)) return false;
-  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^\p{Ll}[\p{Ll}-]\p{Ll}?/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,]$/.test(title);
+  return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^\p{Ll}[\p{Ll}-]\p{Ll}?/u.test(title) && /\p{L}{3}|^\p{Lu}{2}$/u.test(title) && !/[;,]$/.test(title);
 }
 
 /** A title stands apart from the text above it, and one in the style of the text also from the text below. */
@@ -172,7 +182,7 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   const text = rows.map((r) => r.text).join(" ").trim();
   const isLabelled = isLabel(candidate.zoned.column.rows[candidate.index - 1]?.text ?? "");
   const isNamed = UNNUMBERED.test(text);
-  const isAlone = (above === undefined || above > 1.5) && candidate.below !== undefined && candidate.below > 1.3;
+  const isAlone = isParted(candidate);
   // Words in italics stand apart in many places, such as theorems. Only a usual title needs no type of its own.
   const isStrong = look.bold || look.capitals || look.size > metrics.bodySize * 1.05 || (isNamed && look.centred && isAlone);
   if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed) || !/\p{L}{3}/u.test(text)) return undefined;
@@ -184,7 +194,17 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   const isBelow = !isNamed && !look.capitals && alike.some((k) => k.look.centred === look.centred);
   if (isBelow && above !== undefined && isAlone) return Math.max(...alike.map((k) => k.level)) + 1;
   if (isNamed) return bySize(look, known);
-  return standsOut(candidate, metrics) ? bySize(look, known) : undefined;
+  if (standsOut(candidate, metrics)) return bySize(look, known);
+  return above !== undefined && known.length > 0 && standsAlone(candidate) ? Math.max(...known.map((k) => k.level)) + 1 : undefined;
+}
+
+/** With white above and below. */
+const isParted = ({ above, below }: Candidate) => (above === undefined || above > 1.5) && below !== undefined && below > 1.3;
+
+/** A few words in bold on a line of their own, which are no sentence and no label of a figure. */
+function standsAlone(candidate: Candidate): boolean {
+  const text = candidate.rows.map((r) => r.text).join(" ").trim();
+  return candidate.look.bold && isParted(candidate) && /^\p{Lu}.*\p{L}{3}.*[^.:;,?!]$/u.test(text) && !/^(?:fig|tab|abb)\w*\.? \d/i.test(text);
 }
 
 /** As deep as titles of its size, or else one further down than all that are larger. */
@@ -195,21 +215,23 @@ function bySize(look: Look, known: readonly Known[]): number {
 }
 
 /** In a document without numbers: larger type, or bold type a little larger than the text. */
-function standsOut({ row, above }: Candidate, { bodySize }: Metrics): boolean {
+function standsOut(candidate: Candidate, { bodySize }: Metrics): boolean {
+  const { row, above } = candidate;
   const isNumber = (row.cells.length === 2 || row.size >= bodySize * 1.3) && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
   if (row.cells.length > 1 && !isNumber) return false;
   if (row.size >= bodySize * 1.3) return true;
+  if (candidate.look.centred && above !== undefined && standsAlone(candidate)) return true;
   return row.bold && (above === undefined || above > 1.2) && (row.size > bodySize * 1.03 || (row.italic && row.size >= bodySize * 0.99));
 }
 
 // MARK: Looks
 
 function lookOf(row: Row, { left, right }: Column): Look {
-  const number = readNumber(row.text);
-  let skip = number?.length ?? 0;
+  // The space after a number belongs to no piece where the title is a cell of its own.
+  let skip = row.text.slice(0, readNumber(row.text)?.length ?? 0).replace(/\s/g, "").length;
   const pieces = row.cells.flatMap((cell) => cell.pieces).flatMap((p) => {
-    const text = p.text.slice(Math.min(skip, p.text.length));
-    skip -= p.text.length - text.length;
+    const from = [...p.text].findIndex((char) => char.trim() !== "" && skip-- <= 0);
+    const text = from < 0 ? "" : [...p.text].slice(from).join("");
     return /\p{L}/u.test(text) ? [{ ...p, text }] : [];
   });
   const share = (test: (p: (typeof pieces)[number]) => boolean) => {

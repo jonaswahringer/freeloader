@@ -47,7 +47,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
     rows.forEach((row, i) => {
-      if (inside(row, g.box) && row.x0 > g.box.x1 && row.x0 < g.box.x1 + metrics.bodySize * 2.5 && row.size > metrics.bodySize * 0.85) claim(i, { type: "quote", id });
+      if (inside(row, g.box) && row.x0 > column.left + metrics.bodySize * 0.5 && row.x0 > g.box.x1 && row.x0 < g.box.x1 + metrics.bodySize * 2.5 && row.size > metrics.bodySize * 0.85) claim(i, { type: "quote", id });
     });
   });
   return zones;

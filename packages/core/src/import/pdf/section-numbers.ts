@@ -131,7 +131,9 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   const most = Math.max(0, ...[...chains.values()].map((c) => c.length * c.worth));
   const fit = [...chains.values()].filter((c) => c.length > 1 && c.length * c.worth >= most / 3);
   // Nothing within a section has a title in larger type. Before the sections, the places where the authors work may be counted.
-  const best = fit.find((c) => fit.every((other) => other.size < c.size + 0.5));
+  // Small capitals are as high as small letters in type a quarter larger.
+  const sizeOf = (c: Chain) => c.size * (c.capitals * 2 > c.length ? 1.25 : 1);
+  const best = fit.find((c) => fit.every((other) => sizeOf(other) < sizeOf(c) + 0.5));
   return best && { kind: best.kind, look: best.look, isCapitals: best.capitals * 2 > best.length };
 }
 

@@ -43,3 +43,41 @@ test("headings: a usual title in the middle of an empty stretch needs no type of
   assert.ok((await titles([...paper(names, []), middle(470), ...end(494)])).includes("Acknowledgement"));
   assert.ok(!(await titles([...paper(names, []), middle(448), ...end(460)])).includes("Acknowledgement"));
 });
+
+/** A title in small capitals whose number is a cell of its own. */
+function smallCapitals(number: string, title: string, y: number): PdfLine[] {
+  const words = title.split(" ");
+  let x = 120;
+  const runs = words.flatMap((word) => {
+    const [first, rest] = [line(word[0]!, y, { size: 10, x }), line(`${word.slice(1)} `, y, { size: 8, x: x + 5 })];
+    x = rest.box.x1;
+    return [...first.runs, ...rest.runs];
+  });
+  return [line(number, y, { x: 90 }), { box: { x0: 120, x1: x, y0: y - 10, y1: y + 3 }, runs }];
+}
+
+test("headings: titles in small capitals are alike, however many words they have", async () => {
+  const found = await titles([
+    ...smallCapitals("I.", "INTRODUCTION", 60), full("The first text", 84), full("goes on", 96),
+    ...smallCapitals("II.", "RELATED WORK", 130), full("Some text", 154), full("goes on", 166), line("A. Of our own", 200, { italic: true }), full("They are", 224), full("many", 236), line("B. Of others", 270, { italic: true }), full("They are", 294), full("more", 306),
+    ...smallCapitals("III.", "RESULTS", 340), full("The last text", 364), full("goes on", 376),
+  ]);
+  assert.deepEqual(found.filter(Boolean), ["I. INTRODUCTION", "II. RELATED WORK", "  A. Of our own", "  B. Of others", "III. RESULTS"]);
+});
+
+test("headings: words in bold that open several paragraphs are the smallest titles", async () => {
+  const opening = (title: string, y: number): PdfLine => {
+    const first = bold(title, y);
+    const rest = line(" We use the following".padEnd((PAGE.right - first.box.x1) / 5, "x"), y, { x: first.box.x1 });
+    return { box: { ...first.box, x1: rest.box.x1 }, runs: [...first.runs, ...rest.runs] };
+  };
+  const paragraphs = (...openings: string[]) => openings.flatMap((title, i) => [opening(title, 160 + i * 40), full("and go on", 172 + i * 40)]);
+  assert.ok((await titles(paper(names, paragraphs("Data sets", "Features", "Training")))).includes("  Data sets"));
+  assert.ok(!(await titles(paper(names, paragraphs("Data sets")))).includes("  Data sets"));
+});
+
+test("headings: a few words in bold alone on their line are a title, and the label of a figure is none", async () => {
+  const alone = (text: string) => titles(paper(names, [full("Some text", 154), full("goes on", 166), line(text, 200, { bold: true, size: 9.5 }), full("They are", 224), full("clear", 236)]));
+  assert.ok((await alone("Samples of water")).includes("  Samples of water"));
+  assert.ok(!(await alone("Figure 1")).some((t) => t.includes("Figure")));
+});
