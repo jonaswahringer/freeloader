@@ -70,13 +70,17 @@ export function endsParagraph(row: Row, next: Row, right: number, ragged: boolea
   return right - row.x1 > next.firstWord + row.size * 0.65;
 }
 
-/** Signs of a formula in the text, such as a denominator, closer to the line above than the next one can be, or small limits below it. */
+/** Signs of a formula in the text, such as a denominator, closer to the line above than the next one can be, or small ones above or below a sign in the lines around them. */
 export function isBetweenLines(above: Row, row: Row, below: Row | undefined, { leading, bodySize }: Metrics): boolean {
-  if (/\p{L}{3}/u.test(row.text)) return false;
   const line = leading * bodySize;
-  const isLimit = below !== undefined && row.size < above.size * 0.85 && row.x0 > above.x0 && row.x1 < above.x1
-    && row.baseline - above.baseline < line * 1.3 && below.baseline - above.baseline < line * 2 && Math.abs(below.size - above.size) < 0.4;
-  return isLimit || row.baseline - above.baseline < line * 0.8;
+  const step = row.baseline - above.baseline;
+  // Small names such as "min" or "ind" are signs as well.
+  const isSmall = row.size < above.size * 0.85;
+  if ((isSmall ? /\p{L}{4}/u : /\p{L}{3}/u).test(row.text)) return false;
+  if (step < line * 0.8) return true;
+  if (!isSmall || !below || Math.abs(below.size - above.size) >= 0.4 || below.baseline - above.baseline >= line * 2) return false;
+  const isLimit = row.x0 > above.x0 && row.x1 < above.x1 && step < line * 1.3;
+  return isLimit || below.baseline - row.baseline < line * 0.8;
 }
 
 /** A sentence that stops near the edge and goes on below, whatever the lines look like. Small letters say so most clearly. */
@@ -85,10 +89,11 @@ export function runsOn(above: Row, row: Row, { left, right }: { left: number; ri
   if (step <= 0 || step >= leading * row.size * 1.7 || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || endsSentence(above)) return false;
   const room = right - above.x1;
   if (startsSmall(row)) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
-  return room < above.size * 1.5 && step < leading * row.size * 1.25;
+  return room < above.size * 1.5 && step < leading * row.size * 1.5;
 }
 
-const endsSentence = (row: Row) => /[.!?:;]["”’)\]]*\d*$/.test(row.text.trim());
+/** Ends with a full stop or the like. The number of a note can follow, or the box at the end of a proof. */
+const endsSentence = (row: Row) => /[.!?:;]["”’)\]]*(?:\d*|\s*[^\p{L}\p{N}\p{P}\s]{1,2})$/u.test(row.text.trim());
 
 /** Opens with a word in small letters, which no sentence does. A single letter can be a sign in a formula. */
 export const startsSmall = (row: Row) => /^\p{Ll}{2,}(?![\p{L}\p{N}(])/u.test(row.text.trim());

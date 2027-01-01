@@ -52,3 +52,18 @@ test("paragraphs: a line with a wide space or a hair smaller stays in its set-in
   assert.equal(texts.length, 1);
   assert.match(texts[0]!, /^paragraph The block opens.*until it ends\.$/);
 });
+
+test("paragraphs: a proof that ends with a box at the edge is not run into the next one", async () => {
+  assert.equal((await read(line(`${fill("This is what was to be shown").slice(0, -3)}. □`, 100), line("The next thought is another.", 117))).length, 2);
+  assert.equal((await read(line(fill("This goes on over a wider gap until"), 100), line("Ada says so.", 117))).length, 1);
+});
+
+test("paragraphs: a line in italics set in below an open one is no quote", async () => {
+  const hanging = [line(fill("(1) The first of them is large, and so"), 100, { italic: true }), line("are all the others.", 112, { x: 72, italic: true })];
+  assert.deepEqual(await read(...hanging), ["paragraph (1) The first of them is large, and so… are all the others."]);
+});
+
+test("paragraphs: a small name over a sign in the next line cuts nothing", async () => {
+  const lines = [line(fill("There is a map that goes from one"), 100), line("ind", 114, { size: 7, x: 200 }), line("to the other and back.", 120)];
+  assert.equal((await read(...lines)).length, 1);
+});

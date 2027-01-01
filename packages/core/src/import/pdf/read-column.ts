@@ -3,7 +3,7 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
-import { isBetweenLines, justifiedEdges, splitParagraphs } from "./paragraphs.ts";
+import { isBetweenLines, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
@@ -285,8 +285,11 @@ class Reader {
     // list item at the top of a column, not two paragraphs of one line.
     const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
     const left = isBlock ? first.x0 : this.#column.left;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
-    this.#split(rows, { left, right: this.#column.right });
+    const edges = { left, right: this.#column.right };
+    const goesOn = (last: Row, r: Row) => Math.abs(r.size - first.size) < 0.4 && (!isBlock || Math.abs(r.x0 - left) < 1)
+      && (!this.#startsOther(r) || (startsSmall(r) && runsOn(last, r, edges, this.#m.leading)));
+    const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || goesOn(last, r)));
+    this.#split(rows, edges);
   }
 
   #split(rows: readonly Row[], edges: { left: number; right: number }): void {
