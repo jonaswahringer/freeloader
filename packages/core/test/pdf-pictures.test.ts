@@ -144,6 +144,25 @@ test("a drawing can stand below its caption, with small print under it, and one 
   assert.deepEqual(two.blocks.filter((b) => b.kind === "caption").map((b) => [b.label, b.picture !== undefined]), [["Figure 1", false], ["Figure 2", true]]);
 });
 
+test("a figure reaches as far up as its words, and the names of drawings side by side are no text", async () => {
+  const names = (y: number, ...words: string[]) => words.map((word, i) => text(word, 50 + i * 155, y));
+  const { book, blocks } = await read([{
+    lines: [prose(40), prose(52), ...names(145, "(a) Before all of the", "(b) After it was done"), ...names(156, "changes made", "by all of them"), ...names(260, "(c) Before all of the", "(d) After it was done"), text("Figure 1: Four.", 150, 285), prose(340), prose(352)],
+    shapes: [[70, 130], [185, 245]].flatMap(([y0, y1]) => [box(50, y0!, 180, y1!), box(205, y0!, 340, y1!)]),
+  }]);
+  const caption = blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual(blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  assert.equal(contents(book, caption)[1], 4);
+});
+
+test("a drawing without words can stand below its caption, and an accent in a caption is none of the drawing", async () => {
+  const below = await read([{ lines: [prose(60), prose(72), text("Figure 1: A map.", 100, 110), prose(300), prose(312)], shapes: [box(100, 130, 300, 260)] }]);
+  assert.ok(below.blocks.find((b) => b.kind === "caption")!.picture);
+  const above = await read([{ lines: [prose(40), prose(52), text("˜", 160, 222), text("Figure 1: The mass m of all.", 100, 225), prose(300), prose(312)], shapes: [box(100, 70, 300, 180)] }]);
+  const caption = above.blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual(caption.picture && contents(above.book, caption), [0, 1]);
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;

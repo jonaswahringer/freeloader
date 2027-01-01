@@ -339,8 +339,11 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
     const first = i;
     while (zones[i + 1] === zone) i++;
     const [top, bottom] = [rows[first]!, rows[i]!];
-    const from = (start: number, end: number) => figureFrom({ start, end }, ink, column.right - column.left, bodySize);
-    const marks = from(top.top, ink.proseAbove(top)) ?? (isAbove(zones, i) ? from(bottom.bottom, ink.proseBelow(bottom)) : undefined);
+    /** The last of the rows beside the caption that hold words of a figure. */
+    const lastFrom = (at: number, step: 1 | -1) => { while (zones[at + step]?.type === "figure") at += step; return rows[at]!; };
+    const from = (place: Omit<Place, "widest">) => figureFrom({ ...place, widest: column.right - column.left }, ink, bodySize);
+    const marks = from({ start: top.top, end: ink.proseAbove(top), least: lastFrom(first, -1).top })
+      ?? (isAbove(zones, i) ? from({ start: bottom.bottom, end: ink.proseBelow(bottom), least: lastFrom(i, 1).bottom }) : undefined);
     if (!marks) {
       const above = zones[first - 1]?.type;
       if (above !== "code" && above !== "table") missing++;
@@ -359,25 +362,29 @@ function isAbove(zones: readonly Zone[], end: number): boolean {
   let next = end + 1;
   while (zones[next]?.type === "figure") next++;
   const after = zones[next];
-  return next > end + 1 && !(after?.type === "caption" && after.of === "figure");
+  return !(after?.type === "caption" && after.of === "figure");
 }
+
+/** Where to look for a drawing: from the caption to the end of the free space, and at least as far as its words are known to reach. */
+interface Place { start: number; end: number; least: number; widest: number }
 
 /**
  * Goes up or down from the caption through all that is drawn, until a gap or a line
  * of prose. Letters bridge the way from one shape to the next, but a figure starts
  * with a shape: letters alone are text.
  */
-function figureFrom({ start, end }: { start: number; end: number }, ink: ColumnInk, widest: number, bodySize: number): Set<Mark> | undefined {
+function figureFrom({ start, end, least, widest }: Place, ink: ColumnInk, bodySize: number): Set<Mark> | undefined {
   /** How far away something begins and ends, seen from the caption. */
   const near = ({ box }: Mark) => (end < start ? start - box.y1 : box.y0 - start);
   const far = ({ box }: Mark) => (end < start ? start - box.y0 : box.y1 - start);
-  const between = [...ink.free].filter((m) => far(m) < Math.abs(end - start) && near(m) > -bodySize * 0.5);
+  // An accent in the caption can stand higher than its line.
+  const between = [...ink.free].filter((m) => far(m) < Math.abs(end - start) && near(m) > -bodySize * (m.kind === "glyph" ? 0.1 : 0.5));
   const marks = new Set<Mark>();
-  let reached = bodySize * 3;
+  let reached = Math.max(bodySize * 3, Math.abs(least - start));
   for (const mark of between.filter((m) => !isFrameLine(m, between, widest)).sort((a, b) => near(a) - near(b))) {
     if (near(mark) > reached + bodySize * 1.5) break;
     marks.add(mark);
-    reached = marks.size === 1 ? far(mark) : Math.max(reached, far(mark));
+    reached = Math.max(reached, far(mark));
   }
   const shapes = [...marks].filter((m) => m.kind !== "glyph");
   const { y0, y1 } = shapes.length > 0 ? extent(shapes) : { y0: 0, y1: 0 };

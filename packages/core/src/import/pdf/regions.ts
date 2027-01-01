@@ -1,3 +1,4 @@
+import { opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic, PdfLine, PdfRun } from "./engine.ts";
 import { mostCommon } from "./statistics.ts";
 
@@ -25,6 +26,7 @@ export interface Gutter {
 
 interface Span { y0: number; y1: number }
 
+const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").trim();
 const lengthOf = (line: PdfLine) => line.runs.reduce((n, r) => n + r.text.trim().length, 0);
 
 interface Printed { width: number; lines: readonly PdfLine[] }
@@ -180,7 +182,8 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   if (spans[0] && !hasColumns({ y0: -Infinity, y1: spans[0].y0 })) spans[0].y0 = -Infinity;
   const down = [...lines].sort((a, b) => middle(a) - middle(b));
   for (const span of spans) for (const line of down) {
-    const isNext = middle(line) > span.y1 && line.runs[0]!.baseline - span.y1 < bodySize * 1.1;
+    // A short caption stands a little further below.
+    const isNext = middle(line) > span.y1 && line.runs[0]!.baseline - span.y1 < bodySize * (opensCaption(textOf(line)) ? 2.5 : 1.1);
     if (isNext && !lines.some((l) => l !== line && l.box.y1 > middle(line) && l.box.y0 < middle(line))) span.y1 = line.box.y1;
   }
   return spans;

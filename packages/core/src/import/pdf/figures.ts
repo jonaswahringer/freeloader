@@ -17,7 +17,8 @@ export const isAsLarge = (a: Row, b: Row) => Math.abs(a.size - b.size) < 0.25;
 export function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2;
   // Text beside a figure is narrow, and the last line of a paragraph is short.
-  const isLong = (r: Row) => isBody(r) && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
+  const names = new Set(rows.filter((r, i) => namesParts(r) || (r.cells.length > 1 && rows[i - 1] && namesParts(rows[i - 1]!) && r.baseline - rows[i - 1]!.baseline < r.size * 1.5)));
+  const isLong = (r: Row) => isBody(r) && !names.has(r) && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
   const isEnd = (r: Row, above: Row | undefined) => above !== undefined && isLong(above) && isBody(r) && countWords(r) > 0 && Math.abs(r.x0 - left) < 1 && r.baseline - above.baseline < leading * bodySize * 1.2;
   const prose = new Set(rows.filter((r, i) => isLong(r) || isEnd(r, rows[i - 1])));
   const isProse = (r: Row) => prose.has(r);
@@ -81,7 +82,9 @@ function topOf(shapes: readonly PdfGraphic[], graphics: readonly PdfGraphic[]): 
 
 /** Goes up from the caption through all shapes that follow each other without a gap for a line of text. The labels of a drawing can stand in one. */
 function shapesAbove(graphics: readonly PdfGraphic[], rows: readonly Row[], place: Box, bodySize: number): PdfGraphic[] {
-  const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
+  // An underscore in a label can be drawn as well.
+  const isSpeck = ({ x0, y0, x1, y1 }: Box) => Math.max(x1 - x0, y1 - y0) < bodySize * 0.5;
+  const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize && !isSpeck(box)).sort((a, b) => b.box.y1 - a.box.y1);
   const shapes: PdfGraphic[] = [];
   let top = place.y1;
   for (const shape of above) {
@@ -105,6 +108,9 @@ function areLabels(rows: readonly Row[], { x0, x1, y0, y1 }: Box, bodySize: numb
   const isName = /^\(?[a-z]\)\s/i.test(rows[0]?.text ?? "") && rows.every((row) => row.size < bodySize * 0.95);
   return rows.length > 0 && rows.length < 4 && (isName || rows.every((row) => isShort(row, { x0, x1 }))) && !rows.some((row) => captionType(row.text)) && edges.every((y, i) => i === 0 || y - edges[i - 1]! < bodySize * 3);
 }
+
+/** "(a) Before   (b) After": the names of drawings that stand side by side. */
+const namesParts = ({ cells }: Row) => cells.length > 1 && cells.filter((cell) => /^\s*\([a-z]\)/i.test(cell.text)).length > 1;
 
 /** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */
 function isFrame(shapes: readonly PdfGraphic[]): boolean {
