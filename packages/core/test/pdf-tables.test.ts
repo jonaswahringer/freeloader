@@ -93,3 +93,18 @@ test("tables: a thick line between two rows is no panel, and cuts no table in tw
   const thick: PdfGraphic = { kind: "fill", box: { x0: 60, x1: 340, y0: 115, y1: 118 } };
   assert.deepEqual(await tablesIn(lines, [rule(88), thick, rule(145)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
 });
+
+test("tables: a label in the middle of its rows stands in a column of its own", async () => {
+  const pair = (y: number, name: string, [a, b]: [string, string]) => [
+    ...row(y, ["left", 140], [a, 260]), line(name, y + 6, { x: 70 }), ...row(y + 12, ["right", 140], [b, 260]),
+  ];
+  const lines = [...row(100, ["Side", 140], ["Value", 260]), ...pair(120, "alpha", ["1.5", "2.5"]), ...pair(150, "beta", ["3.5", "4.5"])];
+  assert.deepEqual(await tablesIn(lines, [rule(88), rule(105), rule(137), rule(167)]), [["|Side|Value", "alpha|left|1.5", "|right|2.5", "beta|left|3.5", "|right|4.5"]]);
+});
+
+test("tables: a header with a cell across two columns has two rows, in a ruled table as well", async () => {
+  const body = (y: number, name: string) => row(y, [name, 70], ["1.5", 180], ["2.5", 260]);
+  const lines = [...row(100, ["Name", 70], ["Precision of it", 184]), ...row(112, ["First", 180], ["Second", 260]), ...body(132, "alpha"), ...body(150, "beta"), ...body(168, "gamma")];
+  const [table] = await tablesIn(lines, [88, 117, 137, 155, 173].map((y) => rule(y)));
+  assert.deepEqual(table!.slice(1), ["|First|Second", "alpha|1.5|2.5", "beta|1.5|2.5", "gamma|1.5|2.5"]);
+});

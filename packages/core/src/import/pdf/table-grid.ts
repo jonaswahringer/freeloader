@@ -9,8 +9,10 @@ export interface Grid {
   headerRows: number;
 }
 
+interface Span { x0: number; x1: number }
+
 /** A span of white from the top of a table to its foot, which keeps two columns apart. */
-interface Gap { x0: number; x1: number }
+type Gap = Span;
 
 interface Word {
   x0: number;
@@ -49,9 +51,10 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
   if (gaps.length === 0) return undefined;
   const widths = widthsOf(lines.flat(), gaps);
   const filled = lines.map((band) => band.map((line) => ({ line, filled: fill(line, gaps) })));
-  // With a line under each row, what stands between two lines is one row. Between the header's or around groups it is not.
+  // With a line under each row, what stands between two lines is one row. Around groups or in a header with cells across several columns it is not.
   const isRuled = lines.length > 3;
-  const groups = filled.map((band) => (isRuled && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths)));
+  const isSpanned = lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
+  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths)));
   return {
     columns: widths.length,
     rows: groups.flat().map((g) => cellsOf(g, widths.length)),
@@ -64,9 +67,21 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
 const isWide = (gap: number, size: number) => gap > size * 0.5;
 
 function linesOf(rows: readonly Row[]): Line[] {
-  const lines = rows.map((row) => ({ row, words: row.cells.flatMap(wordsOf).sort((a, b) => a.x0 - b.x0) }));
-  const apart = ({ row, words }: (typeof lines)[number]) => words.filter((w, i) => i > 0 && isWide(w.x0 - words[i - 1]!.x1, row.size)).length;
-  return lines.map((line) => ({ ...line, isRegular: apart(line) > 0 }));
+  return rows.map((row) => {
+    const words = row.cells.flatMap(wordsOf).sort((a, b) => a.x0 - b.x0);
+    return { row, words, isRegular: phrasesOf({ row, words }).length > 1 };
+  });
+}
+
+/** Words with no more than a space between them. */
+function phrasesOf({ row, words }: Pick<Line, "row" | "words">): Span[] {
+  const phrases: Span[] = [];
+  for (const { x0, x1 } of words) {
+    const last = phrases[phrases.length - 1];
+    if (last && !isWide(x0 - last.x1, row.size)) last.x1 = Math.max(last.x1, x1);
+    else phrases.push({ x0, x1 });
+  }
+  return phrases;
 }
 
 function wordsOf(cell: Cell): Word[] {
@@ -87,16 +102,24 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly number
   // The words of a header can be wider than the cells below them.
   const body = bands.slice(1).flat().filter((l) => l.isRegular);
   const regular = body.length > 1 ? body : all;
-  const gaps = onlyColumns(whiteIn(regular), regular);
+  const usual = whiteIn(regular, Math.floor(regular.length / 6));
+  const beside = besideLabels(body.length > 1 ? bands.slice(1) : bands).filter((c) => !usual.some((g) => c.x1 > g.x0 && c.x0 < g.x1));
+  const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular);
   const drawn = dividers.filter((x) => gaps.every((g) => x < g.x0 || x > g.x1)).map((x) => ({ x0: x, x1: x }));
   const both = [...gaps, ...drawn].sort((a, b) => a.x0 - b.x0);
-  const filled = new Set(all.flatMap((l) => l.words).map((w) => columnAt(middle(w), both)));
+  const filled = new Set(bands.flat().flatMap((l) => l.words).map((w) => columnAt(middle(w), both)));
   return both.filter((_, i) => filled.has(i + 1) && (i > 0 || filled.has(0)));
 }
 
-/** Where hardly any line has something printed. In a long table, a few cells can be too wide for their column. */
-function whiteIn(lines: readonly Line[]): Gap[] {
-  const most = Math.floor(lines.length / 6);
+/** Where nothing at all is printed beside labels that stand in the middle of their rows. A label with a line to itself is the title of a group. */
+function besideLabels(bands: readonly (readonly Line[])[]): Gap[] {
+  const isNear = (line: Line, other: Line | undefined) => other !== undefined && Math.abs(other.row.baseline - line.row.baseline) < line.row.size * 0.8;
+  const words = bands.flatMap((band) => band.filter((line, i) => line.isRegular || isNear(line, band[i - 1]) || isNear(line, band[i + 1]))).flatMap((l) => l.words);
+  return whiteIn(bands.flat(), 0).filter((gap) => words.some((w) => w.x1 <= gap.x0) && words.some((w) => w.x0 >= gap.x1));
+}
+
+/** Where no more than `most` lines have something printed. In a long table, a few cells can be too wide for their column. */
+function whiteIn(lines: readonly Line[], most: number): Gap[] {
   const edges = lines.flatMap((l) => l.words).flatMap((w) => [{ x: w.x0, step: 1 }, { x: w.x1, step: -1 }]).sort((a, b) => a.x - b.x || b.step - a.step);
   const gaps: Gap[] = [];
   let printed = 0;
@@ -117,12 +140,15 @@ function whiteIn(lines: readonly Line[]): Gap[] {
 function onlyColumns(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
   const shares = gaps.map((gap, i) => {
     const [from, to] = [gaps[i - 1]?.x1 ?? -Infinity, gaps[i + 1]?.x0 ?? Infinity];
+    const starting = lines.filter((l) => l.words.some((w) => Math.abs(w.x0 - gap.x1) < 1));
     const around = lines.flatMap(({ row, words }) => {
-      // A word right through it speaks against a column, unless the next cell starts within.
-      if (words.some((w) => w.x0 < gap.x0 && w.x1 > gap.x1 && startAt(w, gap) < 0)) return [false];
-      const next = words.findIndex((w) => middle(w) > middle(gap));
-      const before = words[next - 1];
-      return before && middle(before) > from && middle(words[next]!) < to ? [isWide(words[next]!.x0 - before.x1, row.size)] : [];
+      // A word right through it speaks against a column, unless the next cell starts within, as in other lines.
+      if (words.some((w) => w.x0 < gap.x0 && w.x1 > gap.x1 && (starting.length < 2 || startAt(w, gap) < 0))) return [false];
+      const whites = words.flatMap((w, i) => {
+        const before = words[i - 1];
+        return before && w.x0 > gap.x0 && before.x1 < gap.x1 + 1 && middle(before) > from && middle(w) < to ? [w.x0 - before.x1] : [];
+      });
+      return whites.length > 0 ? [isWide(Math.max(...whites), row.size)] : [];
     });
     return around.length === 0 ? 1 : around.filter(Boolean).length / around.length;
   });
@@ -145,7 +171,8 @@ function widthsOf(lines: readonly Line[], gaps: readonly Gap[]): number[] {
 /** Words that run on across a gap belong to one cell, which stands in the column it starts in. */
 function fill({ row, words: printed }: Line, gaps: readonly Gap[]): Filled {
   const filled: Filled = Array.from({ length: gaps.length + 1 });
-  const words = printed.flatMap((word) => cutAt(word, gaps));
+  // A line with few cells can have one across several columns.
+  const words = phrasesOf({ row, words: printed }).length * 2 > gaps.length + 1 ? printed.flatMap((word) => cutAt(word, gaps)) : printed;
   const whites = words.map((w, i) => (i > 0 ? w.x0 - words[i - 1]!.x1 : Infinity));
   const phrases = whites.filter((white) => isWide(white, row.size)).length;
   const space = Math.min(row.size * 0.33, ...whites.filter((white) => white > row.size * 0.15)) * 1.3;
