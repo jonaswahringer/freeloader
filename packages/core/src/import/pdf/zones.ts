@@ -1,7 +1,8 @@
 import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Cell, Column, Metrics, Row } from "./layout.ts";
+import type { Cell } from "./cells.ts";
+import type { Column, Metrics, Row } from "./layout.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =

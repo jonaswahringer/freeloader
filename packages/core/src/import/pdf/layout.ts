@@ -1,17 +1,10 @@
+import { entryOf, splitCell, toCells, type Cell, type Entry } from "./cells.ts";
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
 import { joinOverprints } from "./glyphs.ts";
+import { joinOffcuts } from "./offcuts.ts";
 import { findGutter, splitPage, type Region } from "./regions.ts";
 import { mostCommon } from "./statistics.ts";
-import { pieceText, piecesOf, type Piece } from "./text.ts";
-
-/** A piece of a row: a table cell, a list marker, or the whole line. */
-export interface Cell {
-  box: Box;
-  pieces: Piece[];
-  text: string;
-  runs: readonly PdfRun[];
-}
 
 /** Everything printed on one baseline of one column. */
 export interface Row {
@@ -101,7 +94,7 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
     if (fits) group.push(entry);
     else groups.push([entry]);
   }
-  return groups.map((group) => {
+  return joinOffcuts(groups).map((group) => {
     const row = rowOf(group.sort((a, b) => a.cell.box.x0 - b.cell.box.x0), page, column);
     for (const cap of caps) {
       if (row.x0 < cap.box.x1 - 1 || row.top >= cap.box.y1 - row.size || row.top < cap.box.y0 - row.size) continue;
@@ -171,60 +164,6 @@ function splitDropCaps(source: readonly PdfLine[]): { lines: PdfLine[]; caps: Dr
     return !isCap;
   });
   return { lines, caps };
-}
-
-interface Entry { cell: Cell; main: { size: number; baseline: number }; runs: readonly PdfRun[] }
-
-/** Usually one cell; two where the pen jumped back, which separates touching table cells. */
-function toCells(line: PdfLine): Entry[] {
-  const groups: PdfRun[][] = [];
-  for (const run of line.runs) {
-    const group = groups[groups.length - 1];
-    const last = group?.[group.length - 1];
-    if (last && run.x0 > last.x1 - Math.max(run.size, last.size) / 4) group!.push(run);
-    else groups.push([run]);
-  }
-  return groups.filter((g) => g.some((r) => r.text.trim())).map((runs) => entryOf(runs, line.box));
-}
-
-function entryOf(runs: readonly PdfRun[], box: Pick<Box, "y0" | "y1">): Entry {
-  const size = mainSize(runs);
-  const baseline = mostCommon(runs.filter((r) => r.size === size), (r) => r.baseline, (r) => r.text.length)!;
-  const pieces = piecesOf(runs, { size, baseline });
-  // Trailing spaces have a width but nothing is printed there.
-  const last = runs[runs.length - 1]!;
-  const printed = last.text.trimEnd().length;
-  const x1 = printed < last.text.length ? last.starts[printed]! : last.x1;
-  return { cell: { box: { x0: runs[0]!.x0, x1, y0: box.y0, y1: box.y1 }, pieces, text: pieceText(pieces), runs }, main: { size, baseline }, runs };
-}
-
-/**
- * The size of the text proper. Code in a line is often set smaller and long
- * indexes can outnumber the letters they hang from, so neither decides it.
- */
-function mainSize(runs: readonly PdfRun[]): number {
-  const letters = (list: readonly PdfRun[]) => list.reduce((n, r) => n + r.text.replace(/\s/g, "").length, 0);
-  const prose = runs.filter((r) => !r.mono);
-  const from = letters(prose) > 0 ? prose : runs;
-  const sizes = [...new Set(from.map((r) => r.size))].sort((a, b) => b - a);
-  return sizes.find((s) => letters(from.filter((r) => r.size === s)) >= letters(from) * 0.25) ?? sizes[0]!;
-}
-
-/** Cuts a cell in two at a position between two characters, where table columns touch. */
-export function splitCell(cell: Cell, x: number): [Cell, Cell] | undefined {
-  const [left, right]: [PdfRun[], PdfRun[]] = [[], []];
-  for (const run of cell.runs) {
-    const at = run.starts.findIndex((s) => s > x - 1.5);
-    if (at < 0) left.push(run);
-    else if (at === 0) right.push(run);
-    else {
-      left.push({ ...run, text: run.text.slice(0, at), starts: run.starts.slice(0, at), x1: run.starts[at]! });
-      right.push({ ...run, text: run.text.slice(at), starts: run.starts.slice(at), x0: run.starts[at]! });
-    }
-  }
-  const starts = right[0]?.x0;
-  if (left.length === 0 || starts === undefined || Math.abs(starts - x) > 1.5) return undefined;
-  return [entryOf(left, cell.box).cell, entryOf(right, cell.box).cell];
 }
 
 /** Text edges per column, apart for left and right pages, whose margins may differ. */

@@ -1,5 +1,6 @@
 import type { TextLine } from "./elements.ts";
-import { splitCell, type Cell, type Row } from "./layout.ts";
+import { splitCell, type Cell } from "./cells.ts";
+import type { Row } from "./layout.ts";
 
 /** A table as the book keeps it: rows of cells, each with its printed lines. */
 export interface Grid {
