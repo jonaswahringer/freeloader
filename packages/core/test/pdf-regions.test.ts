@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PdfLine } from "../src/index.ts";
+import type { PdfGraphic, PdfLine } from "../src/index.ts";
 import { findGutter, findGutters, splitPage } from "../src/import/pdf/regions.ts";
 import { line } from "./helpers.ts";
 
@@ -10,9 +10,9 @@ const width = 500;
 const columns = (from: number, count: number): PdfLine[] =>
   Array.from({ length: count }, (_, i) => [line(TEXT, from + i * 12, { x: 30 }), line(TEXT, from + i * 12, { x: 265 })]).flat();
 
-function read(lines: PdfLine[]): string[] {
+function read(lines: PdfLine[], graphics: PdfGraphic[] = []): string[] {
   const gutter = findGutter([{ width, lines: [...lines, ...columns(0, 30)] }], 10)!;
-  return splitPage(lines, [], gutter).map((r) => `${r.side} ${r.lines.length}`);
+  return splitPage(lines, graphics, gutter).map((r) => `${r.side} ${r.lines.length}`);
 }
 
 test("regions: a title goes across, and the columns follow below it", () => {
@@ -48,4 +48,17 @@ test("regions: references in small type stand in columns above a text that goes 
   const small = columns(50, 8).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) }));
   const across = Array.from({ length: 4 }, (_, i) => line(TEXT + TEXT, 200 + i * 12, { x: 40 }));
   assert.deepEqual(read([...small, ...across]), ["left 8", "right 8", "full 4"]);
+});
+
+test("regions: the box of a curve that reaches into the other column parts no columns, and a drawing in colour does", () => {
+  const caption = (x: number) => line("Figure 1: in one column.", 200, { x, size: 8 });
+  const lines = [line("axis", 100, { x: 100, size: 8 }), caption(30), caption(265), ...columns(230, 10)];
+  const box = { x0: 60, y0: 20, x1: 440, y1: 190 };
+  assert.deepEqual(read(lines, [{ kind: "stroke", box }]), ["left 12", "right 11"]);
+  assert.deepEqual(read(lines, [{ kind: "fill", box }]), ["full 1", "left 11", "right 11"]);
+});
+
+test("regions: a caption from the edge of the page to the middle of the right column goes across", () => {
+  const caption = line("Figure 1: a caption that ends in the second one.", 200, { x: 30, size: 11.5 });
+  assert.deepEqual(read([caption, ...columns(230, 10)]), ["full 1", "left 10", "right 10"]);
 });

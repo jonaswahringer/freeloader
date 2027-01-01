@@ -149,7 +149,8 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   const width = gutter.right - gutter.left;
   const crosses = (box: Box) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize
     && (box.x1 - box.x0 > width * 0.7 || Math.abs((box.x0 + box.x1) / 2 - (x0 + x1) / 2) < width * 0.1);
-  const isWide = lines.map((l) => crosses(l.box));
+  // A line of text that begins at the edge of the page needs to go no further than into the next column.
+  const isWide = lines.map(({ box }) => crosses(box) || (Math.abs(box.x0 - gutter.left) < 2 && box.x1 > x1 + bodySize * 3));
   const isText = (l: PdfLine) => Math.abs(l.runs[0]!.size - bodySize) < 0.3 && l.box.x1 - l.box.x0 > (x0 - gutter.left) * 0.75;
   const prose = lines.filter((l, i) => !isWide[i] && (isText(l) || isInBlock(l, lines, gutter)));
   const proseIn = ({ y0, y1 }: Span) => prose.filter((l) => middle(l) > y0 && middle(l) < y1);
@@ -158,10 +159,11 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   const hasColumns = (span: Span) => proseIn(span).length > 1;
 
   const across: Span[] = lines.filter((l, i) => isWide[i] && isClear(l.box)).map((l) => ({ y0: l.box.y0, y1: l.box.y1 }));
-  const shapes = graphics.filter((g) => crosses(g.box)).map((g) => g.box);
-  across.push(...shapes.filter((box) => box.y1 - box.y0 > 4 && isClear(box)));
+  const shapes = graphics.filter((g) => crosses(g.box));
+  // The box of a stroke with corners can be far larger than what is printed, see `fitStroke`.
+  across.push(...shapes.filter(({ kind, box }) => kind !== "stroke" && box.y1 - box.y0 > 4 && isClear(box)).map((g) => g.box));
   // A table goes from the first to the last of its ruled lines.
-  const rules = shapes.filter((box) => box.y1 - box.y0 <= 4).sort((a, b) => a.y0 - b.y0);
+  const rules = shapes.map((g) => g.box).filter((box) => box.y1 - box.y0 <= 4).sort((a, b) => a.y0 - b.y0);
   rules.forEach((rule, i) => {
     const next = rules.slice(i + 1).find((r) => Math.abs(r.x0 - rule.x0) < 3 && Math.abs(r.x1 - rule.x1) < 3);
     const between = next && { y0: rule.y0, y1: next.y1 };

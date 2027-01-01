@@ -5,6 +5,7 @@ import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
 import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
 import { findCounted, findPrograms } from "./programs.ts";
+import { fitStroke } from "./strokes.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -179,7 +180,7 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
  * isn't a drawing, whatever its caption calls it.
  */
 function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
-const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2;
+  const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2;
   // Text beside a figure is narrow, and the last line of a paragraph is short.
   const isLong = (r: Row) => isBody(r) && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
   const isEnd = (r: Row, above: Row | undefined) => above !== undefined && isLong(above) && isBody(r) && countWords(r) > 0 && Math.abs(r.x0 - left) < 1 && r.baseline - above.baseline < leading * bodySize * 1.2;
@@ -190,9 +191,11 @@ const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
     if (!apart || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
-    const shapes = shapesAbove(graphics, floor, caption.top, bodySize);
+    const shapes = shapesAbove(graphics, { x0: left, x1: right, y0: floor, y1: caption.top }, bodySize);
     if (shapes.length === 0) return;
-    const top = Math.min(...shapes.map((g) => g.box.y0));
+    // How far a stroke that was made to fit goes up is a guess.
+    const exact = shapes.filter((g) => graphics.includes(g));
+    const top = Math.min(...(exact.length > 0 ? exact : shapes).map((g) => g.box.y0));
     let first = i;
     while (first > 0 && rows[first - 1]!.baseline > floor && rows[first - 1]!.baseline - rows[first - 1]!.size * 0.3 > top - bodySize * 0.5) first--;
     const isText = isFrame(shapes.filter((g) => g.box.x1 > left && g.box.x0 < right)) && readsAsText(rows.slice(first, i));
@@ -207,10 +210,10 @@ const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 
 }
 
 /** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
-function shapesAbove(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): PdfGraphic[] {
-  const above = graphics.filter(({ box }) => box.y0 > floor && box.y1 < caption + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
+function shapesAbove(graphics: readonly PdfGraphic[], place: Box, bodySize: number): PdfGraphic[] {
+  const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
   const shapes: PdfGraphic[] = [];
-  let top = caption - bodySize * 3;
+  let top = place.y1 - bodySize * 3;
   for (const shape of above) if (shape.box.y1 > top - bodySize) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
   return shapes;
 }

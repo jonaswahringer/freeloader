@@ -92,6 +92,14 @@ test("a figure is what is drawn above its caption: with its labels, without the 
   assert.ok(!blocks.some((b) => blockText(b).includes("axis")));
 });
 
+test("the labels of a chart are part of it, also where the box of its curve is larger than the space for it", async () => {
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("axis", 150, 130), text("(a) All schemes of both kinds.", 120, 185, { size: 8 }), text("Figure 1: A curve.", 100, 210, { size: 8 }), prose(250), prose(262)],
+    shapes: [{ svg: '<path fill="none" stroke="#ff0000" d="M120 100C150 180 200 180 280 110"/>', graphic: { kind: "stroke", box: { x0: 20, y0: 40, x1: 380, y1: 240 } } }],
+  }]);
+  assert.ok(!blocks.some((b) => /axis|schemes/.test(blockText(b))), blocks.map(blockText).join(" | "));
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;
