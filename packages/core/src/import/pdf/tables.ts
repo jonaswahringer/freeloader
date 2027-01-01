@@ -1,3 +1,4 @@
+import { opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { splitRow, type Row } from "./layout.ts";
 import { readGrid, type Divider, type Grid } from "./table-grid.ts";
@@ -220,7 +221,7 @@ const isBeside = (a: Row, b: Row) => Math.abs(a.baseline - b.baseline) < Math.ma
 
 /**
  * Two tables can have lines of the same width, and so can the line under a running head:
- * running text between two lines is not in a table, and neither is what stands far from them.
+ * running text or a caption between two lines is not in a table, and neither is what stands far from them.
  */
 function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly Box[]): Row[][][] {
   const parts: Row[][][] = [[]];
@@ -233,7 +234,7 @@ function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly
   bands.forEach((band, i) => {
     // Two lines with only a little white between them part the halves of one table.
     if (band.length === 0 && rules[i + 1]!.y0 - rules[i]!.y1 < (rows[0]?.size ?? 0) * 1.5) return;
-    const isPart = band.length > 0 && band.filter(isText).length < 2
+    const isPart = band.length > 0 && band.filter(isText).length < 2 && !band.some((row) => opensTableCaption(row.text))
       && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1))
       && rules[i + 1]!.y0 - band[band.length - 1]!.baseline < band[0]!.size * 2;
     if (isPart) parts[parts.length - 1]!.push(band);

@@ -314,3 +314,10 @@ test("tables: small print right below one belongs to it, and text in the usual s
   assert.match((await kinds(8))[1]!, /^caption: Notes: .* none of them is exact\.$/);
   assert.match((await kinds(10))[1]!, /^paragraph: Notes/);
 });
+
+test("tables: the caption between two tables as wide as each other belongs to the second", async () => {
+  const table = (y: number, names: [string, string]) => [...row(y, ["Name", 70], [names[0], 180], [names[1], 260]), ...row(y + 15, ["alpha", 70], ["1.5", 180], ["2.5", 260]), ...row(y + 28, ["beta", 70], ["3.5", 180], ["4.5", 260])];
+  const lines = [...table(50, ["First", "Second"]), line("Table 2: What the others have seen", 101), ...table(125, ["Third", "Fourth"])];
+  const blocks = await read(lines, [rule(38), rule(54), rule(82), rule(113), rule(129), rule(157)]);
+  assert.deepEqual(blocks.slice(0, 3).map((b) => [b.kind, b.items.length]), [["table", 3], ["caption", 1], ["table", 3]]);
+});
