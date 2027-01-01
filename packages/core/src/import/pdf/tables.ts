@@ -1,10 +1,12 @@
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Row } from "./layout.ts";
+import { splitRow, type Row } from "./layout.ts";
 import { readGrid, type Divider, type Grid } from "./table-grid.ts";
 
 export interface Table extends Grid {
   /** Everything printed in it, from the top. */
   printed: readonly Row[];
+  /** Tables that stand to the right of it, in the same rows. */
+  beside?: readonly Grid[];
 }
 
 interface Rule { x0: number; x1: number; y0: number; y1: number }
@@ -22,6 +24,48 @@ interface Part {
 /** The tables of a column, found by the ruled lines above, in and below them. `isFree` says which rows may be in one. */
 export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, isFree: (row: Row) => boolean): Table[] {
   const shapes = graphics.filter((g) => g.kind !== "image").map((g) => g.box);
+  const beside = sideBySide(alignedRules(rulesOf(shapes, width), width)).flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width) ?? []);
+  const taken = new Set(beside.flatMap((table) => table.printed));
+  return [...beside, ...stackedTables(rows, shapes, width, (row) => isFree(row) && !taken.has(row))];
+}
+
+/** Groups of lines that stand next to each other, from the left, with no line across them. */
+function sideBySide(groups: readonly Rule[][]): Rule[][][] {
+  const reach = (group: readonly Rule[]) => ({ x0: group[0]!.x0, x1: group[0]!.x1, y0: group[0]!.y0, y1: group[group.length - 1]!.y1 });
+  const sets: Rule[][][] = [];
+  for (const group of [...groups].sort((a, b) => a[0]!.x0 - b[0]!.x0)) {
+    const own = reach(group);
+    const isNext = (other: readonly Rule[]) => {
+      const { x1, y0, y1 } = reach(other);
+      return x1 < own.x0 && Math.min(y1, own.y1) - Math.max(y0, own.y0) > Math.max(y1 - y0, own.y1 - own.y0) * 0.5;
+    };
+    const set = sets.find((others) => isNext(others[others.length - 1]!));
+    if (set) set.push(group);
+    else sets.push([group]);
+  }
+  return sets.filter((set) => set.length > 1 && !groups.some((group) => !set.includes(group) && set.every((side) => {
+    const [all, one] = [reach(group), reach(side)];
+    return all.x0 < one.x0 + 3 && all.x1 > one.x1 - 3 && all.y0 < one.y1 && all.y1 > one.y0;
+  })));
+}
+
+/** The tables between lines that stand next to each other, as the one at the left with the others beside it. */
+function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: readonly Box[], width: number): Table | undefined {
+  const [top, bottom] = [Math.min(...sides.map((s) => s[0]!.y0)), Math.max(...sides.map((s) => s[s.length - 1]!.y1))];
+  const printed = rows.filter((row) => row.baseline > top && row.baseline < bottom);
+  let rest: readonly Row[] = printed;
+  const tables = sides.map(([line], i): Table | undefined => {
+    const end = sides[i + 1] ? (line!.x1 + sides[i + 1]![0]!.x0) / 2 : Infinity;
+    const parts = rest.map((row) => splitRow(row, end) ?? (row.x0 < end ? [row, undefined] : [undefined, row]));
+    rest = parts.flatMap(([, right]) => right ?? []);
+    return stackedTables(parts.flatMap(([left]) => left ?? []), shapes.filter((b) => b.x0 > line!.x0 - 4 && b.x1 < line!.x1 + 4), width, () => true)[0];
+  });
+  const [first, ...others] = tables.flatMap((table) => table ?? []);
+  return first && others.length === sides.length - 1 ? { ...first, printed, beside: others } : undefined;
+}
+
+/** Tables below each other. */
+function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: number, isFree: (row: Row) => boolean): Table[] {
   const rules = rulesOf(shapes, width);
   const framed = alignedRules(rules, width).flatMap((group) => {
     const bands = group.slice(1).map((rule, n) => rows.filter((row) => isFree(row) && row.baseline > group[n]!.y0 && row.baseline < rule.y1));

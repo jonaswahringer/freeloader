@@ -87,7 +87,8 @@ class Reader {
         const { table } = zone;
         const rows = this.#take((_, z) => z.type === "table" && z.table === table);
         // Something else can stand between two of its rows, but it is one table.
-        if (rows[0] === table.printed[0]) this.#push("table", rows, table.rows.map((cells) => ({ lines: [], cells })), { headerRows: table.headerRows });
+        if (rows[0] !== table.printed[0]) break;
+        for (const grid of [table, ...(table.beside ?? [])]) this.#push("table", rows, grid.rows.map((cells) => ({ lines: [], cells })), { headerRows: grid.headerRows });
         return;
       }
       case "contents": return this.#contents();

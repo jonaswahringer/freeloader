@@ -56,6 +56,9 @@ export interface Layout {
   columns: Column[];
 }
 
+/** The colour of the whole page, which says nothing about what stands on it. */
+const isPaper = ({ kind, box }: PdfGraphic, { width, height }: PdfPage) => kind === "fill" && box.x1 - box.x0 > width * 0.95 && box.y1 - box.y0 > height * 0.95;
+
 /** Turns pages into columns of rows, in reading order and without running heads. */
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
@@ -66,7 +69,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   const columns: Column[] = [];
   pages.forEach((page, p) => {
     const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
-    const graphics = page.graphics.map(asLine);
+    const graphics = page.graphics.filter((g) => !isPaper(g, page)).map(asLine);
     const gutter = gutters[p];
     const regions = gutter ? splitPage(content[p]!, graphics, gutter) : [{ side: "full" as const, top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }];
     regions.forEach(({ lines, ...region }, index) => {

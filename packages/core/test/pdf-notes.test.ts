@@ -54,3 +54,9 @@ test("a sentence goes on past the words of a figure with a caption, and not past
   assert.ok(!isJoined(await top(line("2. Methods", 100, { size: 16, bold: true }))));
   assert.ok(!isJoined(await top(line("Another text that has its own end.", 100))));
 });
+
+test("the colour of the whole page is no panel, and a large running head a little lower than usual is no heading", async () => {
+  const page = (n: number) => ({ lines: [line("The stars above us", 85, { size: 12, x: 200, italic: true }), ...USUAL.map((l) => line(`${n}${l.runs[0]!.text.slice(1)}`, l.runs[0]!.baseline + 20))], graphics: [{ kind: "fill" as const, box: { x0: 0, x1: PAGE.width, y0: 0, y1: PAGE.height } }] });
+  const texts = await read(page(1), page(2), page(3));
+  assert.deepEqual(texts.filter((t) => !t.startsWith("paragraph") || t.includes("stars")), []);
+});

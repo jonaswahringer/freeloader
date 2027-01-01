@@ -196,3 +196,12 @@ test("tables: two lines with a little white between them part no table, and an a
   const program = [...row(100, ["Algorithm", 70]), ...row(118, ["Input:", 70], ["numbers", 130]), ...row(131, ["Output:", 70], ["a sum", 130]), ...row(144, ["1:", 70], ["add them", 130])];
   assert.deepEqual(await tablesIn(program, [rule(88), rule(105), rule(150)]), []);
 });
+
+test("tables: two tables next to each other are two, and lines under groups of columns part none", async () => {
+  const half = (x: number, name: string) => [[name, "Error"], ["small", "1.5"], ["large", "2.5"]].flatMap(([a, b], i) => row(100 + i * 16, [a!, x], [b!, x + 80]));
+  const lines = [...half(65, "Steps"), ...half(210, "Width")];
+  const ends: [number, number][] = [[60, 190], [205, 335]];
+  const sides = ends.flatMap(([x0, x1]) => [88, 104, 138].map((y) => rule(y, "stroke", x0, x1)));
+  assert.deepEqual(await tablesIn(lines, sides), [["Steps|Error", "small|1.5", "large|2.5"], ["Width|Error", "small|1.5", "large|2.5"]]);
+  assert.equal((await tablesIn(lines, [rule(86), ...sides, rule(140)])).length, 1);
+});

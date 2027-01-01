@@ -3,7 +3,9 @@ import { mostCommon } from "./statistics.ts";
 
 /** Running heads and page numbers: what is printed on a page but isn't part of the text. */
 export function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
-  return pages.length < 3 ? new Set() : new Set([...repeatedLines(pages), ...numberedLines(pages)]);
+  if (pages.length < 3) return new Set();
+  const bodySize = mostCommon(pages.flatMap((p) => p.lines).flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
+  return new Set([...repeatedLines(pages, bodySize), ...numberedLines(pages, bodySize)]);
 }
 
 const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim();
@@ -14,15 +16,21 @@ const baselineOf = (line: PdfLine) => line.runs[0]!.baseline;
  * pages, with text that repeats there once numbers are ignored. Text that repeats
  * anywhere else is content (P-01).
  */
-function repeatedLines(pages: readonly PdfPage[]): PdfLine[] {
+function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
   const slots = new Map<string, { page: number; line: PdfLine; key: string }[]>();
   pages.forEach((page, p) => {
+    const baselines = page.lines.map(baselineOf);
+    const [first, last] = [Math.min(...baselines), Math.max(...baselines)];
     for (const line of page.lines) {
       const y = baselineOf(line);
-      const key = textOf(line).replace(/\d+/g, "#").replace(/^[ivxlc]+$/i, "#");
-      // A bare page number is sometimes set close to the text.
-      const margin = page.height * (key === "#" ? 0.16 : 0.1);
-      if (y > margin && y < page.height - margin) continue;
+      const words = textOf(line).replace(/\d+/g, "#").replace(/^[ivxlc]+$/i, "#");
+      const isWithin = (margin: number) => y <= page.height * margin || y >= page.height * (1 - margin);
+      // A bare page number is sometimes set close to the text, and so is a running head with nothing above it.
+      const isHead = (y === first || y === last) && !isWithin(0.1);
+      if (!isWithin(words === "#" || isHead ? 0.16 : 0.1)) continue;
+      // A title or a note can stand there as well, and only its number changes.
+      const isExact = isHead && words !== "#" && (y === last || line.runs[0]!.size > bodySize + 0.5);
+      const key = isExact ? textOf(line) : words;
       const slot = `${y < page.height / 2 ? "top" : "bottom"}${Math.round(y / 2)}`;
       slots.set(slot, [...(slots.get(slot) ?? []), { page: p, line, key }]);
     }
@@ -57,8 +65,7 @@ interface Numbered {
  * Footnotes and headings can count along with the pages too. So a page has one
  * page number, and a number that opens a line of words needs more to be it.
  */
-function numberedLines(pages: readonly PdfPage[]): PdfLine[] {
-  const bodySize = mostCommon(pages.flatMap((p) => p.lines).flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
+function numberedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
   const series = new Map<string, Numbered[]>();
   for (const found of pages.flatMap((page, p) => numberedEdges(page, p, bodySize))) series.set(found.series, [...(series.get(found.series) ?? []), found]);
   // Books start over after the front matter, or leave plates out, so there can be several series.
