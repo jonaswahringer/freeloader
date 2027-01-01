@@ -1,8 +1,8 @@
 import type { Book } from "@freeloader/core";
-import { flowOf, headingsOf, tablesOf } from "./book-flow.ts";
+import { flowOf, tablesOf } from "./book-flow.ts";
 import { scoreHeadings } from "./headings.ts";
 import type { Key } from "./key.ts";
-import { scoreOrder } from "./order.ts";
+import { locateAll, scoreOrder } from "./order.ts";
 import { valueOf, type Share } from "./share.ts";
 import { scoreTables } from "./tables.ts";
 
@@ -10,9 +10,11 @@ export const PARTS = ["headings", "order", "tables"] as const;
 export type Scores = Record<(typeof PARTS)[number], Share>;
 
 export function scoreBook(key: Key, book: Book): Scores {
+  const flow = flowOf(book);
+  const places = locateAll(key.units, flow.letters);
   return {
-    headings: scoreHeadings(key.headings, key.neutral, headingsOf(book)),
-    order: scoreOrder(key.units, flowOf(book)),
+    headings: scoreHeadings(key.headings, key.neutral, flow.headings, places),
+    order: scoreOrder(key.units, flow, places),
     tables: scoreTables(key.tables, tablesOf(book)),
   };
 }

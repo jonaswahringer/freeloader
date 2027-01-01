@@ -5,7 +5,12 @@
  */
 export type Words = (string | number)[];
 
-export interface KeyHeading { level: number; title: Words }
+export interface KeyHeading {
+  level: number;
+  title: Words;
+  /** The unit it stands before, as an index into the units. */
+  before: number;
+}
 
 export interface KeyUnit {
   /** A stretch of running text between two breaks: a paragraph, an entry of a list, or the text between two displayed formulas. */
@@ -27,7 +32,7 @@ export interface KeyCell {
   rows?: number;
   /** Partly a formula: its signs can come out in another order. */
   math?: true;
-  /** Holds something the key can't read, so it says nothing. */
+  /** Holds something the key can't read, so any text in its place will do. */
   unknown?: true;
 }
 

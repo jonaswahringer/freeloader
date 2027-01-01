@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BookFlow } from "../src/structure/book-flow.ts";
 import { scoreHeadings } from "../src/structure/headings.ts";
 import { lettersOf } from "../src/structure/letters.ts";
 import { papersIn } from "../src/structure/macros.ts";
-import { scoreOrder } from "../src/structure/order.ts";
+import { locateAll, scoreOrder } from "../src/structure/order.ts";
 import { readTex } from "../src/structure/read-tex.ts";
 import { valueOf } from "../src/structure/share.ts";
 import { scoreTables } from "../src/structure/tables.ts";
@@ -66,13 +65,16 @@ test("a LaTeX source gives headings, running text and tables", () => {
   ] }]);
 });
 
-const flow = (...blocks: string[]): BookFlow => {
+const flow = (...blocks: string[]) => {
   const breaks: number[] = [];
   let letters = "";
   for (const block of blocks) { breaks.push(letters.length); letters += lettersOf(block); }
   return { letters, breaks };
 };
-const order = (...blocks: string[]) => valueOf(scoreOrder(key.units, flow(...blocks)));
+const order = (...blocks: string[]) => {
+  const book = flow(...blocks);
+  return valueOf(scoreOrder(key.units, book, locateAll(key.units, book.letters)));
+};
 
 test("text in the right order is right, whatever stands for the formulas", () => {
   const printed = said.map((t) => t.replace("·", "[1, 2]").replace("· E", "Theorem 1. E"));
@@ -87,11 +89,15 @@ test("text in the right order is right, whatever stands for the formulas", () =>
 });
 
 test("headings need the right text and level, and made up ones cost", () => {
-  const score = (...titles: [number, string][]) => valueOf(scoreHeadings(key.headings, key.neutral, titles.map(([level, text]) => ({ level, text }))));
+  const score = (...titles: [number, string][]) => valueOf(scoreHeadings(key.headings, key.neutral, titles.map(([level, text]) => ({ level, text, at: 0 })), []));
   assert.equal(score([1, "On made up papers"], [1, "Abstract"], [1, "1 The First Section"], [2, "1.1. Lists, déviations"], [1, "References"]), 1);
   assert.equal(score([1, "1 The first section"], [1, "1.1 Lists, déviations"]), 0.5);
   assert.equal(score([1, "1 The first section"], [1, "Nobody Inparticular"], [2, "1.1 Lists, déviations"]), 2 / 3);
   assert.equal(score([1, "1 The first section of two"], [2, "1.1 Lists, déviations"]), 1 / 3);
+  const book = flow(...said);
+  const standing = (...at: number[]) => valueOf(scoreHeadings(key.headings, [], key.headings.map((h, i) => ({ level: h.level, text: h.title.join(""), at: book.breaks[at[i]!]! })), locateAll(key.units, book.letters)));
+  assert.equal(standing(1, 4), 1);
+  assert.equal(standing(1, 1), 0.5, "before the text it should follow");
 });
 
 test("a table is worth the share of its cells that stand in their place", () => {
@@ -104,4 +110,11 @@ test("a table is worth the share of its cells that stand in their place", () => 
   assert.ok(score([right[0]!, ["Ant −1.5", "20"], right[2]!]) < 0.8);
   assert.ok(score([right[0]!, ["Ant", "1.5", "20"], right[2]!]) < 1, "a sign is lost");
   assert.ok(score([...right, ["Cat", "4", "50"]]) < 0.8, "padded");
+});
+
+test("columns that are printed as one are one, and a cell the key can't read must still be there", () => {
+  const [table] = readTex("t", papersIn(new Map([["t.tex", String.raw`\begin{document}\begin{tabular}{lr@{.}l} A & -0&67 \\ B & \multicolumn{2}{c}{\mystery{x}} \\ C & 12&5 \end{tabular}\end{document}`]]))[0]!).tables;
+  assert.deepEqual(table!.rows[0], [{ column: 0, text: "A" }, { column: 1, text: "-0.67" }]);
+  assert.equal(valueOf(scoreTables([table!], [[["A", "-0.67"], ["B", "?"], ["C", "12.5"]]])), 1);
+  assert.equal(valueOf(scoreTables([table!], [[["A", "-0.67"], ["B", ""], ["C", "12.5"]]])), 5 / 6);
 });

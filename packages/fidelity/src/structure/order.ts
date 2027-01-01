@@ -3,7 +3,7 @@ import type { KeyUnit } from "./key.ts";
 import { chunksOf, roomAtEnd, type Chunk } from "./letters.ts";
 import type { Share } from "./share.ts";
 
-interface Place {
+export interface Place {
   from: number;
   to: number;
   /** Where the unit may already begin or still go on, as its first or last words are not known. */
@@ -17,18 +17,18 @@ const SLACK = 8;
 /**
  * Neighbours in the source that are neighbours in the book. Both must be there in
  * one piece, with nothing foreign between them, and parted by a new paragraph
- * where the source has one. A paragraph cut in two counts as one made up.
+ * where the source has one. A paragraph cut in two counts as one made up, and one cut
+ * more often as two: as much as if it were missing, so that hiding it never pays.
  */
-export function scoreOrder(units: readonly KeyUnit[], flow: BookFlow): Share {
+export function scoreOrder(units: readonly KeyUnit[], flow: Pick<BookFlow, "letters" | "breaks">, places: readonly (Place | undefined)[]): Share {
   const share: Share = { expected: 0, right: 0, madeUp: 0, faults: [] };
-  const places = locateAll(units, flow.letters);
   const starts = Int32Array.from(flow.breaks);
   const breaksIn = (from: number, to: number) => starts.filter((b) => b >= from && b <= to).length;
   units.forEach((unit, i) => {
     const place = places[i];
     if (place) {
       const cuts = breaksIn(place.from + 1, place.to - 1);
-      share.madeUp += cuts;
+      share.madeUp += Math.min(cuts, 2);
       if (cuts > 0) share.faults.push(`cut in ${cuts + 1}: ${short(unit)}`);
     }
     const next = units[i + 1];
@@ -57,7 +57,7 @@ const short = (unit: KeyUnit) => {
 };
 
 /** The same words can stand in several places. What was found just before says which one is meant. */
-function locateAll(units: readonly KeyUnit[], letters: string): (Place | undefined)[] {
+export function locateAll(units: readonly KeyUnit[], letters: string): (Place | undefined)[] {
   let before = 0;
   return units.map((unit) => {
     const places = locate(unit, letters);
@@ -119,7 +119,7 @@ function occurrences(letters: string, wanted: string): number[] {
 }
 
 /** Blocks that say once more what was found elsewhere. A title in the references shares a few words at most. */
-function repeated(flow: BookFlow, places: readonly (Place | undefined)[]): number {
+function repeated(flow: Pick<BookFlow, "letters" | "breaks">, places: readonly (Place | undefined)[]): number {
   const SHORTEST_BLOCK = 20, PIECE = 10;
   const found = places.filter((p) => p !== undefined);
   const said = found.map((p) => flow.letters.slice(p.from, p.to)).join("|");

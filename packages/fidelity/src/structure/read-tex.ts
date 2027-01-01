@@ -34,6 +34,8 @@ class Reader {
   /** Whether the text so far may not stand where the source has it, as with names under a title. */
   #isFront = true;
   #inAbstract = false;
+  /** References that are typed by hand under a heading. */
+  #inReferences = false;
   #isOver = false;
   /** What to do where each open environment ends. */
   readonly #open: { name: string; end: () => void }[] = [];
@@ -83,7 +85,8 @@ class Reader {
     if (this.#isFront && !this.#inAbstract && letters >= 10 && this.#key.neutral.length < 2) this.#key.neutral.push(trimmed(words));
     const isCaption = typeof words[0] === "string" && /^\s*(?:figure|fig\.|table)\s*\d+\s*[.:–-]/i.test(words[0]);
     if (isCaption) return;
-    if (isText) units.push({ words: trimmed(words), after: kind, between });
+    if (this.#inReferences) kind = "cut";
+    if (isText && !this.#inReferences) units.push({ words: trimmed(words), after: kind, between });
     else if (last) {
       last.between += letters + gaps + between;
       if (this.#isFront && letters > 0) last.after = "cut";
@@ -151,7 +154,8 @@ class Reader {
       case "\\": this.#in.optional(); return this.#break("soft");
       case "newline": return this.#break("soft");
       case "item": this.#break("hard"); if (this.#in.optional()) this.#add(UNKNOWN); return;
-      case "title": this.#in.optional(); this.#key.neutral.push(this.#inline(this.#in.argument())); return;
+      case "bibitem": this.#break("cut"); this.#in.optional(); this.#in.argument(); this.#inReferences = true; return;
+      case "title": case "icmltitle": case "aistatstitle": case "nipstitle": case "twocolumntitle": this.#in.optional(); this.#key.neutral.push(this.#inline(this.#in.argument())); return;
       case "abstract": if (this.#in.hasGroup()) { this.#abstract(true); this.#in.push([{ type: "command", name: "endabstract" }]); this.#in.push(this.#in.argument()); } return;
       case "endabstract": return this.#abstract(false);
       case "paragraph": case "subparagraph": {
@@ -196,7 +200,8 @@ class Reader {
     this.#isFront = false;
     if (lettersIn(title) === 0) return;
     this.#levels.push(name);
-    this.#key.headings.push({ level: 0, title });
+    this.#key.headings.push({ level: 0, title, before: this.#key.units.length });
+    this.#inReferences = /^(?:references|bibliography|literature|r[eé]f[eé]rences|bibliographie|literatur)\b/i.test(title.join("").trim());
   }
 
   /** The text of an argument, without touching the unit that is open. */
@@ -275,9 +280,9 @@ class Reader {
     while (this.#in.optional());
     if (/^(tabular\*|tabularx|tabulary|xltabular)/.test(name)) this.#in.argument();
     while (this.#in.optional());
-    this.#in.argument();
+    const joints = jointsIn(this.#in.argument());
     const body = this.#body(name);
-    const table = readRows(body, (tokens) => this.#cell(tokens));
+    const table = readRows(body, (tokens) => this.#cell(tokens), joints);
     if (table) this.#key.tables.push(table);
   }
 
@@ -327,7 +332,7 @@ const RULES = new Set(["hline", "toprule", "midrule", "bottomrule", "cline", "cm
 type ReadCell = (tokens: readonly Token[]) => { text: string; math: boolean; unknown: boolean };
 
 /** Cuts the body of a table into rows and cells. Undefined when it is no table, but a way to set things side by side. */
-function readRows(source: readonly Token[], read: ReadCell): KeyTable | undefined {
+function readRows(source: readonly Token[], read: ReadCell, joints: readonly Joint[]): KeyTable | undefined {
   let body = source;
   if (body.some((t) => t.type === "command" && ["includegraphics", "epsfig", "psfig", "epsfbox", "tikzpicture", "epsffile", "plotone", "subfigure"].includes(t.name))) return undefined;
   const rows: KeyCell[][] = [[]];
@@ -372,9 +377,53 @@ function readRows(source: readonly Token[], read: ReadCell): KeyTable | undefine
     }
   }
   closeCell();
-  const full = rows.filter((r) => r.length > 0);
+  const full = rows.map((r) => joinCells(r, joints, read)).filter((r) => r.length > 0);
   const columns = Math.max(0, ...full.flatMap((r) => r.map((c) => c.column + (c.columns ?? 1))));
   return full.length >= 2 && columns >= 2 && full.filter((r) => r.length > 1).length >= 2 ? { rows: full } : undefined;
+}
+
+/** Two columns that are printed as one, such as figures lined up at their point with `r@{.}l`. */
+interface Joint { column: number; between: Token[] }
+
+function jointsIn(spec: readonly Token[]): Joint[] {
+  const stream = new TokenStream(spec);
+  const out: Joint[] = [];
+  let column = -1;
+  let between: Token[] = [];
+  for (let token = stream.next(); token; token = stream.next()) {
+    if (token.type !== "char") continue;
+    if (token.char === "@" || token.char === "!") between = stream.argument();
+    else if (token.char === ">" || token.char === "<") stream.argument();
+    else if (token.char === "*") {
+      const times = Number(textOf(stream.argument())) || 1;
+      const inside = stream.argument();
+      for (let i = 0; i < times; i++) stream.push(inside);
+    } else if (/[a-zA-Z]/.test(token.char)) {
+      column++;
+      while (stream.hasGroup()) stream.argument();
+      if (column > 0 && between.some((t) => t.type === "char")) out.push({ column, between });
+      between = [];
+    } else if (token.char === "|") between = [];
+  }
+  return out;
+}
+
+function joinCells(row: readonly KeyCell[], joints: readonly Joint[], read: ReadCell): KeyCell[] {
+  const shift = (column: number) => joints.filter((j) => j.column <= column).length;
+  const out: KeyCell[] = [];
+  for (const source of row) {
+    const joint = joints.find((j) => j.column === source.column);
+    const last = out[out.length - 1];
+    const columns = (source.columns ?? 1) - (shift(source.column + (source.columns ?? 1) - 1) - shift(source.column));
+    const cell: KeyCell = { ...source, column: source.column - shift(source.column), columns };
+    if (columns === 1) delete cell.columns;
+    if (joint && last && last.column === cell.column) {
+      last.text += read(joint.between).text + cell.text;
+      if (cell.math) last.math = true;
+      if (cell.unknown) last.unknown = true;
+    } else out.push(cell);
+  }
+  return out;
 }
 
 const isHeadEnd = (t: Token | undefined) => t?.type === "command" && (t.name === "endhead" || t.name === "endfoot" || t.name === "endlastfoot");

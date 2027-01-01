@@ -1,6 +1,7 @@
 import type { BookHeading } from "./book-flow.ts";
 import type { KeyHeading, Words } from "./key.ts";
 import { lettersOf, saysTheSame } from "./letters.ts";
+import type { Place } from "./order.ts";
 import type { Share } from "./share.ts";
 
 /** "2.1", "IV.", "A.", "Appendix B:" and "§ 3" before a title: made by the class, so the key has none. */
@@ -8,14 +9,20 @@ const NUMBER = /^(?:§\s*)?(?:(?:appendix|chapter|section|part)\s*)?(?:(?:\d+|[A
 /** Headings that a class or a command prints without the key knowing of them. */
 const PRINTED_BY_CLASS = /^(abstract|references|referencesandnotes|bibliography|contents|tableofcontents|acknowledge?ments?|keywords|appendix|appendices|literature|literaturecited|supplementarymaterial|listoffigures|listoftables|noteadded|notes)$/;
 
-/** Headings with the right text, in the right order, and on the right level. */
-export function scoreHeadings(expected: readonly KeyHeading[], neutral: readonly Words[], actual: readonly BookHeading[]): Share {
+/** How far into the text before or after it a heading may seem to stand, as the ends of a text are found roughly. */
+const ROUGHLY = 60;
+
+/** Headings with the right text, in the right order, on the right level and between the right paragraphs. */
+export function scoreHeadings(expected: readonly KeyHeading[], neutral: readonly Words[], actual: readonly BookHeading[], places: readonly (Place | undefined)[]): Share {
   const matches = (title: Words, text: string) => saysTheSame(title, text) || saysTheSame(title, text.replace(NUMBER, ""));
-  const right = (e: KeyHeading, a: BookHeading) => matches(e.title, a.text);
+  const inPlace = (e: KeyHeading, a: BookHeading) => {
+    const [above, below] = [places[e.before - 1], places[e.before]];
+    return (!above || a.at >= above.to - ROUGHLY) && (!below || a.at <= below.from + ROUGHLY);
+  };
   const width = actual.length + 1;
   // A title on the right level is worth more, where two have the same words.
   const best = new Float64Array((expected.length + 1) * width);
-  const value = (i: number, j: number) => (right(expected[i]!, actual[j]!) ? 1 + (expected[i]!.level === actual[j]!.level ? 0.5 : 0) : 0);
+  const value = (i: number, j: number) => (matches(expected[i]!.title, actual[j]!.text) ? 1 + (expected[i]!.level === actual[j]!.level ? 0.3 : 0) + (inPlace(expected[i]!, actual[j]!) ? 0.3 : 0) : 0);
   for (let i = expected.length - 1; i >= 0; i--) for (let j = actual.length - 1; j >= 0; j--) {
     const pair = value(i, j);
     best[i * width + j] = Math.max(best[(i + 1) * width + j]!, best[i * width + j + 1]!, pair > 0 ? pair + best[(i + 1) * width + j + 1]! : 0);
@@ -36,7 +43,8 @@ export function scoreHeadings(expected: readonly KeyHeading[], neutral: readonly
     const pair = value(i, j);
     if (pair > 0 && Math.abs(here - pair - best[(i + 1) * width + j + 1]!) < 1e-9) {
       const [e, a] = [expected[i++]!, actual[j++]!];
-      if (e.level === a.level) share.right++;
+      if (!inPlace(e, a)) share.faults.push(`stands elsewhere: ${titleOf(e)}`);
+      else if (e.level === a.level) share.right++;
       else share.faults.push(`level ${e.level} read as ${a.level}: ${titleOf(e)}`);
     } else if (here === best[i * width + j + 1]!) extra(actual[j++]!);
     else missing(expected[i++]!);

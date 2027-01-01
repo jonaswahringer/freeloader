@@ -44,7 +44,7 @@ function compareTable(key: KeyTable, table: readonly string[][]): { value: numbe
     columns = pairUp(columnsKey, columnsGiven, (c, d) => [...rows].filter(([r, g]) => key.rows[r]!.some((k) => k.column === c && k.text !== "" && (given[g]![d] ?? "") !== "" && agrees(k, given[g]![d]!))).length);
     rows = pairUp(key.rows.length, given.length, (r, g) => key.rows[r]!.filter((k) => stands(k, [given[g]!], columns)).length);
   }
-  const known = key.rows.flatMap((row, r) => row.filter((c) => !c.unknown && plain(c.text) !== "").map((cell) => ({ cell, r })));
+  const known = key.rows.flatMap((row, r) => row.filter((c) => c.unknown || plain(c.text) !== "").map((cell) => ({ cell, r })));
   const wrong: string[] = [];
   let right = 0;
   for (const { cell, r } of known) {
@@ -52,19 +52,18 @@ function compareTable(key: KeyTable, table: readonly string[][]): { value: numbe
     if (stands(cell, spanned, columns)) right++;
     else wrong.push(cell.text);
   }
-  const unknown = key.rows.flat().filter((c) => c.unknown).length;
-  const printed = Math.max(0, given.flat().filter((t) => t !== "").length - unknown);
+  const printed = given.flat().filter((t) => t !== "").length;
   const value = known.length === 0 ? 0 : right / Math.max(known.length, printed);
   return { value, fault: `${table.length} rows read, ${right} of ${known.length} cells right, ${printed} read; wrong: ${wrong.slice(0, 4).join(", ").slice(0, 80)}` };
 }
 
 /** Whether a cell stands in one of these rows, in a column it covers. */
 function stands(cell: KeyCell, rows: readonly (readonly string[])[], columns: ReadonlyMap<number, number>): boolean {
-  if (cell.text === "") return false;
+  if (cell.text === "" && !cell.unknown) return false;
   const covered = Array.from({ length: cell.columns ?? 1 }, (_, n) => columns.get(cell.column + n)).filter((d) => d !== undefined);
   // A cell across several columns can come out between two of them.
   const [from, to] = [Math.min(...covered), Math.max(...covered)];
-  return rows.some((row) => row.some((text, d) => text !== "" && d >= from && d <= to && agrees(cell, text)));
+  return rows.some((row) => row.some((text, d) => text !== "" && d >= from && d <= to && (cell.unknown || agrees(cell, text))));
 }
 
 function agrees(cell: KeyCell, text: string): boolean {
@@ -72,7 +71,7 @@ function agrees(cell: KeyCell, text: string): boolean {
   return wanted === text || (cell.math === true && sorted(wanted) === sorted(text));
 }
 
-const sorted = (text: string) => [...text.replace(/[^\p{L}\p{N}]/gu, "")].sort().join("");
+const sorted = (text: string) => [...text.replace(/[^\p{L}\p{N}.\-+±]/gu, "")].sort().join("");
 
 /** Letters, figures and the signs that change what a number says. */
 function plain(text: string): string {
