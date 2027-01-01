@@ -38,3 +38,11 @@ test("programs: lines counted in small print are code, and notes with a number a
   const notes = [1, 2].flatMap((i) => [line(`${i}`, 90 + i * 10, { size: 5 }), line("See the appendix of this book.", 90 + i * 10, { size: 8, x: PAGE.left + 3 })]);
   assert.deepEqual(code(await read(notes, [])), []);
 });
+
+test("programs: between lines, steps that are counted make one under any title, and a table with numbered rows is none", async () => {
+  const [program] = code(await read([line("Investing Rule 2 The patient one", 100), ...STEPS], [rule(88), rule(105), rule(148)]));
+  assert.deepEqual(program?.items.map((i) => i.text), ["1: for all numbers do", "2:       add x2", "3: end for"]);
+  const row = (i: number, y: number): PdfLine[] => [line(`${i}`, y), line(`name ${i}`, y, { x: 150 }), line(`${i * 7}.5`, y, { x: 280 })];
+  const table = await read([line("No.", 100), line("Name", 100, { x: 150 }), line("Share", 100, { x: 280 }), ...row(1, 118), ...row(2, 130), ...row(3, 142)], [rule(88), rule(105), rule(148)]);
+  assert.deepEqual([code(table).length, table.filter((b) => b.kind === "table").length], [0, 1]);
+});

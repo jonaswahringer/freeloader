@@ -21,11 +21,22 @@ export function findPrograms(rows: readonly Row[], graphics: readonly PdfGraphic
       return steps.length > 1 && !hasGap(steps) ? [{ title, steps }] : [];
     };
     if (TITLE.test(row.text) && isNear(below[0])) return program(below[0], below[1], between(row.baseline - 1, below[0].y0));
+    // Whatever it is called, a title between two lines with steps that are counted below it is that of a program.
+    if (isNear(above.at(-1)) && isNear(below[0])) {
+      const counted = program(below[0], below[1], between(above.at(-1)!.y0, below[0].y0)).filter(({ steps }) => areCounted(steps));
+      if (counted.length > 0) return counted;
+    }
     if (!CAPTION.test(row.text)) return [];
     const [over, under] = [isNear(above.at(-1)) ? program(above.at(-2), above.at(-1), []) : [], isNear(below[0]) ? program(below[0], below[1], []) : []];
     // Code in a type of its own is found by that.
     return [...over, ...under].slice(0, 1).filter(({ steps }) => !steps.some((step) => step.mono));
   });
+}
+
+/** "1: x = y", "2: end if" and so on. Signs of a formula can stand on lines of their own in between. */
+function areCounted(steps: readonly Row[]): boolean {
+  const numbers = steps.flatMap(({ text }) => /^\s*(\d{1,3}):(?:\s|$)/.exec(text)?.[1] ?? []).map(Number);
+  return numbers.length > 2 && numbers.every((number, i) => number === i + 1);
 }
 
 /** Lines of code that are counted in small print before their start, such as "12 x = y". Nothing but the number stands at an empty one. */
