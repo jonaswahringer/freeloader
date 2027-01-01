@@ -105,7 +105,7 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   }));
   for (const element of stitch(elements, layout.metrics)) {
     if (element.kind === "heading") {
-      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(element.entries[0]!.lines).text }, page: element.page });
+      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(element.entries[0]!.lines).text.replace(/\s*[–—]$/, "") }, page: element.page });
       continue;
     }
     flow.push({ block: toBlock(element, text) });

@@ -35,3 +35,19 @@ test("run-in titles: theorems and the points of a list are none", async () => {
   const found = await outline(runIn("1.1. Theorem.", "All of them are", 130), line("the same.", 142), runIn("2) Speed.", "It is fast", 180), line("enough.", 192, { x: 62 }));
   assert.equal(found.length, 3);
 });
+
+test("run-in titles: a title can fill its line and end in the next one", async () => {
+  const long = line("1.1. A title that needs more room than one line of this page has".padEnd((PAGE.right - PAGE.left) / 5, "y"), 130, { bold: true });
+  const found = await outline(long, runIn("and ends here.", "The text", 142), line("goes on.", 154));
+  assert.match(found[1]!, /^1\.1\. A title .* and ends here\.: The text goes on\.$/);
+});
+
+test("run-in titles: in small capitals, or with a dash in a document without numbers", async () => {
+  const small = (title: PdfLine): PdfLine => ({ ...title, runs: title.runs.map((r) => (r.bold ? { ...r, bold: false, smallCapitals: true } : r)) });
+  const found = await outline(small(runIn("1.1. Main results.", "The first of them", 130)), line("goes on here.", 142));
+  assert.equal(found[1], "1.1. Main results.: The first of them goes on here.");
+  const letter = ["Introduction", "Methods", "Conclusions"].flatMap((title, i) => [runIn(`${title}. –`, "In this letter", 100 + i * 60), line("we say more.", 112 + i * 60)]);
+  const engine: PdfEngine = { open: async () => ({ pageCount: 1, page: async () => ({ ...PAGE, lines: letter, graphics: [] }), drawing: async () => "<svg/>", close: () => {} }) };
+  const book = valid(await importPdf(new Uint8Array([1]), engine, { name: "book.pdf" }));
+  assert.deepEqual(book.chapters.map((c) => c.title), ["Introduction.", "Methods.", "Conclusions."]);
+});

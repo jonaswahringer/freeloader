@@ -81,3 +81,16 @@ test("headings: a few words in bold alone on their line are a title, and the lab
   assert.ok((await alone("Samples of water")).includes("  Samples of water"));
   assert.ok(!(await alone("Figure 1")).some((t) => t.includes("Figure")));
 });
+
+test("headings: points in a list with a plain number and a bold name are none, and neither are names after a dash or labels", async () => {
+  const point = (text: string, name: string, y: number): PdfLine => { const first = line(text, y); const rest = line(name, y, { bold: true, x: first.box.x1 }); return { box: { ...first.box, x1: rest.box.x1 }, runs: [...first.runs, ...rest.runs] }; };
+  const label = (y: number): PdfLine => { const first = bold("Speed and size", y); const rest = line(" are what we look at in the", y, { x: first.box.x1 }); return { box: { ...first.box, x1: rest.box.x1 }, runs: [...first.runs, ...rest.runs] }; };
+  const found = await titles(paper(names, [full("Some text", 154), point("3. ", "Encoder", 180), full("reads", 192), point("– ", "Price mode", 216), full("writes", 240), label(270), full("end", 290)]));
+  assert.deepEqual(found.filter((t) => t), names);
+});
+
+test("headings: names with the signs of their notes are no title, in a document without numbers", async () => {
+  const large = (text: string, y: number) => line(text, y, { size: 14 });
+  const found = await titles([large("The Stars Above", 60), large("Ann Lee1, Bo Yang2∗, Cy Fox1", 90), full("The text", 130), full("goes on", 142)]);
+  assert.ok(!found.some((t) => t.includes("Lee")), found.join(" | "));
+});

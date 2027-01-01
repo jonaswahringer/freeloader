@@ -60,6 +60,8 @@ export interface PdfRun {
   readonly bold: boolean;
   readonly italic: boolean;
   readonly mono: boolean;
+  /** Printed in small capitals, whatever the letters of `text` are. */
+  readonly smallCapitals?: true;
 }
 
 export interface PdfGraphic {

@@ -139,4 +139,4 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
 
 /** "Theorem." or "Lemma (Zorn)": what a numbered statement opens with, where a section has its title. */
 export const opensStatement = (title: string) =>
-  /^(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|notation|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?\s*[.:(]/i.test(title);
+  /^(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?\s*[.:(]/i.test(title);

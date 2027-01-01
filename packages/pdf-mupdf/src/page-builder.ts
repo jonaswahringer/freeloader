@@ -55,10 +55,10 @@ export class PageBuilder {
     const x0 = char.x0 - left;
     const x1 = char.x1 - left;
     const baseline = char.y - top;
-    const style = { size: Math.round(size * 10) / 10, bold: isBold(font), italic: isItalic(font), mono: isMono(font) };
+    const style = { size: Math.round(size * 10) / 10, bold: isBold(font), italic: isItalic(font), mono: isMono(font), ...(isSmallCapitals(font) ? { smallCapitals: true as const } : {}) };
     const { runs } = this.#line;
     const last = runs[runs.length - 1];
-    const sameStyle = last?.size === style.size && last.bold === style.bold && last.italic === style.italic && last.mono === style.mono;
+    const sameStyle = last?.size === style.size && last.bold === style.bold && last.italic === style.italic && last.mono === style.mono && last.smallCapitals === style.smallCapitals;
     if (last && sameStyle && Math.abs(last.baseline - baseline) < 0.3 && (x0 > last.x1 - size / 4 || /\p{M}/u.test(text))) {
       last.text += text;
       for (let i = 0; i < text.length; i++) last.starts.push(x0);
@@ -87,6 +87,8 @@ export class PageBuilder {
 /** Many fonts don't set the flags for their style either. TeX's own have short names such as CMBX10 and SFTI1000. */
 const isBold = (font: FontInfo) => font.bold || /bold|-medi(?:ital)?$/i.test(font.name) || /^(?:[A-Z]{6}\+)?(?:cm|sf|ec|lm)(?:b|ss?bx)(?!sy)/i.test(font.name);
 const isItalic = (font: FontInfo) => font.italic || /ital(?:ic)?$|oblique/i.test(font.name) || /^(?:[A-Z]{6}\+)?(?:cm|sf|ec|lm)(?:bx)?(?:ti|sl|ssi|itt)(?!y)/i.test(font.name);
+
+const isSmallCapitals = (font: FontInfo) => /^(?:[A-Z]{6}\+)?(?:cm|sf|ec|lm)(?:b?x?)(?:csc|cc)|small-?cap|-sc$/i.test(font.name);
 
 /** Many fixed-pitch fonts don't set the flag that says so, but nearly all have a telling name. */
 function isMono(font: FontInfo): boolean {
