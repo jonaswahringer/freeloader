@@ -209,22 +209,30 @@ function markFigures({ rows, graphics, left, right }: Column, { bodySize, leadin
   });
 }
 
-/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. The name of a part, "(a) Before", can stand in one. */
+/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. The labels of a drawing can stand in one. */
 function shapesAbove(graphics: readonly PdfGraphic[], rows: readonly Row[], place: Box, bodySize: number): PdfGraphic[] {
   const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
   const shapes: PdfGraphic[] = [];
-  let top = place.y1 - bodySize * 3;
+  let top = place.y1;
   for (const shape of above) {
-    const between = rows.filter((row) => row.baseline > shape.box.y1 && row.baseline < top);
-    if (shape.box.y1 > top - bodySize || (shapes.length > 0 && namesPart(between, shape.box.y1, top, bodySize))) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
+    const gap = { ...place, y0: shape.box.y1, y1: top };
+    const isNext = shape.box.y1 > top - bodySize * (shapes.length === 0 ? 4 : 1);
+    // A table ends with a line, and has words above it that are none of a drawing. A frame has a drawing right above its line.
+    const isFoot = isRule(shape.box, place) && !above.some(({ box }) => Math.min(box.x1 - box.x0, box.y1 - box.y0) > bodySize && Math.abs(box.y1 - shape.box.y1) < bodySize);
+    if (!isNext && isFoot) break;
+    if (isNext || areLabels(rows.filter((row) => row.baseline > gap.y0 && row.baseline < gap.y1), gap, bodySize)) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
   }
   return shapes;
 }
 
-/** Whether all between two drawings is a line or a few in small print that name the upper one: "(a) Before the change". */
-function namesPart(rows: readonly Row[], from: number, to: number, bodySize: number): boolean {
-  const edges = [from, ...rows.map((row) => row.baseline), to];
-  return rows.length > 0 && /^\(?[a-z]\)\s/i.test(rows[0]!.text) && rows.every((row) => row.size < bodySize * 0.95) && edges.every((y, i) => i === 0 || y - edges[i - 1]! < bodySize * 3);
+const isRule = (box: Box, { x0, x1 }: Box) => box.y1 - box.y0 < 2 && box.x1 - box.x0 > (x1 - x0) * 0.3;
+
+/** Whether all that stands between two drawings, or under one, are its labels: the numbers and the name of an axis, or what a part of it shows, as in "(a) Before the change". */
+function areLabels(rows: readonly Row[], { x0, x1, y0, y1 }: Box, bodySize: number): boolean {
+  const edges = [y0, ...rows.map((row) => row.baseline), y1];
+  const isShort = (row: Row) => row.cells.every(({ box }) => box.x1 - box.x0 < (x1 - x0) * 0.4);
+  const isName = /^\(?[a-z]\)\s/i.test(rows[0]?.text ?? "") && rows.every((row) => row.size < bodySize * 0.95);
+  return rows.length > 0 && rows.length < 4 && (isName || rows.every(isShort)) && !rows.some((row) => captionType(row.text)) && edges.every((y, i) => i === 0 || y - edges[i - 1]! < bodySize * 3);
 }
 
 /** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */

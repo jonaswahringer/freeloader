@@ -111,6 +111,22 @@ test("a figure of two drawings below each other has the names of both in it, and
   assert.match(blockText(blocks[1]!), /caption goes on in a line/);
 });
 
+test("the numbers and names of axes are part of the charts they stand under, and a table above a drawing is not", async () => {
+  const axis = (y: number) => [text("0", 110, y), text("10", 190, y), text("20", 280, y), text("Energy of the beams", 150, y + 13)];
+  const charts = await read([{
+    lines: [prose(40), prose(52), ...axis(180), ...axis(315), text("Figure 1: Two charts.", 100, 350, { size: 8 }), prose(390), prose(402)],
+    shapes: [[70, 168], [205, 303]].flatMap(([y0, y1]) => [box(100, y0! + 40, 180, y1!), box(190, y0!, 300, y1!)]),
+  }]);
+  assert.deepEqual(charts.blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  const ruled = (y: number): Shape => ({ ...rule(60, 340, y), graphic: { kind: "stroke", box: { x0: 60, x1: 340, y0: y, y1: y + 0.5 } } });
+  const cells = (y: number, a: string, b: string) => [text(a, 70, y), text(b, 260, y)];
+  const table = await read([{
+    lines: [prose(40), prose(52), ...cells(95, "Name", "Value"), ...cells(112, "alpha", "1.5"), ...cells(125, "beta", "2.5"), text("In metres", 70, 145), text("Figure 1: A drawing.", 100, 350, { size: 8 }), prose(390), prose(402)],
+    shapes: [ruled(83), ruled(100), ruled(130), box(100, 160, 300, 338)],
+  }]);
+  assert.ok(table.blocks.some((b) => b.kind === "table" && b.items.length === 3), table.blocks.map((b) => `${b.kind}: ${blockText(b)}`).join(" | "));
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;
