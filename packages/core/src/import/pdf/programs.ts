@@ -28,5 +28,31 @@ export function findPrograms(rows: readonly Row[], graphics: readonly PdfGraphic
   });
 }
 
+/** Lines of code that are counted in small print before their start, such as "12 x = y". Nothing but the number stands at an empty one. */
+export function findCounted(rows: readonly Row[], bodySize: number): Program[] {
+  const numbers = rows.map((row) => lineNumber(row, bodySize));
+  const programs: Program[] = [];
+  rows.forEach((row, i) => {
+    const before = rows[i - 1];
+    const isNext = before !== undefined && row.baseline - before.baseline < bodySize * 1.5;
+    const program = programs.at(-1)?.steps;
+    // A line can be too long for the page and goes on below, without a number.
+    const goesOn = isNext && program?.at(-1) === before;
+    const last = numbers[i - 1] ?? numbers[i - 2];
+    if (numbers[i] !== undefined && goesOn && numbers[i] === last! + 1) program!.push(row);
+    else if (numbers[i] !== undefined) programs.push({ title: [], steps: [row] });
+    else if (goesOn && row.size < bodySize * 0.95 && numbers[i - 1] !== undefined && row.x0 > before!.x0 + row.size) program!.push(row);
+  });
+  return programs.filter(({ steps }) => steps.filter((row) => lineNumber(row, bodySize) !== undefined && row.text.length > 4).length > 1);
+}
+
+/** The small number before a line of code. It is as low as the line, unlike the mark of a note, and stands apart from it. */
+function lineNumber({ cells, size, baseline }: Row, bodySize: number): number | undefined {
+  const [number, next] = cells.flatMap((cell) => cell.runs).filter((run) => run.text.trim());
+  if (!number || !/^\d{1,3}\s*$/.test(number.text) || Math.abs(number.baseline - baseline) > size * 0.1 || size > bodySize * 0.95) return undefined;
+  const end = number.starts[number.text.trim().length - 1]! + number.size * 0.5;
+  return !next || (number.size < next.size * 0.8 && next.starts[next.text.search(/\S/)]! - end > size * 0.3) ? Number(number.text) : undefined;
+}
+
 const isAlike = (a: Box, b: Box) => Math.abs(a.x0 - b.x0) < 2 && Math.abs(a.x1 - b.x1) < 2;
 const hasGap = (rows: readonly Row[]) => rows.some((row, i) => i > 0 && row.baseline - rows[i - 1]!.baseline > row.size * MOST_APART);

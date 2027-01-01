@@ -1,6 +1,9 @@
 import type { PdfLine, PdfPage } from "./engine.ts";
 import { mostCommon } from "./statistics.ts";
 
+/** How far into a page a counted line can stand, where a small sheet is printed on a large one. */
+const FARTHEST = 0.2;
+
 /** Running heads and page numbers: what is printed on a page but isn't part of the text. */
 export function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
   if (pages.length < 3) return new Set();
@@ -94,7 +97,7 @@ function numberedEdges(page: PdfPage, index: number, bodySize: number): Numbered
   const [first, last] = [Math.min(...baselines), Math.max(...baselines)];
   return page.lines.flatMap((line) => {
     const y = baselineOf(line);
-    const atEdge = (y < first + 1.5 && y < page.height * 0.16) || (y > last - 1.5 && y > page.height * 0.84);
+    const atEdge = (y < first + 1.5 && y < page.height * FARTHEST) || (y > last - 1.5 && y > page.height * (1 - FARTHEST));
     // "Chapter 7" at the top of the seventh page is a title.
     if (!atEdge || line.runs[0]!.size > bodySize + 0.5) return [];
     // A heading can stand a little apart from its number. A running head is at the other side of the page.

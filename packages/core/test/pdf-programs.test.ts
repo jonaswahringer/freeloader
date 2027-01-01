@@ -30,3 +30,11 @@ test("programs: a listing between lines is found by its caption, and a sentence 
   assert.equal(code(await read(lines, [rule(105), rule(148)])).length, 1);
   assert.equal(code(await read([line("Algorithm 1 needs a while.", 100), ...STEPS], [])).length, 0);
 });
+
+test("programs: lines counted in small print are code, and notes with a number are not", async () => {
+  const counted = (i: number, text: string, y: number): PdfLine[] => [line(`${i}`, y, { size: 5, x: PAGE.left - 6 }), line(text, y, { size: 8, x: PAGE.left + 2 })];
+  const [program] = code(await read([...counted(1, "%all the patterns", 100), ...counted(2, "seq(1,1) . seq(2,3) .", 110), line("3", 120, { size: 5, x: PAGE.left - 6 }), ...counted(4, "occ(1,2) .", 130)], []));
+  assert.deepEqual(program!.items.map((i) => i.text.trim()), ["1 %all the patterns", "2 seq(1,1) . seq(2,3) .", "3", "4 occ(1,2) ."]);
+  const notes = [1, 2].flatMap((i) => [line(`${i}`, 90 + i * 10, { size: 5 }), line("See the appendix of this book.", 90 + i * 10, { size: 8, x: PAGE.left + 3 })]);
+  assert.deepEqual(code(await read(notes, [])), []);
+});

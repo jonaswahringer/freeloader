@@ -95,6 +95,15 @@ test("a running head that changes with every section goes, by the page number be
   assert.ok(book.chapters.some((c) => c.title === "Chapter 4"));
 });
 
+test("a running head goes as well where a small sheet is printed on a large one", async () => {
+  // At 17 % of the height.
+  const book = await read(Array.from({ length: 8 }, (_, i) => page([
+    line(`${i + 1}`, 102), line(i % 2 ? "THE TITLE OF ALL OF IT" : "A. WRITER", 102, { x: 150, size: 9 }),
+    line(full(`Opening words of page ${i} `), 126), line(full("and more of them "), 138), line("which end here.", 150),
+  ])));
+  assert.ok(!blocksOf(book).map(blockText).some((text) => /THE TITLE|WRITER/.test(text)));
+});
+
 /** Pages that open and end with the given lines, and hold prose in between. */
 const pagesWith = (count: number, extra: (n: number) => { top?: PdfLine[]; bottom?: PdfLine[] }) => Array.from({ length: count }, (_, i) => {
   const { top = [], bottom = [] } = extra(i + 1);

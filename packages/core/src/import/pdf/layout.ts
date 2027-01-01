@@ -6,6 +6,7 @@ import { joinOffcuts } from "./offcuts.ts";
 import { drawnUnderscores } from "./underscores.ts";
 import { findGutters, splitPage, type Region } from "./regions.ts";
 import { mostCommon } from "./statistics.ts";
+import { splitAtFigures } from "./wraps.ts";
 
 /** Everything printed on one baseline of one column. */
 export interface Row {
@@ -72,7 +73,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
     const graphics = page.graphics.filter((g) => !isPaper(g, page)).map(asLine);
     const gutter = gutters[p];
-    const regions = gutter ? splitPage(content[p]!, graphics, gutter) : [{ side: "full" as const, top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }];
+    const regions = gutter ? splitPage(content[p]!, graphics, gutter) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
     regions.forEach(({ lines, ...region }, index) => {
       const rows = toRows(lines, p + 1, index);
       if (rows.length > 0) columns.push({ ...region, page: p + 1, index, left: 0, right: 0, rows, furniture: furnitureHere });
@@ -183,12 +184,15 @@ function usualEnd(rows: readonly Row[], bodySize: number): number | undefined {
   return ends.filter((x) => Math.abs(x - edge) < 1).length > Math.max(4, ends.length * 0.25) ? edge : reach;
 }
 
-/** Text edges per column, apart for left and right pages, whose margins may differ. */
+/** Text edges per column, apart for left and right pages, whose margins may differ. What stands at a figure has its own. */
 function setEdges(columns: Column[], bodySize: number): void {
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && countWords(r) > 2 && !r.besideDropCap;
-  for (const parity of [0, 1]) for (const side of ["full", "left", "right"] as const) {
+  const groups = (["full", "left", "right"] as const).flatMap((side) => {
     const alike = columns.filter((c) => c.side === side);
-    const group = alike.filter((c) => c.page % 2 === parity);
+    return [0, 1].map((parity) => ({ alike, group: alike.filter((c) => c.page % 2 === parity) }));
+  });
+  const single = columns.filter((c) => c.side === "beside" || c.side === "aside").map((c) => ({ alike: [c], group: [c] }));
+  for (const { alike, group } of [...groups, ...single]) {
     if (group.length === 0) continue;
     const all = group.some((c) => c.rows.some(isBody)) ? group : alike;
     const rows = all.flatMap((c) => c.rows.filter(isBody));

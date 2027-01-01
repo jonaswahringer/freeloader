@@ -3,7 +3,8 @@ import { mostCommon } from "./statistics.ts";
 
 /** A part of a page that is read from its top to its foot before the next one. */
 export interface Region {
-  side: "full" | "left" | "right";
+  /** Where text runs around a figure, the text stands beside it and the figure aside. */
+  side: "full" | "left" | "right" | "beside" | "aside";
   lines: PdfLine[];
   graphics: PdfGraphic[];
   /** Where it begins and ends on the page. The first and the last reach to the page's edges. */

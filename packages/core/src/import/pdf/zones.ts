@@ -4,7 +4,7 @@ import type { Box, PdfGraphic } from "./engine.ts";
 import { findContents, LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
 import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
-import { findPrograms } from "./programs.ts";
+import { findCounted, findPrograms } from "./programs.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -38,7 +38,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   const claim = (i: number, zone: Zone) => { if (zones[i] === TEXT) zones[i] = zone; };
 
   markNotes(column, metrics, claim);
-  findPrograms(rows, graphics, width).forEach(({ title, steps }, id) => {
+  [...findPrograms(rows, graphics, width), ...findCounted(rows, metrics.bodySize)].forEach(({ title, steps }, id) => {
     const zone: Zone = { type: "caption", of: "listing" };
     for (const row of title) claim(rows.indexOf(row), zone);
     for (const row of steps) claim(rows.indexOf(row), { type: "program", id });
