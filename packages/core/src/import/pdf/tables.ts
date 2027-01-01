@@ -10,46 +10,99 @@ export interface Table extends Grid {
 
 interface Rule { x0: number; x1: number; y0: number; y1: number }
 
+/** Rows that may be a table: in bands between ruled lines, with the first of these lines. */
+interface Part {
+  bands: readonly Row[][];
+  top: Rule;
+  /** The share of rows that may stand as close to the one above as only signs in a formula do. */
+  mostTight: number;
+  /** Has lines within as well, which a frame around a chart has not. */
+  isLined: boolean;
+}
+
 /** The tables of a column, found by the ruled lines above, in and below them. `isFree` says which rows may be in one. */
 export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, isFree: (row: Row) => boolean): Table[] {
   const shapes = graphics.filter((g) => g.kind !== "image").map((g) => g.box);
-  const tables: Table[] = [];
-  for (const group of alignedRules(shapes, width)) {
+  const rules = rulesOf(shapes, width);
+  const framed = alignedRules(rules, width).flatMap((group) => {
     const bands = group.slice(1).map((rule, n) => rows.filter((row) => isFree(row) && row.baseline > group[n]!.y0 && row.baseline < rule.y1));
-    for (const part of split(bands, group)) {
-      const printed = part.flat();
-      const dividers = dividersOf(shapes, group[0]!, printed);
-      const grid = readGrid(part, dividers);
-      if (!grid || ALGORITHM.test(printed[0]!.text) || isDrawing(shapes, printed) || (group.length === 2 && isFormula(printed)) || printed.filter((row) => LEADER.test(row.text)).length * 3 > printed.length) continue;
-      const header = headerAbove(rows, printed[0]!, grid.columns, isFree);
-      tables.push(header ? { ...readGrid([[header], ...part], dividers)!, printed: [header, ...printed] } : { ...grid, printed });
-    }
+    return split(bands, group).map((part): Part => ({ bands: part, top: group[0]!, mostTight: group.length === 2 ? 0.35 : isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1, isLined: group.length > 2 }));
+  });
+  const tables = framed.flatMap((part) => {
+    const table = readPart(part, shapes);
+    const header = table && headerAbove(rows, table.printed[0]!, table.columns, isFree);
+    return (header && readPart({ ...part, bands: [[header], ...part.bands] }, shapes)) ?? table ?? [];
+  });
+  const taken = new Set(tables.flatMap((table) => table.printed));
+  for (const rule of rules) {
+    const bands = aroundRule(rows, rule, (row) => isFree(row) && !taken.has(row));
+    const table = bands && !isDrawing(marksIn(shapes, bands.flat(), bands[0]![0]!.size * 2), bands.flat()) && readPart({ bands, top: rule, mostTight: 0, isLined: false }, shapes);
+    if (!table || table.printed.some((row) => neighbours(rows, row).some((other) => taken.has(other)))) continue;
+    tables.push(table);
+    for (const row of table.printed) taken.add(row);
   }
   return tables;
+}
+
+function readPart({ bands, top, mostTight, isLined }: Part, shapes: readonly Box[]): Table | undefined {
+  const printed = bands.flat();
+  const marks = marksIn(shapes, printed);
+  if (ALGORITHM.test(printed[0]!.text) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight) || printed.filter((row) => LEADER.test(row.text)).length * 3 > printed.length) return undefined;
+  const grid = readGrid(bands, dividersOf(shapes, top, printed));
+  return grid && { ...grid, printed };
+}
+
+/** The rows directly above and below. */
+function neighbours(rows: readonly Row[], row: Row): Row[] {
+  const at = rows.indexOf(row);
+  return [rows[at - 1], rows[at + 1]].filter((other) => other !== undefined && Math.abs(other.baseline - row.baseline) < row.size * 2) as Row[];
 }
 
 /** A program in words is set between lines as well. */
 const ALGORITHM = /^(?:algorithm|procedure|listing)\s+\d/i;
 
-/** The lines of fractions are ruled as well. Above and below them, signs stand closer than lines of text do. */
-function isFormula(printed: readonly Row[]): boolean {
+/** The rows of a table whose only line is the one below its header. */
+function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => boolean): Row[][] | undefined {
+  const fits = (row: Row | undefined, near: number): row is Row =>
+    row !== undefined && isFree(row) && row.cells.length > 1 && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * 2;
+  const next = rows.findIndex((row) => row.baseline > rule.y1);
+  const [above, below]: [Row[], Row[]] = [[], []];
+  for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0); i--) above.unshift(rows[i]!);
+  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1); i++) below.push(rows[i]!);
+  return above.length > 0 && below.length > 0 ? [above, below] : undefined;
+}
+
+const isNarrow = ({ x0, x1 }: Rule, width: number) => x1 - x0 < width * 0.4;
+
+/** The lines of fractions are ruled as well. Above and below them, more signs than a share stand closer than lines of text do. */
+function isFormula(printed: readonly Row[], share: number): boolean {
   const tight = printed.filter((row, i) => i > 0 && row.baseline - printed[i - 1]!.baseline < Math.max(row.size, printed[i - 1]!.size) * 0.8);
-  return tight.length > printed.length * 0.35;
+  return tight.length > printed.length * share;
 }
 
-/** Whether more is drawn among the rows than lines and backgrounds, as in a chart. */
-function isDrawing(shapes: readonly Box[], printed: readonly Row[]): boolean {
+/** Small shapes among the rows of a table, or as close to them as said. */
+function marksIn(shapes: readonly Box[], printed: readonly Row[], close = 0): Box[] {
   const [first, last] = [printed[0]!, printed[printed.length - 1]!];
-  const marks = shapes.filter((b) => {
+  return shapes.filter((b) => {
     const [width, height] = [b.x1 - b.x0, b.y1 - b.y0];
-    return b.y0 > first.top && b.y1 < last.bottom && width < first.size * 0.8 && height < first.size * 0.6;
+    return b.y0 > first.top - close && b.y1 < last.bottom + close && width < first.size * 0.8 && height < first.size * 0.6;
   });
-  return marks.length > printed.length * 2;
 }
 
-/** Groups of horizontal lines with the same ends. A double line counts once. */
-function alignedRules(shapes: readonly Box[], width: number): Rule[][] {
-  const rules = shapes.filter((b) => b.y1 - b.y0 < 4 && b.x1 - b.x0 > width * 0.4).sort((a, b) => a.y0 - b.y0);
+/** Nothing but the dashes of lines: many marks side by side. */
+const areDashes = (marks: readonly Box[]) => marks.every((mark) =>
+  marks.filter((other) => Math.abs(other.y0 - mark.y0) < 0.1).length >= 20);
+
+/** In a chart, more is drawn among the words than lines and backgrounds. */
+const isDrawing = (marks: readonly Box[], printed: readonly Row[]) => marks.length > printed.length * 2;
+
+const rulesOf = (shapes: readonly Box[], width: number): Rule[] => shapes.filter((b) => b.y1 - b.y0 < 4 && b.x1 - b.x0 > width * 0.1).sort((a, b) => a.y0 - b.y0);
+
+/**
+ * Groups of horizontal lines with the same ends. A double line counts once. Two short lines
+ * can be anything, such as fractions in two formulas; three are a narrow table.
+ */
+function alignedRules(rules: readonly Rule[], width: number): Rule[][] {
   const groups: Rule[][] = [];
   for (const rule of rules) {
     const group = groups.find((g) => Math.abs(g[0]!.x0 - rule.x0) < 3 && Math.abs(g[0]!.x1 - rule.x1) < 3);
@@ -58,7 +111,7 @@ function alignedRules(shapes: readonly Box[], width: number): Rule[][] {
     else if (rule.y0 - last!.y1 < 4) last!.y1 = rule.y1;
     else group.push({ ...rule });
   }
-  return groups.filter((g) => g.length > 1);
+  return groups.filter((g) => g.length > (isNarrow(g[0]!, width) ? 2 : 1));
 }
 
 const hasCells = (rows: readonly Row[], share: number) => rows.filter((row) => row.cells.length > 1).length >= rows.length * share;

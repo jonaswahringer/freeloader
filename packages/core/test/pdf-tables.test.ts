@@ -6,7 +6,7 @@ import { blocksOf, line, PAGE, valid } from "./helpers.ts";
 const PROSE = "These words are the running text of the page around it.";
 
 /** A ruled line, drawn as a stroke or as a stretched picture of one dot. */
-const rule = (y: number, kind: PdfGraphic["kind"] = "stroke"): PdfGraphic => ({ kind, box: { x0: 60, x1: 340, y0: y, y1: y + 0.5 } });
+const rule = (y: number, kind: PdfGraphic["kind"] = "stroke", x0 = 60, x1 = 340): PdfGraphic => ({ kind, box: { x0, x1, y0: y, y1: y + 0.5 } });
 
 /** Cells as [text, x] on one line of the page. */
 const row = (y: number, ...cells: [string, number][]): PdfLine[] => cells.map(([text, x]) => line(text, y, { x }));
@@ -54,4 +54,23 @@ test("tables: a cell that is too long for its column goes on in the same row", a
 test("tables: running text between two lines is none", async () => {
   const lines = [100, 113, 126].map((y) => line("Between two lines there can be running text as well.", y, { x: 65 }));
   assert.deepEqual(await tablesIn(lines, [rule(88), rule(131)]), []);
+});
+
+test("tables: one line below the header is enough, where the rows have cells and fit the line", async () => {
+  const lines = [...row(100, ["Assets", 120], ["Debts", 200]), ...row(118, ["bonds", 120], ["deposits", 200]), ...row(131, ["cash", 120], ["equity", 200])];
+  assert.deepEqual(await tablesIn(lines, [rule(105, "stroke", 115, 245)]), [["Assets|Debts", "bonds|deposits", "cash|equity"]]);
+  assert.deepEqual(await tablesIn([...row(100, ["a + b", 150]), ...row(118, ["c", 160])], [rule(105, "stroke", 148, 180)]), []);
+});
+
+test("tables: three short lines are a narrow table, unless signs stand as close to them as in a fraction", async () => {
+  const lines = (step: number) => [...row(100, ["L", 120], ["R", 150]), ...row(100 + step, ["3", 120], ["1", 150]), ...row(100 + step * 2, ["4", 120], ["2", 150])];
+  const rules = (step: number) => [88, 88 + step, 88 + step * 2, 88 + step * 3].map((y) => rule(y, "stroke", 110, 165));
+  assert.deepEqual(await tablesIn(lines(15), rules(15)), [["L|R", "3|1", "4|2"]]);
+  assert.deepEqual(await tablesIn(lines(7), rules(7)), []);
+});
+
+test("tables: dashes between the rows are lines and no drawing", async () => {
+  const lines = [...row(100, ["Name", 70], ["Value", 260]), ...row(120, ["alpha", 70], ["1.5", 260]), ...row(138, ["beta", 70], ["2.5", 260])];
+  const dashes = Array.from({ length: 35 }, (_, i) => rule(126, "stroke", 60 + i * 8, 65 + i * 8));
+  assert.deepEqual(await tablesIn(lines, [rule(88), rule(105), ...dashes, rule(145)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
 });
