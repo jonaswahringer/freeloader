@@ -100,6 +100,17 @@ test("the labels of a chart are part of it, also where the box of its curve is l
   assert.ok(!blocks.some((b) => /axis|schemes/.test(blockText(b))), blocks.map(blockText).join(" | "));
 });
 
+test("a figure of two drawings below each other has the names of both in it, and a caption in the size of the text is whole", async () => {
+  const caption = [text("Figure 1: Both of the parts in one figure, where the caption", 50, 330, { size: 9.9 }), text("goes on in a line whose letters are rounded otherwise.", 50, 341, { size: 10.1 })];
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("(a) Before the change, which takes two lines", 100, 180, { size: 8 }), text("of small print", 100, 190, { size: 8 }), text("(b) After it", 100, 305, { size: 8 }), ...caption, prose(380), prose(392)],
+    shapes: [box(100, 90, 300, 168), box(100, 205, 300, 293)],
+  }]);
+  // The text goes on past the figure.
+  assert.deepEqual(blocks.map((b) => b.kind), ["paragraph", "caption"]);
+  assert.match(blockText(blocks[1]!), /caption goes on in a line/);
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;

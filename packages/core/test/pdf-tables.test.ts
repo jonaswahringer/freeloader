@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { importPdf, type PdfEngine, type PdfGraphic, type PdfLine } from "../src/index.ts";
+import { importPdf, type Block, type PdfEngine, type PdfGraphic, type PdfLine } from "../src/index.ts";
 import { blocksOf, line, PAGE, valid } from "./helpers.ts";
 
 const PROSE = "These words are the running text of the page around it.";
@@ -11,7 +11,7 @@ const rule = (y: number, kind: PdfGraphic["kind"] = "stroke", x0 = 60, x1 = 340)
 /** Cells as [text, x] on one line of the page. */
 const row = (y: number, ...cells: [string, number][]): PdfLine[] => cells.map(([text, x]) => line(text, y, { x }));
 
-async function tablesIn(lines: PdfLine[], graphics: PdfGraphic[]): Promise<string[][]> {
+async function read(lines: PdfLine[], graphics: PdfGraphic[]): Promise<Block[]> {
   const text = Array.from({ length: 14 }, (_, i) => line(PROSE, 300 + i * 13));
   const engine: PdfEngine = {
     open: async () => ({
@@ -21,8 +21,11 @@ async function tablesIn(lines: PdfLine[], graphics: PdfGraphic[]): Promise<strin
       close: () => {},
     }),
   };
-  const book = valid(await importPdf(new Uint8Array([1]), engine));
-  return blocksOf(book).filter((b) => b.kind === "table").map((b) => b.items.map((i) => i.cells!.map((c) => i.text.slice(c.start, c.end)).join("|")));
+  return blocksOf(valid(await importPdf(new Uint8Array([1]), engine)));
+}
+
+async function tablesIn(lines: PdfLine[], graphics: PdfGraphic[]): Promise<string[][]> {
+  return (await read(lines, graphics)).filter((b) => b.kind === "table").map((b) => b.items.map((i) => i.cells!.map((c) => i.text.slice(c.start, c.end)).join("|")));
 }
 
 test("tables: rows between two lines stay rows, also below a heading for several columns", async () => {
@@ -302,4 +305,12 @@ test("tables: two tables with the same header under other titles are two, and no
   assert.deepEqual(tables.map((t) => t.length), [5, 5]);
   assert.match(tables[1]![0]!, /Birds.*Fish/);
   assert.equal(tables[1]!.at(-1), "model 2|1.5|2.5|3.5|4.5|5.5|6.5");
+});
+
+test("tables: small print right below one belongs to it, and text in the usual size does not", async () => {
+  const lines = [...row(100, ["Name", 70], ["Value", 260]), ...row(120, ["alpha", 70], ["1.5", 260]), ...row(133, ["beta", 70], ["2.5", 260])];
+  const below = (size: number) => [line("Notes: the values are those of the first year, and", 155, { size }), line("none of them is exact.", 166, { size })];
+  const kinds = async (size: number) => (await read([...lines, ...below(size)], [rule(88), rule(105), rule(138)])).slice(0, 2).map((b) => `${b.kind}: ${b.items[0]!.text}`);
+  assert.match((await kinds(8))[1]!, /^caption: Notes: .* none of them is exact\.$/);
+  assert.match((await kinds(10))[1]!, /^paragraph: Notes/);
 });

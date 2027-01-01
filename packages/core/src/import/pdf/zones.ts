@@ -51,9 +51,9 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markFigureText(rows, zones, metrics, claim);
   for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
   // Nobody can read a table as small as the numbers along the axes of a chart.
-  for (const table of findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45)) {
-    for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
-  }
+  const tables = findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45);
+  for (const table of tables) for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
+  for (const { printed } of tables) markTableNotes(rows, zones, rows.indexOf(printed[printed.length - 1]!), metrics, claim);
   markTextCaptions(rows, zones, metrics, claim);
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
@@ -191,7 +191,7 @@ function markFigures({ rows, graphics, left, right }: Column, { bodySize, leadin
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
     if (!apart || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
-    const shapes = shapesAbove(graphics, { x0: left, x1: right, y0: floor, y1: caption.top }, bodySize);
+    const shapes = shapesAbove(graphics, rows, { x0: left, x1: right, y0: floor, y1: caption.top }, bodySize);
     if (shapes.length === 0) return;
     // How far a stroke that was made to fit goes up is a guess.
     const exact = shapes.filter((g) => graphics.includes(g));
@@ -205,17 +205,26 @@ function markFigures({ rows, graphics, left, right }: Column, { bodySize, leadin
     // Under text, it is a caption like that of a listing.
     const zone: Zone = { type: "caption", of: isText ? "listing" : "figure" };
     claim(i, zone);
-    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2 && !opensCaption(rows[n]!.text); n++) claim(n, zone);
+    for (let n = i + 1; rows[n] && isAsLarge(rows[n]!, caption) && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2 && !opensCaption(rows[n]!.text); n++) claim(n, zone);
   });
 }
 
-/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
-function shapesAbove(graphics: readonly PdfGraphic[], place: Box, bodySize: number): PdfGraphic[] {
+/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. The name of a part, "(a) Before", can stand in one. */
+function shapesAbove(graphics: readonly PdfGraphic[], rows: readonly Row[], place: Box, bodySize: number): PdfGraphic[] {
   const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
   const shapes: PdfGraphic[] = [];
   let top = place.y1 - bodySize * 3;
-  for (const shape of above) if (shape.box.y1 > top - bodySize) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
+  for (const shape of above) {
+    const between = rows.filter((row) => row.baseline > shape.box.y1 && row.baseline < top);
+    if (shape.box.y1 > top - bodySize || (shapes.length > 0 && namesPart(between, shape.box.y1, top, bodySize))) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
+  }
   return shapes;
+}
+
+/** Whether all between two drawings is a line or a few in small print that name the upper one: "(a) Before the change". */
+function namesPart(rows: readonly Row[], from: number, to: number, bodySize: number): boolean {
+  const edges = [from, ...rows.map((row) => row.baseline), to];
+  return rows.length > 0 && /^\(?[a-z]\)\s/i.test(rows[0]!.text) && rows.every((row) => row.size < bodySize * 0.95) && edges.every((y, i) => i === 0 || y - edges[i - 1]! < bodySize * 3);
 }
 
 /** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */
@@ -258,9 +267,19 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
   }
 }
 
+/** Small print right below a table says how to read it, as its caption does. */
+function markTableNotes(rows: readonly Row[], zones: readonly Zone[], last: number, { bodySize }: Metrics, claim: Claim): void {
+  const zone: Zone = { type: "caption", of: "table" };
+  for (let i = last + 1; zones[i] === TEXT && rows[i]!.size < bodySize * 0.95 && captionType(rows[i]!.text) === undefined; i++) {
+    const [row, above] = [rows[i]!, rows[i - 1]!];
+    if (row.baseline - above.baseline > row.size * (i === last + 1 ? 3 : 1.8) || !(i === last + 1 || isAsLarge(row, above))) return;
+    claim(i, zone);
+  }
+}
+
 /** A caption in the size of the text, apart from the text above it: that of a table, or of a figure whose drawing was not found. */
 function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leading }: Metrics, claim: Claim): void {
-  const isNext = (i: number) => zones[i]?.type === "text" && Math.abs(rows[i]!.size - rows[i - 1]!.size) < 0.15 && rows[i]!.baseline - rows[i - 1]!.baseline < leading * rows[i]!.size * 1.2;
+  const isNext = (i: number) => zones[i]?.type === "text" && isAsLarge(rows[i]!, rows[i - 1]!) && rows[i]!.baseline - rows[i - 1]!.baseline < leading * rows[i]!.size * 1.2;
   rows.forEach((row, i) => {
     const of = opensTableCaption(row.text) ? "table" : opensCaption(row.text) ? "figure" : undefined;
     if (!of || zones[i]!.type !== "text" || (i > 0 && isNext(i))) return;
@@ -271,10 +290,13 @@ function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leadin
   });
 }
 
+/** The size of a line is that of most of its letters, which fonts of one size round in their own way. */
+const isAsLarge = (a: Row, b: Row) => Math.abs(a.size - b.size) < 0.25;
+
 function continuesCaption(a: Row, b: Row): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
-  return Math.abs(a.size - b.size) < 0.15 && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+  return isAsLarge(a, b) && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
 }
 
 /** In a justified line, the space after a sentence can be as wide as that between two cells. */
