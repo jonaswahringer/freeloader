@@ -14,13 +14,16 @@ export function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
 const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim();
 const baselineOf = (line: PdfLine) => line.runs[0]!.baseline;
 
+/** A line in a margin, and what it says apart from its numbers. */
+interface Printed { page: number; line: PdfLine; key: string }
+
 /**
  * Found by where they are: the same baseline in the top or bottom margin of many
  * pages, with text that repeats there once numbers are ignored. Text that repeats
  * anywhere else is content (P-01).
  */
 function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
-  const slots = new Map<string, { page: number; line: PdfLine; key: string }[]>();
+  const slots = new Map<string, Printed[]>();
   pages.forEach((page, p) => {
     const baselines = page.lines.map(baselineOf);
     const [first, last] = [Math.min(...baselines), Math.max(...baselines)];
@@ -41,11 +44,20 @@ function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
   return [...slots.values()].flatMap((slot) => {
     const onPages = new Set(slot.map((s) => s.page)).size;
     if (onPages < Math.max(3, pages.length * 0.25)) return [];
-    const counts = new Map<string, number>();
-    for (const s of slot) counts.set(s.key, (counts.get(s.key) ?? 0) + 1);
-    const repeated = slot.filter((s) => counts.get(s.key)! > 1).length;
-    return repeated >= slot.length * 0.6 ? slot.map((s) => s.line) : [];
+    // Signs that stand side by side on one page repeat nothing.
+    const isRepeated = (s: Printed) => slot.some((o) => o.page !== s.page && o.key === s.key);
+    const repeated = slot.filter(isRepeated);
+    const repeating = new Set(repeated.map((s) => s.page));
+    if (repeating.size < onPages * 0.6 || repeated.length < slot.length * 0.6) return [];
+    // The name of a chapter of one page is beside the page number, or far from the text. A line of the text is neither.
+    return slot.filter((s) => repeated.includes(s) || repeating.has(s.page) || isApart(s.line, pages[s.page]!)).map((s) => s.line);
   });
+}
+
+/** True when nothing is printed in the two lines above and below. */
+function isApart(line: PdfLine, page: PdfPage): boolean {
+  const size = line.runs[0]!.size;
+  return page.lines.every((l) => onOneLine(l, line) || Math.abs(baselineOf(l) - baselineOf(line)) > size * 2);
 }
 
 /** A line that may be a page number with its running head. */

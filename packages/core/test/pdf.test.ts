@@ -136,6 +136,15 @@ test("numbered headings at the top of the pages stay, whether the pages are numb
   }
 });
 
+test("text at the top of a page stays, though the brackets of a table on one page or a repeated line on others are at the same height", async () => {
+  const bracket = (x: number) => line("[", 50, { x });
+  const pages = pagesWith(8, (n) => ({ top: n === 8 ? Array.from({ length: 14 }, (_, i) => bracket(60 + i * 20)) : [line(full(`Page ${"ABCDEFG"[n - 1]} opens with its own words `), 50), line(full("and goes on here "), 62)] }));
+  assert.equal(blocksOf(await read(pages)).map(blockText).join("\n").match(/opens with its own words/g)?.length, 7);
+  const headed = pagesWith(8, (n) => ({ top: [n === 4 ? line(full("This page has no running head "), 50) : line("MY BOOK", 50), line(full("and goes on here "), 62)] }));
+  const texts = blocksOf(await read(headed)).map(blockText).join("\n");
+  assert.ok(/has no running head/.test(texts) && !/MY BOOK/.test(texts), texts);
+});
+
 test("a running head that is on one page only goes when it stands where the others do", async () => {
   const heads = ["ON RIVERS", "ON RIVERS", "ON LAKES", "ON SEAS", "ON SEAS", "ON SEAS"];
   const pages = pagesWith(6, (n) => ({ top: [line(`${n + 20} ${heads[n - 1]}`, 66)] }));
