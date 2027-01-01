@@ -1,6 +1,7 @@
 import type { Picture } from "../../format/schema.ts";
 import { splitCell, type Cell, type Column, type Metrics, type Row } from "./layout.ts";
 import { codeEntry } from "./code.ts";
+import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
@@ -15,7 +16,6 @@ export interface ColumnContent {
 }
 
 const ORNAMENT = /^[⁂*•·✦✧❦❧~–—\s]{1,9}$/;
-const LEADER = /(?:[·.…]\s*){5,}/;
 /** In a list of contents a title can be so long that only a few dots have room. */
 const ENTRY_END = /\s*(?:[·.…]\s*){5,}$|(?:\s[·.…]){2,}\s*$/;
 const ATTRIBUTION = /^(?:—|–|--)\s*(?=\S)/;
@@ -72,6 +72,11 @@ class Reader {
       case "caption": {
         const rows = this.#take((_, z) => z === zone);
         this.#push("caption", rows, [{ lines: rows.map(linesOf) }], { picture: zone.picture });
+        return;
+      }
+      case "heading": {
+        const rows = this.#take((_, z) => same(z));
+        this.#push("heading", rows, [{ lines: rows.map(linesOf) }], { level: zone.level });
         return;
       }
       case "code": return this.#code(this.#take((_, z) => same(z)));
@@ -200,7 +205,6 @@ class Reader {
   #text(): void {
     const row = this.#row()!;
     if (this.#isContents(row)) return this.#contents();
-    if (this.#isHeading(row)) return this.#heading();
     if (ORNAMENT.test(row.text) && row.x0 > this.#column.left + this.#m.bodySize * 2) {
       this.#at++;
       this.#out.ornaments++;
@@ -221,23 +225,6 @@ class Reader {
     const last = row.cells[row.cells.length - 1]!;
     return row.cells.length > 1 && /^\s*\d{1,4}\s*$/.test(last.text) && this.#column.rows.filter((r) => LEADER.test(r.text)).length > 2
       && this.#column.rows.some((r) => LEADER.test(r.text) && Math.abs(r.x1 - last.box.x1) < 2);
-  }
-
-  #isHeading(row: Row): boolean {
-    const body = this.#m.bodySize;
-    // A wide space after the number makes "2.1  Methods" two cells, and more if a long title is stretched to the edge.
-    const numbered = (row.cells.length === 2 || row.size >= body * 1.3) && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
-    if (row.mono || (row.cells.length > 1 && !numbered) || !/\p{L}/u.test(row.text)) return false;
-    if (row.size >= body * 1.3) return true;
-    const above = this.#row(-1);
-    const apart = !above || row.baseline - above.baseline > this.#m.leading * body * 1.2;
-    return row.bold && apart && (row.size > body * 1.03 || (row.italic && row.size >= body * 0.99));
-  }
-
-  #heading(): void {
-    const first = this.#row()!;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last || (Math.abs(r.size - first.size) < 0.15 && r.bold === first.bold && r.italic === first.italic && r.baseline - last.baseline < r.size * 1.5)));
-    this.#push("heading", rows, [{ lines: rows.map(linesOf) }]);
   }
 
   #contents(): void {
@@ -309,7 +296,7 @@ class Reader {
   /** Text set in from both sides: verse, or entries whose further lines hang. */
   #inset(): void {
     const left = this.#column.left + this.#m.bodySize * 1.7;
-    const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1 && !this.#isHeading(r)
+    const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1
       && (!last || (Math.abs(r.size - last.size) < 0.15 && r.baseline - last.baseline < r.size * 2.2)));
     if (Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
       this.#push("verse", rows, rows.map((r) => ({ lines: [r.cells[0]!.pieces] })));
@@ -336,7 +323,7 @@ class Reader {
     // list item at the top of a column, not two paragraphs of one line.
     const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
     const left = isBlock ? first.x0 : this.#column.left;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last || (Math.abs(r.size - first.size) < 0.4 && !this.#isHeading(r) && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
+    const rows = this.#take((r, z, last) => z.type === "text" && (!last || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
     for (const p of splitParagraphs(rows, { left, right: this.#column.right }, this.#m)) {
       this.#push("paragraph", p.rows, [{ lines: p.rows.map(linesOf) }], { opens: p.indented });
     }

@@ -10,6 +10,7 @@ import { codeLines } from "./code.ts";
 import type { Element, TextLine } from "./elements.ts";
 import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
+import { markHeadings } from "./headings.ts";
 import { linkNotes, takeCited } from "./notes.ts";
 import { cutPictures } from "./pictures.ts";
 import { readColumn } from "./read-column.ts";
@@ -73,6 +74,7 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   const diagnostics: Diagnostic[] = [];
   const titlePage = takeTitlePage(layout);
   const columns = layout.columns.map((column) => ({ column, zones: findZones(column, layout.metrics) }));
+  markHeadings(columns, layout.metrics);
   const pictures = await cutPictures(columns, layout.metrics, document, onPage);
 
   const elements: Element[] = [];
@@ -103,7 +105,7 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   }));
   for (const element of stitch(elements, layout.metrics)) {
     if (element.kind === "heading") {
-      flow.push({ heading: { size: tierOf(element), text: text(element.entries[0]!.lines).text }, page: element.page });
+      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(element.entries[0]!.lines).text }, page: element.page });
       continue;
     }
     flow.push({ block: toBlock(element, text) });

@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readNumber, sequences } from "../src/import/pdf/section-numbers.ts";
+
+/** Titles as "look|text", with "text" for the look of running text. */
+function levels(...titles: string[]): string[] {
+  const items = titles.map((t) => {
+    const [look, text] = t.split("|") as [string, string];
+    return { text, look, number: readNumber(text)!, isCapitals: text === text.toUpperCase(), isDistinct: look !== "text" };
+  });
+  return sequences(items).map(({ item, level }) => `${level} ${item.text}`);
+}
+
+test("section numbers: reads the number in front of a title", () => {
+  const read = (text: string) => { const n = readNumber(text); return n && [n.kind, ...n.parts]; };
+  assert.deepEqual(read("2.1 Method"), ["decimal", 2, 1]);
+  assert.deepEqual(read("IV. RESULTS"), ["roman", 4]);
+  assert.deepEqual(read("Appendix B: Proofs"), ["letter", 2]);
+  assert.deepEqual(read("A.2 Proofs"), ["letter", 1, 2]);
+  for (const text of ["A theory of everything", "I think so", "Results", "1999 was warm"]) assert.equal(read(text), undefined);
+});
+
+test("section numbers: decimal numbers name their level", () => {
+  assert.deepEqual(levels("big|1 Introduction", "big|2 Method", "bold|2.1 Data", "bold|2.1.1 Source", "big|3 Results"), [
+    "1 1 Introduction", "1 2 Method", "2 2.1 Data", "3 2.1.1 Source", "1 3 Results",
+  ]);
+});
+
+test("section numbers: letters are below roman numbers, also where C and I could be either", () => {
+  assert.deepEqual(levels("caps|I. INTRODUCTION", "caps|II. METHOD", "bold|A. Data", "bold|B. Model", "bold|C. Fit", "caps|III. RESULTS", "bold|A. First"), [
+    "1 I. INTRODUCTION", "1 II. METHOD", "2 A. Data", "2 B. Model", "2 C. Fit", "1 III. RESULTS", "2 A. First",
+  ]);
+});
+
+test("section numbers: letters in the style of the sections are appendices", () => {
+  assert.deepEqual(levels("big|1 Introduction", "big|2 Results", "big|A Proofs", "bold|A.1 Lemma", "big|B Tables"), [
+    "1 1 Introduction", "1 2 Results", "1 A Proofs", "2 A.1 Lemma", "1 B Tables",
+  ]);
+});
+
+test("section numbers: a list in the text is no section", () => {
+  assert.deepEqual(levels("big|1 Introduction", "text|1. Take one", "text|2. Take two", "big|2 Results"), ["1 1 Introduction", "1 2 Results"]);
+});

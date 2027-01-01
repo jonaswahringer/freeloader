@@ -6,6 +6,8 @@ import type { Cell, Column, Metrics, Row } from "./layout.ts";
 export type Zone =
   | { type: "text" }
   | { type: "note" }
+  /** `level` is 1 for the outermost, and missing when only the type tells headings apart. */
+  | { type: "heading"; id: number; level: number | undefined }
   /** Words in a drawing. They are lost when the drawing isn't found. */
   | { type: "figure"; lost?: true }
   | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
