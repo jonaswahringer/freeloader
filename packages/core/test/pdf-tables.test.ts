@@ -171,3 +171,28 @@ test("tables: below the only line, a cell can go on in the rows after it", async
   ];
   assert.equal((await tablesIn(lines, [rule(105)]))[0]!.at(-1), "Drill|Format the code.");
 });
+
+test("tables: a cell in the middle of two columns makes no column between them", async () => {
+  const lines = [
+    ...row(100, ["Model", 70], ["first", 150], ["second", 250]),
+    ...row(118, ["depth", 70], ["15", 212]),
+    ...[131, 144, 157].flatMap((y) => row(y, ["width", 70], ["0.5", 155], ["0.7", 255])),
+  ];
+  assert.deepEqual((await tablesIn(lines, [rule(88), rule(105), rule(162)]))[0]!.map((r) => r.split("|").length), [3, 3, 3, 3, 3]);
+});
+
+test("tables: a line under some columns of the header parts its rows", async () => {
+  const lines = [
+    ...row(100, ["Series", 70], ["Steps", 130], ["Error", 200], ["Count", 280]), ...row(113, ["h", 138], ["old", 180], ["new", 225], ["all", 285]),
+    ...[135, 153, 171].flatMap((y, i) => row(y, [`gas ${i}`, 70], ["1", 138], ["3.7", 180], ["2.7", 225], ["0.5", 285])),
+  ];
+  const rules = [rule(88), rule(103, "stroke", 175, 245), rule(120), rule(140), rule(158), rule(176)];
+  assert.equal((await tablesIn(lines, rules))[0]![1], "|h|old|new|all");
+});
+
+test("tables: two lines with a little white between them part no table, and an algorithm is none", async () => {
+  const half = (y: number) => [...row(y, ["size", 70], [`${y}.5`, 260]), ...row(y + 13, ["mass", 70], [`${y}.7`, 260])];
+  assert.equal((await tablesIn([...row(100, ["Name", 70], ["Value", 260]), ...half(118), ...half(148)], [rule(88), rule(105), rule(135.5), rule(138.9 + 1), rule(166)])).length, 1);
+  const program = [...row(100, ["Algorithm", 70]), ...row(118, ["Input:", 70], ["numbers", 130]), ...row(131, ["Output:", 70], ["a sum", 130]), ...row(144, ["1:", 70], ["add them", 130])];
+  assert.deepEqual(await tablesIn(program, [rule(88), rule(105), rule(150)]), []);
+});

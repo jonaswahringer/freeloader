@@ -46,9 +46,10 @@ interface Group { lines: { line: Line; filled: Filled }[] }
 /**
  * Reads rows of text as a table. Its columns are the spans of white that go through all
  * lines, and the lines drawn between them, `dividers`. `bands` are the rows between two ruled lines;
- * the first one is the header. Gives nothing when there is only one column.
+ * the first one is the header, in which
+ * `isParted` says whether a line is drawn below some of its columns. Gives nothing when there is only one column.
  */
-export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly Divider[]): Grid | undefined {
+export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly Divider[], isParted: (above: Row, below: Row) => boolean): Grid | undefined {
   const lines = bands.map((band) => linesOf(band));
   const gaps = findGaps(lines, dividers);
   if (gaps.length === 0) return undefined;
@@ -56,8 +57,8 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
   const filled = lines.map((band) => band.map((line) => ({ line, filled: fill(line, gaps, dividers) })));
   // With a line under each row, what stands between two lines is one row. Around groups or in a header with cells across several columns it is not.
   const isRuled = lines.length > 3;
-  const isSpanned = lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
-  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths)));
+  const isSpanned = lines[0]!.some((line, i) => i > 0 && isParted(lines[0]![i - 1]!.row, line.row)) || lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
+  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths, i === 0 ? isParted : () => false)));
   return {
     columns: widths.length,
     rows: groups.flat().map((g) => cellsOf(g, widths.length)),
@@ -111,7 +112,20 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divide
   const drawn = dividers.filter(({ x }) => gaps.every((g) => x < g.x0 || x > g.x1)).map(({ x }) => ({ x0: x, x1: x }));
   const both = [...gaps, ...drawn].sort((a, b) => a.x0 - b.x0);
   const filled = new Set(bands.flat().flatMap((l) => l.words).map((w) => columnAt(middle(w), both)));
-  return both.filter((_, i) => filled.has(i + 1) && (i > 0 || filled.has(0)));
+  return withoutSpanned(both.filter((_, i) => filled.has(i + 1) && (i > 0 || filled.has(0))), all);
+}
+
+/** A cell across two columns stands between them, where the other rows have nothing. That makes no column. */
+function withoutSpanned(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
+  // Words that run across a gap say nothing about the columns beside it.
+  const filled = lines.map((line) => new Set(phrasesOf(line).flatMap((p) => (columnAt(p.x0, gaps) === columnAt(p.x1, gaps) ? [columnAt(middle(p), gaps)] : []))));
+  const between = gaps.findIndex((_, c) => {
+    if (c === 0) return false;
+    const [own, others] = [filled.filter((f) => f.has(c)), filled.filter((f) => !f.has(c))];
+    return own.every((f) => !f.has(c - 1) && !f.has(c + 1)) && others.filter((f) => f.has(c - 1) && f.has(c + 1)).length > own.length;
+  });
+  if (between < 1) return [...gaps];
+  return withoutSpanned([...gaps.slice(0, between - 1), { x0: gaps[between - 1]!.x0, x1: gaps[between]!.x1 }, ...gaps.slice(between + 1)], lines);
 }
 
 /** Where nothing at all is printed beside labels that stand in the middle of their rows. A label with a line to itself is the title of a group. */
@@ -159,17 +173,19 @@ function onlyColumns(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
   return least > 0.5 ? [...gaps] : onlyColumns(gaps.filter((_, i) => i !== shares.indexOf(least)), lines);
 }
 
-/** Figures with the same white between them in several lines are never one cell, however close, but for groups of three: "12 345". */
+/** Figures with a white between them in several lines are never one cell, however close, but for groups of three: "12 345". */
 function areFigures(lines: readonly Line[], gap: Gap): boolean {
   const pairs = lines.flatMap(({ row, words }) => words.flatMap((w, i) => {
     const before = words[i - 1];
-    return before && before.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 && !isWide(w.x0 - before.x1, row.size) ? [[before.text, w.text] as const] : [];
+    return before && before.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 ? [{ before: before.text, after: w.text, isWide: isWide(w.x0 - before.x1, row.size) }] : [];
   }));
-  const areGroups = pairs.every(([before, after]) => /^\d{1,3}$/.test(before) && /^\d{3}\b/.test(after));
-  return pairs.length > 2 && !areGroups && pairs.every((pair) => !pair[0].endsWith(",") && pair.every(isFigure));
+  const close = pairs.filter((p) => !p.isWide);
+  const areGroups = close.every(({ before, after }) => /^\d{1,3}$/.test(before) && /^\d{3}\b/.test(after));
+  return pairs.length > 2 && !areGroups && close.every(({ before, after }) => !before.endsWith(",") && isFigure(before) && isFigure(after));
 }
 
-const isFigure = (text: string) => /^[+\-−–—]?[\d.,]*(?:[-−]\d+)?%?$/.test(text);
+/** A number, or the dash where there is none. */
+const isFigure = (text: string) => /^(?:[+\-−–—]?[\d.,]*\d(?:[-−]\d+)?%?|[\-−–—])$/.test(text);
 
 const middle = ({ x0, x1 }: { x0: number; x1: number }) => (x0 + x1) / 2;
 const columnAt = (x: number, gaps: readonly Gap[]) => gaps.filter((g) => middle(g) < x).length;
@@ -249,15 +265,26 @@ function isOneRow(band: readonly { filled: Filled }[]): boolean {
   return counts.filter((n) => n === Math.max(...counts)).length * 2 <= counts.length;
 }
 
+/** A raised or lowered sign belongs to the word it touches, also where that one reaches into the next column. */
+function attached({ line, filled }: { line: Line; filled: Filled }, last: { line: Line; filled: Filled }): { line: Line; filled: Filled } {
+  if (Math.abs(line.row.baseline - last.line.row.baseline) >= last.line.row.size * 0.5) return { line, filled };
+  const moved: Filled = filled.map(() => undefined);
+  filled.forEach((words, column) => words?.forEach((word) => {
+    const touched = last.filled.findIndex((others) => others?.some((other) => word.x0 > other.x0 && word.x0 < other.x1 + 1));
+    (moved[touched < 0 ? column : touched] ??= []).push(word);
+  }));
+  return { line, filled: moved };
+}
+
 /** A word that is cut at the end of a line goes on in the next one. */
-const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{Ll}{2}/u.test(below);
+const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{L}\p{Ll}/u.test(below);
 
 /** A cell with more text than fits in its column goes on in the next printed line. */
-function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[]): Group[] {
+function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], isParted: (above: Row, below: Row) => boolean): Group[] {
   const groups: Group[] = [];
   for (const next of lines) {
     const group = groups[groups.length - 1];
-    if (group && goesOn(group, next, widths)) group.lines.push(next);
+    if (group && !isParted(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
   return groups;

@@ -50,8 +50,10 @@ export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[]
 function readPart({ bands, top, mostTight, isLined }: Part, shapes: readonly Box[]): Table | undefined {
   const printed = bands.flat();
   const marks = marksIn(shapes, printed);
-  if (ALGORITHM.test(printed[0]!.text) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight)) return undefined;
-  const grid = readGrid(bands, dividersOf(shapes, top, printed));
+  if (isAlgorithm(printed) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight)) return undefined;
+  // Longer than the line of a fraction or the bar over a sign.
+  const isParted = (above: Row, below: Row) => shapes.some((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > above.size * 2.5 && b.y0 > above.baseline && b.y1 < below.baseline - below.size * 0.5);
+  const grid = readGrid(bands, dividersOf(shapes, top, printed), isParted);
   return grid && grid.rows.length > 1 && !isScattered(grid) ? { ...grid, printed } : undefined;
 }
 
@@ -68,7 +70,11 @@ function neighbours(rows: readonly Row[], row: Row): Row[] {
 }
 
 /** A program in words is set between lines as well. */
-const ALGORITHM = /^(?:algorithm|procedure|listing)\s+\d/i;
+function isAlgorithm(printed: readonly Row[]): boolean {
+  const title = printed[0]!;
+  return /^(?:algorithm|procedure|listing)\s+\d/i.test(title.text)
+    || (title.cells.length === 1 && /^(?:algorithm|procedure)\b/i.test(title.text) && printed.some((row) => /^(?:input|output|require|ensure|data|result)s?\s*:/i.test(row.text)));
+}
 
 /** The rows of a table whose only line is the one below its header. */
 function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => boolean): Row[][] | undefined {
@@ -146,11 +152,14 @@ const isBeside = (a: Row, b: Row) => Math.abs(a.baseline - b.baseline) < Math.ma
 function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly Box[]): Row[][][] {
   const parts: Row[][][] = [[]];
   const width = rules[0]!.x1 - rules[0]!.x0;
+  const rows = bands.flat();
   const isText = (row: Row) => row.cells.length === 1 && row.x1 - row.x0 > width * 0.8;
   const isLoose = (row: Row, before: number) => row.baseline - before > row.size * 3.2;
   // Lines between the columns say as much as cells do, below a header in words. In a chart there are numbers.
   const isParted = (part: readonly Row[][]) => part.length > 1 && part[0]!.some((row) => row.cells.length > 1 && /\p{L}{3}/u.test(row.text)) && dividersOf(shapes, rules[0]!, part.flat()).length > 0;
   bands.forEach((band, i) => {
+    // Two lines with only a little white between them part the halves of one table.
+    if (band.length === 0 && rules[i + 1]!.y0 - rules[i]!.y1 < (rows[0]?.size ?? 0) * 1.5) return;
     const isPart = band.length > 0 && band.filter(isText).length < 2
       && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1))
       && rules[i + 1]!.y0 - band[band.length - 1]!.baseline < band[0]!.size * 2;
