@@ -171,11 +171,16 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
  * isn't a drawing, whatever its caption calls it.
  */
 function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
-  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6 && countWords(r) > 2;
+const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2;
+  // Text beside a figure is narrow, and the last line of a paragraph is short.
+  const isLong = (r: Row) => isBody(r) && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
+  const isEnd = (r: Row, above: Row | undefined) => above !== undefined && isLong(above) && isBody(r) && countWords(r) > 0 && Math.abs(r.x0 - left) < 1 && r.baseline - above.baseline < leading * bodySize * 1.2;
+  const prose = new Set(rows.filter((r, i) => isLong(r) || isEnd(r, rows[i - 1])));
+  const isProse = (r: Row) => prose.has(r);
   rows.forEach((caption, i) => {
     const above = rows[i - 1];
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
-    if (!apart || caption.size < bodySize * 0.95 || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
+    if (!apart || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
     const shapes = shapesAbove(graphics, floor, caption.top, bodySize);
     if (shapes.length === 0) return;
@@ -183,11 +188,13 @@ function markFigures({ rows, graphics, left, right }: Column, { bodySize, leadin
     let first = i;
     while (first > 0 && rows[first - 1]!.baseline > floor && rows[first - 1]!.baseline - rows[first - 1]!.size * 0.3 > top - bodySize * 0.5) first--;
     const isText = isFrame(shapes.filter((g) => g.box.x1 > left && g.box.x0 < right)) && readsAsText(rows.slice(first, i));
+    // In small type, that of a chart between two lines is no listing.
+    if (isText && caption.size < bodySize * 0.95) return;
     if (!isText) for (let n = first; n < i; n++) claim(n, { type: "figure" });
     // Under text, it is a caption like that of a listing.
     const zone: Zone = { type: "caption", of: isText ? "listing" : "figure" };
     claim(i, zone);
-    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2; n++) claim(n, zone);
+    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2 && !opensCaption(rows[n]!.text); n++) claim(n, zone);
   });
 }
 
@@ -262,13 +269,14 @@ function continuesCaption(a: Row, b: Row): boolean {
 /** In a justified line, the space after a sentence can be as wide as that between two cells. */
 const isSentences = ({ cells }: Row) => cells.slice(0, -1).every((cell) => /\p{L}{2}.*[.:?!]$/u.test(cell.text.trim()));
 
-/** Words drawn inside a figure: the small rows directly above its caption. */
+/** Words drawn inside a figure: the small rows directly above its caption, or above what is drawn there. */
 function markFigureText(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
   rows.forEach((_, i) => {
     const zone = zones[i]!;
     const before = zones[i - 1];
-    if (zone.type !== "caption" || zone.of !== "figure" || before === undefined || before.type !== "text") return;
+    if (zone.type !== "caption" || zone.of !== "figure" || before === undefined || before.type === "caption") return;
     let at = i - 1;
+    while (zones[at]?.type === "figure") at--;
     while (at >= 0 && zones[at] === TEXT && rows[at]!.size < bodySize * 0.8) claim(at--, { type: "figure" });
     // A chart's title is larger than its labels, and bold.
     if (at >= 0 && at < i - 1 && zones[at] === TEXT && rows[at]!.bold && rows[at]!.size < bodySize) claim(at, { type: "figure" });

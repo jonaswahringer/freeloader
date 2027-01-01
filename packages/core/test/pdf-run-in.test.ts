@@ -56,3 +56,10 @@ test("run-in titles: a number with two parts needs no full stop after it", async
   const found = await outline(runIn("1.1 Main results.", "The first of them", 130), line("goes on here.", 142), runIn("1.2 Theorem.", "The rest", 180), line("is short.", 192));
   assert.deepEqual(found.slice(1, -2), ["1.1 Main results.: The first of them goes on here. / 1.2 Theorem. The rest is short."]);
 });
+
+test("run-in titles: a title that ends in its own type after a colon and a formula is whole", async () => {
+  const formula = (x: number) => [...line("1.1 Proof of the bound: ", 130, { bold: true }).runs, ...line("d = 1 ", 130, { italic: true, x }).runs, ...line("case", 130, { bold: true, x: x + 30 }).runs];
+  const title = line("1.1 Proof of the bound: ", 130, { bold: true });
+  const found = await outline({ box: { ...title.box, x1: title.box.x1 + 50 }, runs: formula(title.box.x1) }, line("We take all of them at the same time,", 155), line("one of them after the other in a row,", 167), line("until the end.", 179), line("1.2 Outline", 210, { bold: true }), line("The rest is short.", 235));
+  assert.match(found[1]!, /^1\.1 Proof of the bound: d = 1 case: We take all of them/);
+});

@@ -133,3 +133,12 @@ test("words in a drawing that isn't found are reported as lost, not as part of t
   const count = (code: string) => book.diagnostics.find((d) => d.code === code)?.count;
   assert.deepEqual([count("figure.labels"), count("figure.text-lost")], [undefined, 1]);
 });
+
+test("labels as large as the text belong to the drawing above a caption in small type, and the end of a paragraph does not", async () => {
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("the end of it.", PAGE.left, 84), text("Gammas", 150, 130), text("400 1.2 < p < 1.5 GeV", 52, 150), text("Betas", 200, 170), text("Figure 1. The rate.", 100, 200, { size: 8 }), prose(240), prose(252)],
+    shapes: [box(120, 110, 280, 112), box(120, 110, 122, 180), box(160, 140, 240, 175)],
+  }]);
+  assert.deepEqual(kinds(blocks).map(([kind]) => kind), ["paragraph", "caption", "paragraph"]);
+  assert.match(blockText(blocks[0]!), /the end of it\.$/);
+});

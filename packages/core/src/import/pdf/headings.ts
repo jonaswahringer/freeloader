@@ -2,13 +2,14 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { isLabel } from "./chapters.ts";
 import { pageOf } from "./contents.ts";
 import { splitBoldOpening, splitContinued, splitRunIn } from "./run-in.ts";
+import { quietLevels, withQuietTitles } from "./quiet-titles.ts";
 import { opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
 import type { Zone } from "./zones.ts";
 
 interface ZonedColumn { readonly column: Column; readonly zones: Zone[] }
 
 /** A row that could open a heading, with what the rows around it say. */
-interface Candidate {
+export interface Candidate {
   row: Row;
   zoned: ZonedColumn;
   index: number;
@@ -25,7 +26,7 @@ interface Candidate {
 }
 
 /** How a title is printed, apart from its number, which is sometimes set in another style. */
-interface Look { size: number; bold: boolean; italic: boolean; capitals: boolean; centred: boolean }
+export interface Look { size: number; bold: boolean; italic: boolean; capitals: boolean; centred: boolean }
 
 /** A title that most papers print without a number, in whatever style the others have. */
 const UNNUMBERED = /^(?:abstract|summary|contents|references|bibliography|acknowledge?ments?|appendix|appendices|preface|foreword|index|introduction|conclusions?|discussion)[.:]?$/i;
@@ -50,15 +51,16 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   const hasDashed = openings.filter(isDashed).length > 2;
   const lowest = openings.length > 2 && known.length > 0 ? Math.max(...known.map((k) => k.level)) + 1 : undefined;
 
+  const isLoud = (c: Candidate) => (c.runIn ? hasDashed && isDashed(c) : standsOut(c, metrics));
+  const between = isOutlined ? quietLevels(numbered, candidates, metrics) : undefined;
+  const plain = isOutlined ? undefined : withQuietTitles(candidates.filter(isLoud), candidates, metrics);
+
   let id = 0;
   const taken = new Set<Row>();
   for (const candidate of candidates) {
     if (taken.has(candidate.row)) continue;
-    let level: number | undefined;
-    if (isOutlined) {
-      level = numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics));
-      if (level === undefined) continue;
-    } else if (candidate.runIn ? !(hasDashed && isDashed(candidate)) : !standsOut(candidate, metrics)) continue;
+    const level = plain ? plain.get(candidate) : numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics) ?? between?.get(candidate));
+    if (plain ? !plain.has(candidate) : level === undefined) continue;
     id++;
     if (candidate.runIn) separate(candidate, candidate.runIn);
     for (const row of candidate.rows) {
@@ -220,7 +222,7 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
 }
 
 /** With white above and below. */
-const isParted = ({ above, below }: Candidate) => (above === undefined || above > 1.5) && below !== undefined && below > 1.3;
+const isParted = ({ above, below }: Candidate) => (above === undefined || above > 1.5) && below !== undefined && below > 1.2;
 
 /** A few words in bold on a line of their own, which are no sentence and no label of a figure. */
 function standsAlone(candidate: Candidate): boolean {
