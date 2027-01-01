@@ -31,3 +31,24 @@ test("paragraphs: a justified block that is set in from both sides is text and n
   const block = ["The block opens", "and has a few", "lines as long as", "each other"].map((text, i) => line(fill(text, x, right), 100 + i * 12, { x }));
   assert.deepEqual(await read(...block, line("until it ends.", 148, { x })), ["paragraph The block opens… and has a few… lines as long as… each other… until it ends."]);
 });
+
+test("paragraphs: small limits below a sum push the next line down and cut nothing", async () => {
+  const limit = line("g∈G", 113, { size: 7, x: 140 });
+  assert.deepEqual(await read(line(fill("The number is equal to the sum"), 100), limit, line("Σ over them, which is one.", 123)), ["paragraph The number is equal to the sum… g∈G Σ over them, which is one."]);
+  assert.equal((await read(line(`${fill("The number is equal to the sum").slice(0, -1)}.`, 100), limit, line("Here is another thought.", 123))).length, 2);
+});
+
+test("paragraphs: an accent that is drawn last does not make a full line short", async () => {
+  const full = line(fill("This theory has a field and we"), 100);
+  const accent = line("ˆ", 99, { x: 100 }).runs[0]!;
+  assert.deepEqual(await read({ ...full, runs: [...full.runs, accent] }, line("Look at it.", 112)).then((t) => t.length), 1);
+});
+
+test("paragraphs: a line with a wide space or a hair smaller stays in its set-in block", async () => {
+  const [x, right] = [90, 300];
+  const wide = line(fill("lines", x, 180), 124, { x });
+  const block = [line(fill("The block opens", x, right), 100, { x }), line(fill("and has a few", x, right), 112, { x }), { ...wide, box: { ...wide.box, x1: right }, runs: [...wide.runs, line(fill("as long", 200, right), 124, { x: 200 }).runs[0]!] }, line(fill("as each other", x, right), 136, { x })];
+  const texts = await read(...block, line("until it ends.", 148, { x }));
+  assert.equal(texts.length, 1);
+  assert.match(texts[0]!, /^paragraph The block opens.*until it ends\.$/);
+});

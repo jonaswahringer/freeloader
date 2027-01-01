@@ -33,11 +33,15 @@ export function entryOf(runs: readonly PdfRun[], box: Pick<Box, "y0" | "y1">): E
   const size = mainSize(runs);
   const baseline = mostCommon(runs.filter((r) => r.size === size), (r) => r.baseline, (r) => r.text.length)!;
   const pieces = piecesOf(runs, { size, baseline });
-  // Trailing spaces have a width but nothing is printed there.
-  const last = runs[runs.length - 1]!;
-  const printed = last.text.trimEnd().length;
-  const x1 = printed < last.text.length ? last.starts[printed]! : last.x1;
+  // An accent can come after what stands beside it.
+  const x1 = Math.max(...runs.map(printedEnd));
   return { cell: { box: { x0: runs[0]!.x0, x1, y0: box.y0, y1: box.y1 }, pieces, text: pieceText(pieces), runs }, main: { size, baseline }, runs };
+}
+
+/** Trailing spaces have a width but nothing is printed there. */
+function printedEnd({ text, starts, x1 }: PdfRun): number {
+  const printed = text.trimEnd().length;
+  return printed < text.length ? starts[printed]! : x1;
 }
 
 /**

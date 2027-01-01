@@ -27,11 +27,12 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
 function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, indents: boolean): boolean {
   const newColumn = a.last.page !== b.first.page || a.last.column !== b.first.column;
   if (b.kind === "paragraph") {
-    if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics);
+    if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics.leading);
+    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
+    if (TEXTS.has(a.kind) && !finished && goesOnInSmall(a, b)) return true;
     if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
     if (a.kind !== "paragraph") return false;
-    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
-    if (b.continues || (!finished && goesOnInSmall(a, b))) return true;
+    if (b.continues) return true;
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
     if (Math.abs(b.indent - Math.max(0, a.entries[0]!.lines.length > 1 ? a.textIndent : 0)) > metrics.bodySize * 0.4 && !b.first.besideDropCap) return false;
     if (endsParagraph(a.last, b.first, a.right, !metrics.justified || opensWithTerm(a.first)) || (finished && opensWithTerm(b.first))) return false;

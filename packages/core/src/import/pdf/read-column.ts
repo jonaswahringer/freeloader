@@ -252,10 +252,14 @@ class Reader {
   /** Text set in from both sides: verse, or entries whose further lines hang. */
   #inset(): void {
     const left = this.#column.left + this.#m.bodySize * 1.7;
+    const start = this.#at;
+    const block = this.#take((r, z, last) => z.type === "text" && r.x0 > left
+      && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || (Math.abs(r.size - last.size) < 0.4 && r.baseline - last.baseline < r.size * 2.2)));
+    const edges = justifiedEdges(block);
+    if (edges) return this.#split(block, edges);
+    this.#at = start;
     const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1
       && (!last || (Math.abs(r.size - last.size) < 0.15 && r.baseline - last.baseline < r.size * 2.2)));
-    const edges = justifiedEdges(rows);
-    if (edges) return this.#split(rows, edges);
     if (Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
       this.#push("verse", rows, rows.map((r) => ({ lines: [r.cells[0]!.pieces] })));
       return;
@@ -281,7 +285,7 @@ class Reader {
     // list item at the top of a column, not two paragraphs of one line.
     const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
     const left = isBlock ? first.x0 : this.#column.left;
-    const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#m) || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
+    const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || (Math.abs(r.size - first.size) < 0.4 && !this.#startsOther(r) && (!isBlock || Math.abs(r.x0 - left) < 1))));
     this.#split(rows, { left, right: this.#column.right });
   }
 
