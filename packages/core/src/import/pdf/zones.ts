@@ -203,7 +203,8 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
     const row = rows[i]!;
     if (zones[i]!.type !== "text") continue;
     const labelIsBold = row.cells[0]!.pieces.find((p) => p.text.trim())?.strong ?? false;
-    let of = row.size < bodySize * 0.95 || (labelIsBold && !row.bold) ? captionType(row.text) : undefined;
+    // In the size of the text, "Example 2.3" opens a paragraph, as a theorem does.
+    let of = row.size < bodySize * 0.95 || (labelIsBold && !row.bold && !/^example/i.test(row.text)) ? captionType(row.text) : undefined;
     // A bold line in small type directly above code is its caption, numbered or not.
     if (!of && row.bold && row.size < bodySize * 0.95) {
       let next = i + 1;

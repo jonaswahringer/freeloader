@@ -1,7 +1,8 @@
 import type { Column, Metrics, Row } from "./layout.ts";
 import { isLabel } from "./chapters.ts";
 import { LEADER } from "./contents.ts";
-import { readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
+import { splitRunIn } from "./run-in.ts";
+import { opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
 import type { Zone } from "./zones.ts";
 
 interface ZonedColumn { readonly column: Column; readonly zones: Zone[] }
@@ -17,6 +18,8 @@ interface Candidate {
   above: number | undefined;
   below: number | undefined;
   look: Look;
+  /** For a title whose text goes on in the same line: that line as it is printed, and the text. */
+  runIn?: { printed: Row; rest: Row };
 }
 
 /** How a title is printed, apart from its number, which is sometimes set in another style. */
@@ -48,8 +51,9 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
     if (isOutlined) {
       level = numbered.get(candidate) ?? (candidate === title ? 1 : unnumberedLevel(candidate, known, front.includes(candidate), metrics));
       if (level === undefined) continue;
-    } else if (!standsOut(candidate, metrics)) continue;
+    } else if (candidate.runIn || !standsOut(candidate, metrics)) continue;
     id++;
+    if (candidate.runIn) separate(candidate, candidate.runIn);
     for (const row of candidate.rows) {
       taken.add(row);
       candidate.zoned.zones[candidate.zoned.column.rows.indexOf(row)] = { type: "heading", id, level };
@@ -57,18 +61,28 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   }
 }
 
+/** Gives a title and the text after it a row each. */
+function separate({ row, zoned }: Candidate, { printed, rest }: { printed: Row; rest: Row }): void {
+  const at = zoned.column.rows.indexOf(printed);
+  zoned.column.rows.splice(at, 1, row, rest);
+  zoned.zones.splice(at, 1, { type: "text" }, { type: "text" });
+}
+
 function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
   const { column, zones } = zoned;
   const line = metrics.leading * metrics.bodySize;
   return column.rows.flatMap((row, index) => {
     if (zones[index]!.type !== "text" || row.mono || !/\p{L}/u.test(row.text) || isEntry(row, column)) return [];
+    const before = column.rows[index - 1];
+    const above = before && (row.baseline - before.baseline) / line;
+    const [title, rest] = splitRunIn(row) ?? [];
+    if (title && rest) return [{ row: title, zoned, index, rows: [title], look: lookOf(title, column), above, below: undefined, runIn: { printed: row, rest } }];
     const look = lookOf(row, column);
     const rows = [row];
     for (let next = index + 1; column.rows[next] && zones[next]!.type === "text" && goesOn(rows, column.rows[next]!, column, look, metrics); next++) rows.push(column.rows[next]!);
-    const [before, after] = [column.rows[index - 1], column.rows[index + rows.length]];
+    const after = column.rows[index + rows.length];
     return [{
-      row, zoned, index, rows, look,
-      above: before && (row.baseline - before.baseline) / line,
+      row, zoned, index, rows, look, above,
       below: after && (after.baseline - rows[rows.length - 1]!.baseline) / line,
     }];
   });
@@ -83,8 +97,12 @@ function isEntry(row: Row, column: Column): boolean {
 /** Whether a title runs on in the next row. In the style of the text, only a full line does. */
 function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, metrics: Metrics): boolean {
   const last = rows[rows.length - 1]!;
-  if (Math.abs(next.size - last.size) >= 0.15 || next.baseline - last.baseline >= last.size * 1.5) return false;
-  if (isDistinct(look, metrics)) return next.bold === last.bold && next.italic === last.italic && (!look.capitals || isCapitals(next.text));
+  if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
+  if (isDistinct(look, metrics)) {
+    const own = lookOf(next, column);
+    return Math.abs(own.size - look.size) < 0.15 && own.bold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals);
+  }
+  if (Math.abs(next.size - last.size) >= 0.15) return false;
   const after = column.rows[column.rows.indexOf(next) + 1];
   return rows.length < 3 && column.right - last.x1 < metrics.bodySize * 4 && after !== undefined && after.baseline - next.baseline > metrics.leading * metrics.bodySize * 1.12;
 }
@@ -102,7 +120,7 @@ function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): M
 function readsAsTitle({ rows, row, zoned }: Candidate, number: SectionNumber): boolean {
   const title = rows.map((r) => r.text).join(" ").trim().slice(number.length).trim();
   const { left, right } = zoned.column;
-  if (row.x0 > (left + right) / 2 || title.length > 200) return false;
+  if (row.x0 > (left + right) / 2 || title.length > 200 || opensStatement(title)) return false;
   // A single letter can be a sign as well.
   if (number.kind === "letter" && !number.isPunctuated && !/^\p{Lu}\p{L}/u.test(title)) return false;
   return /^["“‘'(]?[\p{Lu}\p{Nd}\p{Lo}\p{Script=Greek}]|^[\p{Ll}]{2,}/u.test(title) && /\p{L}{3}/u.test(title) && !/[;,:]$/.test(title);
@@ -135,6 +153,7 @@ interface Known { look: Look; level: number }
 /** A title without a number has the level of those it looks like. On the first page, names look like titles too. */
 function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront: boolean, metrics: Metrics): number | undefined {
   const { look, row, rows, above } = candidate;
+  if (candidate.runIn) return undefined;
   const text = rows.map((r) => r.text).join(" ").trim();
   const isLabelled = isLabel(candidate.zoned.column.rows[candidate.index - 1]?.text ?? "");
   // Words in italics stand apart in many places, such as theorems.

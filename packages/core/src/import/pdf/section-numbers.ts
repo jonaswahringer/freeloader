@@ -6,6 +6,10 @@ export interface SectionNumber {
   /** Characters it takes up, with its punctuation. */
   length: number;
   isPunctuated: boolean;
+  /** "1)" counts what a section has in it, and never the sections. */
+  isItem: boolean;
+  /** Says so: "Appendix A". */
+  isAppendix: boolean;
   /** "I", "V", "C" and the like are letters as well as roman numbers. */
   also?: { kind: "letter"; parts: number[] };
 }
@@ -16,7 +20,7 @@ export function readNumber(text: string): SectionNumber | undefined {
   const match = NUMBER.exec(text);
   if (!match) return undefined;
   const [all, decimal, roman, letter, deeper, , mark] = match;
-  const rest = { length: all.length, isPunctuated: mark !== "" };
+  const rest = { length: all.length, isPunctuated: mark !== "", isItem: mark!.includes(")"), isAppendix: /^\s*appendix/i.test(all) };
   if (decimal !== undefined) return { kind: "decimal", parts: decimal.split(".").map(Number), ...rest };
   const sign = roman ?? letter;
   if (sign === undefined) return undefined;
@@ -88,19 +92,20 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
     return isNext(value, sibling?.value ?? 0) ? level : undefined;
   }
 
-  function levelOfSingle({ kind, parts }: Reading, { look, isDistinct, isCapitals }: T): number | undefined {
+  function levelOfSingle({ kind, parts }: Reading, { number, look, isDistinct, isCapitals }: T): number | undefined {
     const value = parts[0]!;
-    // Letters in the very style of the sections are appendices.
-    if (look === top?.look && (kind === top.kind || (kind === "letter" && isCapitals === top.isCapitals))) {
+    // Letters in the very style of the sections are appendices. Below roman numbers, letters can look alike too.
+    const isAppendix = kind === "letter" && (number.isAppendix || (!number.isItem && look === top?.look && (top.kind === "decimal" || isCapitals === top.isCapitals)));
+    if (isAppendix || (!number.isItem && look === top?.look && kind === top.kind)) {
       return isNext(value, open[0]?.kind === kind ? open[0].value : 0) ? 1 : undefined;
     }
-    const key = `${kind} ${look}`;
+    const key = `${kind} ${number.isItem} ${look}`;
     const known = levels.get(key);
     if (known !== undefined) {
       const before = open[known - 1];
       return known <= open.length + 1 && (isNext(value, before?.value ?? 0) || (value === 1 && open.length < known)) ? known : undefined;
     }
-    if ((!isDistinct && kind !== "letter") || value !== 1 || open.length === 0 || kind === top?.kind || open.some((o) => o.kind === kind)) return undefined;
+    if ((!isDistinct && kind !== "letter") || value !== 1 || open.length === 0 || (kind === top?.kind && !number.isItem) || open.some((o) => o.kind === kind)) return undefined;
     levels.set(key, open.length + 1);
     return open.length + 1;
   }
@@ -112,7 +117,7 @@ interface Chain { kind: Kind; look: string; last: number; length: number; worth:
 function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCapitals: boolean } | undefined {
   const chains = new Map<string, Chain>();
   for (const item of items) for (const { kind, parts } of readingsOf(item)) {
-    if (parts.length > 1 || kind === "small") continue;
+    if (parts.length > 1 || kind === "small" || item.number.isItem) continue;
     const key = `${kind} ${item.look}`;
     const chain = chains.get(key) ?? { kind, look: item.look, last: 0, length: 0, worth: item.isDistinct ? 3 : 1, capitals: 0 };
     chains.set(key, chain);
@@ -126,3 +131,7 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   const best = [...chains.values()].find((c) => c.length > 1 && c.length * c.worth >= most / 3);
   return best && { kind: best.kind, look: best.look, isCapitals: best.capitals * 2 > best.length };
 }
+
+/** "Theorem." or "Lemma (Zorn)": what a numbered statement opens with, where a section has its title. */
+export const opensStatement = (title: string) =>
+  /^(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|notation|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?\s*[.:(]/i.test(title);

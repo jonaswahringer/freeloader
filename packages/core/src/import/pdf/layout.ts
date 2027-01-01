@@ -102,30 +102,15 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
     else groups.push([entry]);
   }
   return groups.map((group) => {
-    group.sort((a, b) => a.cell.box.x0 - b.cell.box.x0);
-    const runs = group.flatMap((g) => g.runs).filter((r) => r.text.trim());
-    const main = group.reduce((a, b) => (b.cell.text.length > a.cell.text.length ? b : a)).main;
-    const x0 = Math.min(...group.map((g) => g.cell.box.x0));
-    const top = Math.min(...group.map((g) => g.cell.box.y0));
-    const row: Row = {
-      page, column, x0, top,
-      cells: group.map((g) => g.cell),
-      text: group.map((g) => g.cell.text.trim()).join(" "),
-      x1: Math.max(...group.map((g) => g.cell.box.x1)),
-      bottom: Math.max(...group.map((g) => g.cell.box.y1)),
-      baseline: main.baseline, size: main.size,
-      bold: runs.every((r) => r.bold), italic: runs.every((r) => r.italic), mono: runs.every((r) => r.mono),
-      firstWord: firstWordWidth(group[0]!.runs),
-      besideDropCap: false,
-    };
+    const row = rowOf(group.sort((a, b) => a.cell.box.x0 - b.cell.box.x0), page, column);
     for (const cap of caps) {
-      if (x0 < cap.box.x1 - 1 || top >= cap.box.y1 - main.size || top < cap.box.y0 - main.size) continue;
+      if (row.x0 < cap.box.x1 - 1 || row.top >= cap.box.y1 - row.size || row.top < cap.box.y0 - row.size) continue;
       row.besideDropCap = true;
       if (!cap.used) {
         cap.used = true;
         const first = row.cells[0]!;
         // The letter belongs to the word after it, unless the text starts with a space.
-        first.pieces = [{ text: cap.text, strong: false, emphasis: false, code: false, size: main.size }, ...first.pieces];
+        first.pieces = [{ text: cap.text, strong: false, emphasis: false, code: false, size: row.size }, ...first.pieces];
         first.text = cap.text + first.text;
         row.text = cap.text + row.text;
         row.x0 = cap.box.x0;
@@ -133,6 +118,37 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
     }
     return row;
   });
+}
+
+/** One row of what is printed on a baseline, from left to right. */
+function rowOf(entries: readonly Entry[], page: number, column: number): Row {
+  const cells = entries.map((e) => e.cell);
+  const runs = entries.flatMap((e) => e.runs).filter((r) => r.text.trim());
+  const main = entries.reduce((a, b) => (b.cell.text.length > a.cell.text.length ? b : a)).main;
+  return {
+    page, column, cells,
+    text: cells.map((c) => c.text.trim()).join(" "),
+    x0: Math.min(...cells.map((c) => c.box.x0)),
+    x1: Math.max(...cells.map((c) => c.box.x1)),
+    top: Math.min(...cells.map((c) => c.box.y0)),
+    bottom: Math.max(...cells.map((c) => c.box.y1)),
+    baseline: main.baseline, size: main.size,
+    bold: runs.every((r) => r.bold), italic: runs.every((r) => r.italic), mono: runs.every((r) => r.mono),
+    firstWord: firstWordWidth(entries[0]!.runs),
+    besideDropCap: false,
+  };
+}
+
+/** Cuts a row in two at a position between two characters. */
+export function splitRow(row: Row, x: number): [Row, Row] | undefined {
+  const [left, right]: [Cell[], Cell[]] = [[], []];
+  for (const cell of row.cells) {
+    const parts = cell.box.x0 < x - 1 && cell.box.x1 > x + 1 ? splitCell(cell, x) : undefined;
+    if (parts) { left.push(parts[0]); right.push(parts[1]); } else (cell.box.x0 < x - 1 ? left : right).push(cell);
+  }
+  if (left.length === 0 || right.length === 0) return undefined;
+  const whole = (cells: readonly Cell[]) => rowOf(cells.map((c) => entryOf(c.runs, c.box)), row.page, row.column);
+  return [whole(left), whole(right)];
 }
 
 function firstWordWidth(runs: readonly PdfRun[]): number {

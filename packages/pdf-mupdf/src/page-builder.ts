@@ -55,7 +55,7 @@ export class PageBuilder {
     const x0 = char.x0 - left;
     const x1 = char.x1 - left;
     const baseline = char.y - top;
-    const style = { size: Math.round(size * 10) / 10, bold: font.bold, italic: font.italic, mono: isMono(font) };
+    const style = { size: Math.round(size * 10) / 10, bold: isBold(font), italic: isItalic(font), mono: isMono(font) };
     const { runs } = this.#line;
     const last = runs[runs.length - 1];
     const sameStyle = last?.size === style.size && last.bold === style.bold && last.italic === style.italic && last.mono === style.mono;
@@ -83,6 +83,10 @@ export class PageBuilder {
     return { x0: x0 - left, y0: y0 - top, x1: x1 - left, y1: y1 - top };
   }
 }
+
+/** TeX's own fonts often don't set the flags for their style either. Theirs are short names such as CMBX10 and SFTI1000. */
+const isBold = (font: FontInfo) => font.bold || /^(?:[A-Z]{6}\+)?(?:cm|sf|ec|lm)(?:b|ss?bx)(?!sy)/i.test(font.name);
+const isItalic = (font: FontInfo) => font.italic || /^(?:[A-Z]{6}\+)?(?:cm|sf|ec|lm)(?:bx)?(?:ti|sl|ssi|itt)(?!y)/i.test(font.name);
 
 /** Many fixed-pitch fonts don't set the flag that says so, but nearly all have a telling name. */
 function isMono(font: FontInfo): boolean {
