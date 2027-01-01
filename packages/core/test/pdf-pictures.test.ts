@@ -127,6 +127,23 @@ test("the numbers and names of axes are part of the charts they stand under, and
   assert.ok(table.blocks.some((b) => b.kind === "table" && b.items.length === 3), table.blocks.map((b) => `${b.kind}: ${blockText(b)}`).join(" | "));
 });
 
+test("a drawing can stand below its caption, with small print under it, and one with a caption of its own is left to that", async () => {
+  const chart = (y: number) => [box(100, y + 40, 180, y + 100), box(190, y, 300, y + 100)];
+  const labels = (y: number) => [text("left", 120, y + 60, { size: 9 }), text("0", 110, y + 112), text("20", 280, y + 112)];
+  const { book, blocks } = await read([{
+    lines: [prose(60), prose(72), text("Figure 1: A chart below.", 100, 110), ...labels(130), text("Notes: the first bar is that of the year before.", 50, 265, { size: 8 }), prose(300), prose(312)],
+    shapes: chart(130),
+  }]);
+  const caption = blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual([caption.label, contents(book, caption)], ["Figure 1", [7, 2]]);
+  assert.deepEqual(blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  const two = await read([{
+    lines: [text("Figure 1: Drawn on the page before.", 100, 60), ...labels(90), text("Figure 2: A chart above.", 100, 230), prose(300), prose(312)],
+    shapes: chart(90),
+  }]);
+  assert.deepEqual(two.blocks.filter((b) => b.kind === "caption").map((b) => [b.label, b.picture !== undefined]), [["Figure 1", false], ["Figure 2", true]]);
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;

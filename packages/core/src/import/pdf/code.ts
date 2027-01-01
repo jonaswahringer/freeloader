@@ -5,6 +5,11 @@ import type { Piece } from "./text.ts";
 /** Further to the right than any code; only letters of a broken size lead there. */
 const MAX_COLUMN = 400;
 
+/** The name of the language, as it can stand in a corner of a panel. */
+export function isLanguageTag(row: Row): boolean {
+  return !row.mono && row.cells.length === 1 && /^[a-z][a-z0-9+#]{0,14}$/i.test(row.text.trim());
+}
+
 /** A printed line of code. Its indent is counted later, once all lines of the listing are known. */
 export function codeEntry(row: Row, columnLeft: number): Entry {
   const [first, ...rest] = row.cells;

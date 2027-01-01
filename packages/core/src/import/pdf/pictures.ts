@@ -145,6 +145,12 @@ class ColumnInk {
     return rows.slice(0, rows.indexOf(row)).filter((r) => this.#fixed.has(r)).at(-1)?.baseline ?? 0;
   }
 
+  /** Where the first row below that no picture can go past begins. */
+  proseBelow(row: Row): number {
+    const { rows } = this.#zoned.column;
+    return rows.slice(rows.indexOf(row) + 1).find((r) => this.#fixed.has(r))?.top ?? Infinity;
+  }
+
   take(marks: Iterable<Mark>): void {
     for (const mark of marks) this.#free.delete(mark);
   }
@@ -323,7 +329,7 @@ function isLimitOf(small: Mark, sign: Mark, bodySize: number): boolean {
 
 // MARK: Figures
 
-/** Gives each figure caption the drawing above it. Returns how many have none. */
+/** Gives each figure caption the drawing above it, or the one below it. Returns how many have none. */
 function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Drawing, { bodySize }: Metrics): number {
   const { rows } = column;
   let missing = 0;
@@ -332,7 +338,9 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
     if (zone.type !== "caption" || zone.of !== "figure") continue;
     const first = i;
     while (zones[i + 1] === zone) i++;
-    const marks = figureAbove(rows[first]!, ink, column.right - column.left, bodySize);
+    const [top, bottom] = [rows[first]!, rows[i]!];
+    const from = (start: number, end: number) => figureFrom({ start, end }, ink, column.right - column.left, bodySize);
+    const marks = from(top.top, ink.proseAbove(top)) ?? (isAbove(zones, i) ? from(bottom.bottom, ink.proseBelow(bottom)) : undefined);
     if (!marks) {
       const above = zones[first - 1]?.type;
       if (above !== "code" && above !== "table") missing++;
@@ -346,20 +354,30 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
   return missing;
 }
 
+/** Whether a caption that ends here stands above its drawing. One that has a caption below it belongs to that. */
+function isAbove(zones: readonly Zone[], end: number): boolean {
+  let next = end + 1;
+  while (zones[next]?.type === "figure") next++;
+  const after = zones[next];
+  return next > end + 1 && !(after?.type === "caption" && after.of === "figure");
+}
+
 /**
- * Goes up from the caption through all that is drawn, until a gap or a line of
- * prose. Letters bridge the way from one shape to the next, but a figure starts
+ * Goes up or down from the caption through all that is drawn, until a gap or a line
+ * of prose. Letters bridge the way from one shape to the next, but a figure starts
  * with a shape: letters alone are text.
  */
-function figureAbove(caption: Row, ink: ColumnInk, widest: number, bodySize: number): Set<Mark> | undefined {
-  const between = [...ink.free].filter((m) => m.box.y0 > ink.proseAbove(caption) && m.box.y1 < caption.top + bodySize * 0.5);
-  const above = between.filter((m) => !isFrameLine(m, between, widest)).sort((a, b) => b.box.y1 - a.box.y1);
+function figureFrom({ start, end }: { start: number; end: number }, ink: ColumnInk, widest: number, bodySize: number): Set<Mark> | undefined {
+  /** How far away something begins and ends, seen from the caption. */
+  const near = ({ box }: Mark) => (end < start ? start - box.y1 : box.y0 - start);
+  const far = ({ box }: Mark) => (end < start ? start - box.y0 : box.y1 - start);
+  const between = [...ink.free].filter((m) => far(m) < Math.abs(end - start) && near(m) > -bodySize * 0.5);
   const marks = new Set<Mark>();
-  let top = caption.top - bodySize * 3;
-  for (const mark of above) {
-    if (mark.box.y1 < top - bodySize * 1.5) break;
+  let reached = bodySize * 3;
+  for (const mark of between.filter((m) => !isFrameLine(m, between, widest)).sort((a, b) => near(a) - near(b))) {
+    if (near(mark) > reached + bodySize * 1.5) break;
     marks.add(mark);
-    top = marks.size === 1 ? mark.box.y0 : Math.min(top, mark.box.y0);
+    reached = marks.size === 1 ? far(mark) : Math.max(reached, far(mark));
   }
   const shapes = [...marks].filter((m) => m.kind !== "glyph");
   const { y0, y1 } = shapes.length > 0 ? extent(shapes) : { y0: 0, y1: 0 };

@@ -1,11 +1,11 @@
 import type { Picture } from "../../format/schema.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
-import { codeEntry, programEntry } from "./code.ts";
+import { codeEntry, isLanguageTag, programEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
 import { isBetweenLines, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
-import { equationLabel, isLanguageTag, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
+import { equationLabel, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
 export interface ColumnContent {
   elements: Element[];
