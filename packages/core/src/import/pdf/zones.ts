@@ -1,6 +1,7 @@
 import type { Picture } from "../../format/schema.ts";
 import { captionType, opensCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
+import { LEADER } from "./contents.ts";
 import type { Cell } from "./cells.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 import { findTables, type Table } from "./tables.ts";
@@ -68,21 +69,28 @@ function inside(row: Row, box: Box): boolean {
   return middle > box.y0 && middle < box.y1;
 }
 
-function markNotes({ rows, graphics, left, right }: Column, { bodySize }: Metrics, claim: Claim): void {
-  const small = (r: Row) => r.size < bodySize * 0.87;
+function markNotes({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
+  const isSmaller = (r: Row) => r.size < bodySize - 0.7;
+  const isSmall = (r: Row) => r.size < bodySize * 0.87;
   // Everything from the first note to the foot of the column is small print.
-  const isFoot = (from: number) => from >= 0 && rows.slice(from).every((r) => small(r) && !r.mono && captionType(r.text) === undefined);
-  const rules = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && Math.abs(g.box.x0 - left) < 4 && g.box.x1 - g.box.x0 < (right - left) * 0.5);
+  const isFoot = (from: number, test = isSmaller) => from >= 0 && rows.slice(from).every((r) => test(r) && !r.mono && captionType(r.text) === undefined && !LEADER.test(r.text));
+  const lines = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && g.box.x1 - g.box.x0 > bodySize);
+  const isRule = ({ box }: PdfGraphic) => box.x0 < left + 4 && box.x1 > left && box.x1 - box.x0 < (right - left) * 0.5;
+  // Lines side by side, or with others below them, are in a table.
+  const rules = lines.filter((g) => isRule(g) && !lines.some((other) => other !== g && other.box.y0 > g.box.y0 - 1));
   let start = -1;
   for (const rule of rules) {
-    const at = rows.findIndex((r) => r.top > rule.box.y0 - 2 && small(r));
-    if (isFoot(at) && rows[at]!.top - rule.box.y1 < bodySize * 1.5) start = at;
+    const at = rows.findIndex((r) => r.top > rule.box.y0 - 2 && isSmaller(r));
+    if (isFoot(at) && rows[at]!.top - rule.box.y1 < bodySize * 2) start = at;
   }
-  // Without a rule, notes are the small rows at the foot that open with a raised number.
+  // Without a rule, notes are the small rows at the foot that open with a raised number, or stand far below the text.
   if (start < 0) {
-    let i = rows.length;
-    while (i > 0 && isFoot(i - 1)) i--;
-    start = rows.findIndex((r, n) => n >= i && noteMarker(r) !== undefined);
+    const first = (test: (r: Row) => boolean) => { let i = rows.length; while (i > 0 && isFoot(i - 1, test)) i--; return i; };
+    const small = first(isSmall);
+    start = rows.findIndex((r, n) => n >= small && noteMarker(r) !== undefined);
+    const smaller = first(isSmaller);
+    const isApart = smaller > 0 && smaller < rows.length && rows[smaller]!.baseline - rows[smaller - 1]!.baseline > leading * bodySize * 1.8;
+    if (start < 0 && isApart && rows.length - smaller < 5) start = smaller;
   }
   if (start < 0) return;
   for (let i = start; i < rows.length; i++) claim(i, { type: "note" });

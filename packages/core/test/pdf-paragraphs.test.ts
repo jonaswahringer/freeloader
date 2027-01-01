@@ -18,6 +18,10 @@ test("paragraphs: a sentence goes on below a line that ends a little early, or u
   assert.deepEqual(await read(line(fill("One sentence that"), 100), line("goes on here.", 112, { x: 62 })), ["paragraph One sentence that… goes on here."]);
 });
 
+test("paragraphs: below a full line that ends no sentence, a name or a sign goes on with it", async () => {
+  assert.deepEqual(await read(line(fill("This was first shown by"), 100), line("Ada, and then by others.", 112, { x: 62 })), ["paragraph This was first shown by… Ada, and then by others."]);
+});
+
 test("paragraphs: a limit or a denominator between two lines cuts nothing", async () => {
   assert.deepEqual(await read(line(fill("All sums over the numbers"), 100), line("n+1", 107, { size: 7, x: 20 }), line("are finite.", 112)), ["paragraph All sums over the numbers… n+1 are finite."]);
 });

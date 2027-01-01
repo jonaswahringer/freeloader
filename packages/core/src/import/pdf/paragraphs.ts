@@ -70,10 +70,14 @@ export function isBetweenLines(above: Row, row: Row, { leading, bodySize }: Metr
   return row.baseline - above.baseline < leading * bodySize * 0.8 && !/\p{L}{3}/u.test(row.text);
 }
 
-/** A sentence that stops near the edge and goes on below in small letters, whatever the lines look like. */
+/** A sentence that stops near the edge and goes on below, whatever the lines look like. Small letters say so most clearly. */
 export function runsOn(above: Row, row: Row, { left, right }: { left: number; right: number }, { leading }: Metrics): boolean {
   const step = row.baseline - above.baseline;
-  const isFull = right - above.x1 < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
-  return step > 0 && step < leading * row.size * 1.7 && Math.abs(row.size - above.size) < 0.4 && isFull && !opensWithTerm(row)
-    && !/[.!?:;]["”’)\]]*\d*$/.test(above.text.trim()) && /^\p{Ll}{2,}(?![\p{L}\p{N}(])/u.test(row.text.trim());
+  if (step <= 0 || step >= leading * row.size * 1.7 || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || /[.!?:;]["”’)\]]*\d*$/.test(above.text.trim())) return false;
+  const room = right - above.x1;
+  if (startsSmall(row)) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
+  return room < above.size * 1.5 && step < leading * row.size * 1.25;
 }
+
+/** Opens with a word in small letters, which no sentence does. A single letter can be a sign in a formula. */
+export const startsSmall = (row: Row) => /^\p{Ll}{2,}(?![\p{L}\p{N}(])/u.test(row.text.trim());

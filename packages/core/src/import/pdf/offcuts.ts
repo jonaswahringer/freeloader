@@ -27,8 +27,8 @@ function lineOf(group: readonly Entry[]): Line {
 
 const isProse = (group: readonly Entry[]) => (group.map((e) => e.cell.text).join(" ").match(/\p{L}{3,}/gu)?.length ?? 0) >= 3;
 
-/** Brackets in parts and the like, which TeX hangs from their baseline. They often have no character of their own. */
-const HANGING = /^[\s\uFFFD\uE000-\uF8FF\u239B-\u23AD]+$/u;
+/** Roots, brackets in parts and the like, which TeX hangs from their baseline. Many have no character of their own. */
+const HANGING = /^[\s√\uFFFD\uE000-\uF8FF\u239B-\u23AD]+$/u;
 
 /** Between the middles of the signs, as those of an index are lower than those of the text. */
 function distance({ main, cell }: Entry, line: Dominant): number {

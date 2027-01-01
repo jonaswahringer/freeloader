@@ -1,10 +1,10 @@
 import type { Element, Entry } from "./elements.ts";
 import type { Metrics } from "./layout.ts";
-import { endsParagraph, opensWithTerm, runsOn } from "./paragraphs.ts";
+import { endsParagraph, opensWithTerm, runsOn, startsSmall } from "./paragraphs.ts";
 import { pieceText } from "./text.ts";
 
-/** Printed wherever there was room, so text can run on past them. */
-const FLOATS = new Set<Element["kind"]>(["caption", "table", "code"]);
+/** Printed where there was room or at the foot of a page, so text can run on past them. */
+const FLOATS = new Set<Element["kind"]>(["caption", "table", "code", "footnote"]);
 
 /** What holds sentences. */
 const TEXTS = new Set<Element["kind"]>(["paragraph", "bulletList", "numberedList", "quote"]);
@@ -30,10 +30,10 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics);
     if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
     if (a.kind !== "paragraph") return false;
-    if (b.continues) return true;
+    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
+    if (b.continues || (!finished && goesOnInSmall(a, b))) return true;
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
     if (Math.abs(b.indent - Math.max(0, a.entries[0]!.lines.length > 1 ? a.textIndent : 0)) > metrics.bodySize * 0.4 && !b.first.besideDropCap) return false;
-    const finished = /[.!?:…]["”’)]?\d*$/.test(textOf(a).trim());
     if (endsParagraph(a.last, b.first, a.right, !metrics.justified || opensWithTerm(a.first)) || (finished && opensWithTerm(b.first))) return false;
     // Without indents nothing but the text says whether a full line was the last.
     return !finished || (indents && newColumn);
@@ -48,6 +48,11 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     case "verse": case "contents": return true;
     default: return false;
   }
+}
+
+/** A full line, and small letters at the top of the next column, whatever the indents say. */
+function goesOnInSmall(a: Element, b: Element): boolean {
+  return a.right - a.last.x1 < a.last.size * 1.5 && Math.abs(a.last.size - b.first.size) < 0.4 && startsSmall(b.first) && !opensWithTerm(b.first);
 }
 
 function merge(a: Element, b: Element): void {
