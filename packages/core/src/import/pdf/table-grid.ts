@@ -126,7 +126,7 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divide
   // Where nothing at all stands in such white, the columns begin and end right beside that.
   const usual = whiteIn(regular, Math.floor(regular.length / 6)).map((gap) => empty.find((e) => e.x0 >= gap.x0 && e.x1 <= gap.x1) ?? gap);
   const beside = besideLabels(body.length > 1 ? bands.slice(1) : bands).filter((c) => !usual.some((g) => c.x1 > g.x0 && c.x0 < g.x1));
-  const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular);
+  const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular).filter((gap) => !isBesideSign(regular, gap));
   // A line drawn in the white says where one column ends and the next begins.
   const drawn = dividers.map(({ x }) => ({ x0: x, x1: x }));
   const white = gaps.filter((g) => drawn.every(({ x0 }) => x0 < g.x0 || x0 > g.x1));
@@ -208,7 +208,7 @@ function onlyColumns(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
   return least > 0.5 ? [...gaps] : onlyColumns(gaps.filter((_, i) => i !== shares.indexOf(least)), lines);
 }
 
-/** Figures with a white between them in several lines are never one cell, however close, but for groups of three: "12 345", and ranges: "1202 - 2011". */
+/** Figures with a white between them in several lines are never one cell, however close, but for groups of three: "12 345", powers of ten: "1.5 10⁹", and ranges: "1202 - 2011". */
 function areFigures(lines: readonly Line[], gap: Gap): boolean {
   const pairs = lines.flatMap(({ row, words }) => words.flatMap((w, i) => {
     const before = words[i - 1];
@@ -216,7 +216,14 @@ function areFigures(lines: readonly Line[], gap: Gap): boolean {
   }));
   const close = pairs.filter((p) => !p.isWide);
   const areGroups = close.every(({ before, after }) => /^\d{1,3}$/.test(before) && /^\d{3}\b/.test(after));
-  return pairs.length > 2 && !areGroups && close.every(({ before, after }) => !before.endsWith(",") && isFigure(before) && isFigure(after));
+  const arePowers = close.length > 2 && close.every(({ after }) => /^10\d{1,2}$/.test(after));
+  return pairs.length > 2 && !areGroups && !arePowers && close.every(({ before, after }) => !before.endsWith(",") && isFigure(before) && isFigure(after));
+}
+
+/** Numbers and their errors in one cell can stand apart as well: "18.36 ±  1.25". */
+function isBesideSign(lines: readonly Line[], gap: Gap): boolean {
+  const pairs = lines.flatMap(({ words }) => words.flatMap((w, i) => (i > 0 && words[i - 1]!.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 ? [words[i - 1]!.text.endsWith("±") || w.text.startsWith("±")] : [])));
+  return pairs.length > 1 && pairs.every(Boolean);
 }
 
 /** Two numbers with a dash between them that stands as close to both as words do. */
@@ -314,9 +321,12 @@ function isOneRow(band: readonly { filled: Filled }[]): boolean {
   const counts = cells.map((c) => c.length);
   if (cells.some((c) => c.some((text, i) => i > 0 && isHyphenated(c[i - 1]!, text)))) return true;
   // A number is short enough for one line, unless nearly all others have only that one.
-  if (counts.filter((n) => n > 1).length * 4 > counts.length && cells.some((c) => c.length > 1 && !c.some((text) => /\p{L}/u.test(text)))) return false;
+  if (counts.filter((n) => n > 1).length * 4 > counts.length && cells.some((c) => c.length > 1 && c.filter(hasLetters).length * 4 < c.length)) return false;
   return counts.filter((n) => n === Math.max(...counts)).length * 2 <= counts.length;
 }
+
+/** Those of "1.5E-07" and "5% to 7%" are parts of numbers. */
+const hasLetters = (text: string) => /\p{L}/u.test(text.replace(/(?<=\d)[Ee](?=[+\-−]?\d)|(?<=\d%?) to (?=[+\-−]?\d)/g, ""));
 
 /** In no column would two lines fit into one. */
 function isFull(band: readonly Filling[], widths: readonly number[]): boolean {
@@ -346,10 +356,12 @@ const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above)
 /** A cell with more text than fits in its column goes on in the next printed line. */
 function joinWrapped(lines: readonly Filling[], widths: readonly number[], { inHeader }: Parted, isHeader: boolean): Group[] {
   const groups: Group[] = [];
+  // Where several rows begin with a cell in each column, a line without some of them can go on with all others.
+  const beginFull = !isHeader && lines.filter(({ filled }) => filled.every(Boolean)).length > 2;
   for (const [i, next] of lines.entries()) {
     const group = groups[groups.length - 1];
     const isParted = isHeader && group !== undefined && inHeader(group.lines.at(-1)!.line.row, next.line.row);
-    if (group && !isTitle(next, lines[i + 1]) && !isParted && goesOn(group, next, widths, isHeader)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
+    if (group && !isTitle(next, lines[i + 1]) && !isParted && goesOn(group, next, widths, isHeader, beginFull)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
   return groups;
@@ -361,7 +373,7 @@ function isTitle({ line, filled }: Filling, below: Filling | undefined): boolean
   return indent > line.row.size * 0.5 && filled.slice(1).every((words) => words === undefined) && below!.filled.filter(Boolean).length > 1;
 }
 
-function goesOn(group: Group, { line, filled }: Filling, widths: readonly number[], isHeader: boolean): boolean {
+function goesOn(group: Group, { line, filled }: Filling, widths: readonly number[], isHeader: boolean, beginFull: boolean): boolean {
   const last = group.lines[group.lines.length - 1]!;
   const step = line.row.baseline - last.line.row.baseline;
   const size = Math.max(line.row.size, last.line.row.size);
@@ -379,8 +391,13 @@ function goesOn(group: Group, { line, filled }: Filling, widths: readonly number
   // Names of two lines stand beside one of a single line.
   const areNames = isHeader && widths.length > 2 && group.lines.length === 1 && own.length < last.filled.filter(Boolean).length;
   if (areNames && step < size * 1.35 && own.every(({ words, above }) => above !== undefined && [above, words].every((part) => /\p{L}{3}/u.test(textIn(part))))) return true;
-  if (own.length * 2 > widths.length && widths.length > 2) return false;
   const all = group.lines.reduce((n, l) => Math.max(n, l.filled.filter(Boolean).length), 0);
+  if (own.length * 2 > widths.length && widths.length > 2) {
+    // Most cells go on at once only where each of them was full, and some of them of several words. One that begins like the one above is another.
+    return beginFull && step < size * 1.5 && own.length < all && own.some(({ above }) => above !== undefined && above.length > 2)
+      && own.filter(({ words }) => /\p{L}{2}/u.test(textIn(words))).length * 2 > own.length
+      && own.every(({ words, above, width }) => above !== undefined && above[0]!.text !== words[0]!.text && !hasRoom(above, words[0]!, size * 0.25, width));
+  }
   return step < size * 1.5 && own.length < all && own.every(({ words, above, width, isLabel }) => {
     const text = textIn(words);
     // A sentence or a list beside its label is not over yet.

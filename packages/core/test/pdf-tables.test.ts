@@ -451,3 +451,27 @@ test("tables: one below a caption whose last line opens with the name of another
   const lines = [...caption.map((text, i) => line(text, 50 + i * 9, { size: 8 })), ...row(112, ["Name", 70], ["Value", 260]), ...row(130, ["alpha", 70], ["1.5", 260]), ...row(143, ["beta", 70], ["2.5", 260])];
   assert.deepEqual(await tablesIn(lines, [drawing, rule(100), rule(117), rule(148)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
 });
+
+test("tables: between lines, numbers with an E or from one to another keep their rows apart", async () => {
+  const part = (y: number, n: number) => [...row(y, [`e = ${n}`, 70]), ...row(y + 12, ["Errors of it", 70], [`1.${n}E-07`, 180], [`2.${n}E+03`, 260]), ...row(y + 24, ["Time of it", 70], [`3.${n}E-07`, 180], [`5% to ${n}%`, 260])];
+  const lines = [...row(100, ["Size", 70], ["One", 180], ["Two", 260]), ...[6, 7, 8].flatMap((n) => part(118 + (n - 6) * 42, n))];
+  const [table] = await tablesIn(lines, [88, 105, 147, 189, 231].map((y) => rule(y)));
+  assert.deepEqual(table?.slice(1, 4), ["e = 6||", "Errors of it|1.6E-07|2.6E+03", "Time of it|3.6E-07|5% to 6%"]);
+});
+
+test("tables: a number, its sign and its error are one cell, and so are a number and a power of ten", async () => {
+  const error = (y: number, ...values: string[]) => row(y, ["alpha", 70], [values[0]!, 150], ["±", 182], [values[1]!, 200], [values[2]!, 260], ["109", 283]);
+  const lines = [...row(100, ["Name", 70], ["Size", 165], ["Speed", 270]), ...error(118, "18.36", "14.33", "88.1"), ...error(130, "10.83", "17.01", "79.2"), ...error(142, "26.39", "25.22", "40.6"), ...error(154, "12.76", "11.84", "22.7")];
+  const [table] = await tablesIn(lines, [rule(88), rule(105), rule(160)]);
+  assert.deepEqual(table?.slice(0, 2), ["Name|Size|Speed", "alpha|18.36 ± 14.33|88.1 109"]);
+});
+
+test("tables: where rows begin with a cell in each column, a line with most of them can go on with these", async () => {
+  const entry = (y: number, n: number) => [
+    ...row(y, ["Finding the stars", 60], [`[${n}]`, 155], ["All of them in one", 180], ["A telescope and", 280]),
+    ...row(y + 12, ["by their light", 60], ["long list", 180], ["a computer", 280]),
+  ];
+  const lines = [...row(100, ["Use", 60], ["Ref", 155], ["Data", 180], ["Means", 280]), ...[1, 2, 3].flatMap((n) => entry(90 + n * 28, n))];
+  const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 360), rule(105, "stroke", 55, 360), rule(192, "stroke", 55, 360)]);
+  assert.deepEqual(table?.slice(1), [1, 2, 3].map((n) => `Finding the stars by their light|[${n}]|All of them in one long list|A telescope and a computer`));
+});
