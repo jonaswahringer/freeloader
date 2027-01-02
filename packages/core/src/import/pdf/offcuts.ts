@@ -1,5 +1,6 @@
 import { entryOf, splitRuns, type Entry } from "./cells.ts";
 import type { PdfRun } from "./engine.ts";
+import { partStacked } from "./fractions.ts";
 import type { Dominant } from "./text.ts";
 
 /**
@@ -51,6 +52,7 @@ function join({ entries, main }: Line): Entry[] {
   const { size } = main;
   const isSmall = (entry: Entry, at: 0 | -1) => entry.runs.at(at)!.size < size * 0.85;
   const out: Entry[] = [];
+  const joined = new Set<Entry>();
   for (const entry of [...entries].sort((a, b) => a.cell.box.x0 - b.cell.box.x0 || a.main.baseline - b.main.baseline)) {
     const last = out[out.length - 1];
     const touches = last && entry.cell.box.x0 - last.cell.box.x1 < size * 0.6 && (isSmall(last, -1) || isSmall(entry, 0) || entry.main.baseline !== last.main.baseline);
@@ -59,9 +61,9 @@ function join({ entries, main }: Line): Entry[] {
     // What stands on the line can have a hole for it, and the rest stays whole.
     const around = last.runs.flatMap((run) => (run.baseline === main.baseline ? splitRuns([run], b.x0).flat() : [run]));
     const runs = [...around, ...spaceBetween(last, entry, size), ...entry.runs].sort((r, s) => r.x0 - s.x0 || r.size - s.size);
-    out[out.length - 1] = entryOf(runs, { y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) });
+    joined.add(out[out.length - 1] = entryOf(runs, { y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) }));
   }
-  return out;
+  return out.map((entry) => (joined.has(entry) ? entryOf(partStacked(entry.runs, main), entry.cell.box) : entry));
 }
 
 /** The engine gives no space where it begins a new line. */
