@@ -115,3 +115,15 @@ test("paragraphs: an abstract below the places of work is whole, and its lines e
 test("paragraphs: a divided word goes on in the next line, also with a capital and far from the edge", async () => {
   assert.deepEqual(await read(line("This was first shown by Benjamin-", 100), line(fill("Bona and by others in the same"), 112), line("way.", 124)), ["paragraph This was first shown by Benjamin-Bona and by others in the same… way."]);
 });
+
+test("paragraphs: a sentence below a full line that is set in just as far opens no new paragraph", async () => {
+  const end = (text: string, x: number) => `${fill(text, x).slice(0, -1)}.`;
+  assert.deepEqual(await read(line("Here is one more.", 76), line(fill("4) The fourth way is known to"), 100), line(end("all", 68), 112, { x: 68 }), line("Ada knows it as well.", 124, { x: 68 })), ["paragraph Here is one more.", "paragraph 4) The fourth way is known to… all…. Ada knows it as well."]);
+  // A marker that stands out to the left is the next point all the same.
+  const points = [line(fill("(a) The first way is known to"), 100), line("all.", 112, { x: 68 }), line(fill("Ada knows it as well and", 68), 124, { x: 68 }), line(end("so do", 68), 136, { x: 68 }), line("(b) The others.", 148)];
+  assert.deepEqual(await read(...points), ["paragraph (a) The first way is known to… all.", "paragraph Ada knows it as well and… so do….", "paragraph (b) The others."]);
+});
+
+test("paragraphs: the number one below a sign at the end of a full line is no list", async () => {
+  assert.deepEqual(await read(line(`${fill("All shares together are").slice(0, -2)} =`, 100), line("1. This holds.", 112)), ["paragraph All shares together are… = 1. This holds."]);
+});

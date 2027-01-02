@@ -67,6 +67,17 @@ test("a paragraph goes on over a page break, past the note it cites", async () =
   assert.deepEqual(blocks[1]!.items.map((i) => [i.marker, i.text]), [["1", "The support."]]);
 });
 
+test("where new paragraphs are set in, a full line at the top of a page goes on, however many references there are", async () => {
+  const indented = Array.from({ length: 4 }, (_, i) => [line(full("A thought that opens").slice(0, 57), 100 + i * 72, { x: 65 }), ...[1, 2, 3, 4].map((n) => line(full("and goes on "), 100 + i * 72 + n * 12)), line("until it ends.", 160 + i * 72)]).flat();
+  const references = Array.from({ length: 20 }, (_, i) => line(`Author ${i}, 1984.`, 130 + i * 11, { size: 8 }));
+  const pages = [
+    page([...indented, line(full("A last one that opens").slice(0, 57), 388, { x: 65 }), line(`${full("and goes on").slice(0, 59)}.`, 400)]),
+    page([line(full("It is not done here"), 76), line("but there.", 88), ...references]),
+  ];
+  const texts = blocksOf(await read(pages)).map(blockText);
+  assert.match(texts[4]!, /^A last one .*It is not done here.*but there\.$/);
+});
+
 test("a scanned PDF is refused, and a book without headings is one chapter", async () => {
   const scan = page([], [{ kind: "image", box: { x0: 0, y0: 0, x1: PAGE.width, y1: 600 } }]);
   await assert.rejects(read([scan, scan]), { name: "ImportError", code: "no-text" });

@@ -37,8 +37,10 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
     const isHanging = (!current.indented && opensWithTerm(opener)) || (opensWithMarker(opener) && row.x0 > opener.x0 + row.size * 0.5);
     if (current.rows.length === 1 && indented && !gap && !ended && isHanging) hangsAt = row.x0;
     const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
-    const back = hangsAt !== undefined && !hangs;
-    if (back || (!runsOn(above, row, edges, leading) && (gap || (ended && !row.besideDropCap) || (indented && !hangs)))) {
+    // Right below a line of the same paragraph that is set in just as far.
+    const isLevel = current.rows.length > 1 && Math.abs(row.x0 - above.x0) < 1;
+    const back = (hangsAt !== undefined && !hangs) || (current.rows.length > 1 && isNextPoint(above, row));
+    if (back || (!runsOn(above, row, edges, leading) && (gap || (ended && !row.besideDropCap) || (indented && !hangs && !isLevel)))) {
       hangsAt = undefined;
       out.push({ rows: [row], indented });
     } else current.rows.push(row);
@@ -64,6 +66,9 @@ export function opensWithTerm(row: Row): boolean {
 
 /** "(1) The first", "(a) The first", "(ii) The second". */
 const opensWithMarker = (row: Row) => /^\s*\((?:\d{1,2}|[a-z]|[ivx]{2,4})\)\s/i.test(row.text);
+
+/** A marker that stands out to the left of the finished text above. */
+const isNextPoint = (above: Row, row: Row) => opensWithMarker(row) && above.x0 - row.x0 > row.size * 0.5 && endsSentence(above);
 
 /**
  * True when `row` stops short of the right edge although the next word would

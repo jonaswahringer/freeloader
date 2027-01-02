@@ -11,7 +11,7 @@ const TEXTS = new Set<Element["kind"]>(["paragraph", "bulletList", "numberedList
 
 /** Joins what a page or column break, or a figure in between, has cut in two. */
 export function stitch(elements: readonly Element[], metrics: Metrics): Element[] {
-  const indents = elements.filter((e) => e.kind === "paragraph" && e.opens).length > elements.filter((e) => e.kind === "paragraph").length * 0.2;
+  const indents = marksParagraphs(elements, metrics);
   const out: Element[] = [];
   for (const source of elements) {
     let at = out.length - 1;
@@ -26,11 +26,17 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
   return out;
 }
 
+/** New paragraphs of the running text are set in. One below a title need not be, nor an entry of the references. */
+function marksParagraphs(elements: readonly Element[], { bodySize }: Metrics): boolean {
+  const next = elements.filter((e, i) => e.kind === "paragraph" && elements[i - 1]?.kind === "paragraph" && Math.abs(e.first.size - bodySize) < 0.4 && !isNewColumn(elements[i - 1]!, e));
+  return next.filter((e) => e.opens).length > next.length * 0.2;
+}
+
 /** A list of one entry with the number one can be the end of a sentence, as in "between 0 and / 1. Only then". */
 const isOneNumber = (e: Element) => e.kind === "numberedList" && e.entries.length === 1 && /^1\D?$/.test(e.entries[0]!.marker ?? "");
 
-/** Stops at the edge within a sentence. */
-const endsOpen = (a: Element) => a.kind === "paragraph" && /[\p{L}\p{N}]$/u.test(textOf(a)) && a.right - a.last.x1 < a.last.size * 1.5;
+/** Stops at the edge within a sentence, or within a formula after a sign such as "=". */
+const endsOpen = (a: Element) => a.kind === "paragraph" && /[\p{L}\p{N}=<>≤≥+−×·/]$/u.test(textOf(a).trimEnd()) && a.right - a.last.x1 < a.last.size * 1.5;
 
 function asText(list: Element): Element {
   const { marker, lines: [first = [], ...more] } = list.entries[0]!;
