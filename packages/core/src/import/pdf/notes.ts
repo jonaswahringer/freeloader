@@ -16,6 +16,8 @@ export function linkNotes(elements: readonly Element[], notes: readonly Element[
         const before = line[i - 1]?.text.trimEnd() ?? "";
         const after = line[i + 1]?.text ?? "";
         const score = /[.,;:?!)\]”’"]$/.test(before) ? 4 : /\p{L}{3}$/u.test(before) ? 3 : /\p{L}$/u.test(before) ? 2 : /\d$/.test(before) ? 0 : 1;
+        // A title loses the number of its note, which a power must not: the one after a sign of one letter.
+        if (element.kind === "heading" && /\d/.test(piece.text) && /(?:^|\P{L})\p{L}$/u.test(before)) return;
         raised.push({ piece, score: score + (/^(\s|$|[.,;:)])/.test(after) ? 0.5 : 0) });
       });
     }

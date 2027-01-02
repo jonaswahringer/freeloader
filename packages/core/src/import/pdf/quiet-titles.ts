@@ -55,7 +55,7 @@ function isQuietTitle({ look, rows, row, runIn, above, below, index, zoned: { co
     && (above === undefined || above > 1.3) && below !== undefined && (below > 1.15 || (look.bold && (above === undefined || above > 1.5)))
     && after.some((next) => Math.abs(next.size - bodySize) < 0.3 && (after.length < 4 || next.x1 - next.x0 > (column.right - column.left) * 0.5))
     && countWords(after[0]!) > 1 && /^["“‘(]?\p{Lu}/u.test(after[0]!.text.trim())
-    && text.length < 120 && /^(?=\p{Lu}).*\p{L}{3}.*(?<![.:;,])$/u.test(text) && !opensStatement(text) && !opensNumberedStatement(text);
+    && text.length < 120 && /^(?=\p{Lu}).*\p{L}{3}(?!\p{N}).*(?<![.:;,])$/u.test(text) && !opensStatement(text) && !opensNumberedStatement(text);
 }
 
 /** Those whose look is found on three places and two pages. What states a formula doesn't count, but can be one of them. */

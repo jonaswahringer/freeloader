@@ -60,6 +60,10 @@ test("a note cited in a title stands right below it, and leaves no number in the
   const book = await read([page([{ ...title, runs: [...title.runs, raised] }, ...text, note], [rule])]);
   assert.deepEqual(book.chapters.map((c) => c.title), ["The Support"]);
   assert.deepEqual(blocksOf(book).map((b) => b.kind), ["footnote", "paragraph"]);
+  // A power is none, though nothing else cites the note.
+  const size = line("The size of R", 100, { size: 16, bold: true });
+  const power = line("1", 94, { size: 9, x: size.box.x1, bold: true }).runs[0]!;
+  assert.deepEqual((await read([page([{ ...size, runs: [...size.runs, power] }, ...text, note], [rule])])).chapters.map((c) => c.title), ["The size of R1"]);
 });
 
 test("a paragraph goes on over a page break, past the note it cites", async () => {

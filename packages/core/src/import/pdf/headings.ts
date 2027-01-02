@@ -256,7 +256,7 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   // Words in italics stand apart in many places, such as theorems. Only a usual title needs no type of its own.
   const isLikeKnown = isAlone && /[\p{L}]\.$/u.test(text) && look.size > metrics.largestText * 1.05 && known.some((k) => keyOf(k.look) === keyOf(look));
   const isStrong = look.bold || look.capitals || look.size > metrics.largestText * 1.05 || (isNamed && look.centred && isAlone);
-  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed && !isLikeKnown) || !/^(?=[\p{L}\p{N}"“‘(]).*\p{L}{3}/u.test(text)) return undefined;
+  if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed && !isLikeKnown) || !/^(?=[\p{L}\p{N}"“‘(]).*\p{L}{3}(?!\p{N})/u.test(text)) return undefined;
   if ((isFront && row.page === 1 && !isNamed) || endsPlain(candidate)) return undefined;
   const alike = known.filter((k) => keyOf(k.look) === keyOf(look));
   const levels = alike.filter((k) => k.look.capitals === look.capitals).map((k) => k.level);
@@ -276,7 +276,7 @@ const isParted = ({ above, below }: Candidate) => (above === undefined || above 
 /** A few words in bold on a line of their own, which are no sentence and no label of a figure. */
 function standsAlone(candidate: Candidate): boolean {
   const text = candidate.rows.map((r) => r.text).join(" ").trim();
-  return candidate.look.bold && isParted(candidate) && /^(?=\p{Lu}).*\p{L}{3}.*(?<![.:;,?!])$/u.test(text) && !/^(?:fig|tab|abb|algorithm)\w*\.? \d/i.test(text);
+  return candidate.look.bold && isParted(candidate) && /^(?=\p{Lu}).*\p{L}{3}(?!\p{N}).*(?<![.:;,?!])$/u.test(text) && !/^(?:fig|tab|abb|algorithm)\w*\.? \d/i.test(text);
 }
 
 /** As deep as titles of its size, or else one further down than all that are larger. */
