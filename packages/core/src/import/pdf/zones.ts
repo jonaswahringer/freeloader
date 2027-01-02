@@ -2,12 +2,12 @@ import type { Picture } from "../../format/schema.ts";
 import { captionType, isCaptionLabel, opensCaption, opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { isLanguageTag } from "./code.ts";
-import { findContents, LEADER } from "./contents.ts";
+import { findContents } from "./contents.ts";
 import type { Cell } from "./cells.ts";
-import { countWords, type Column, type Metrics, type Row } from "./layout.ts";
+import type { Column, Metrics, Row } from "./layout.ts";
 import { isAsLarge, markFigures, markFigureText } from "./figures.ts";
+import { markNotes, markNotesAbove } from "./find-notes.ts";
 import { findCounted, findPrograms } from "./programs.ts";
-import { mostCommonNear } from "./statistics.ts";
 import { findTables, type Table } from "./tables.ts";
 
 export type Zone =
@@ -59,6 +59,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   // A drawing that text follows has its caption above it.
   zones.forEach((zone, i) => { if (zone.type === "figure") markSmallPrint(rows, zones, i, metrics, claim); });
   markTextCaptions(rows, zones, metrics, claim);
+  markNotesAbove(rows, zones, metrics, claim);
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
     rows.forEach((row, i) => {
@@ -84,49 +85,6 @@ export type Claim = (index: number, zone: Zone) => void;
 function inside(row: Row, box: Box): boolean {
   const middle = row.baseline - row.size * 0.3;
   return middle > box.y0 && middle < box.y1;
-}
-
-function markNotes({ page, rows, graphics, left, right }: Column, { bodySize: usual, leading }: Metrics, claim: Claim): void {
-  // A list of the authors or an appendix can be in small type as a whole.
-  const hasText = rows.some((r) => r.size > usual - 0.7 && countWords(r) > 3);
-  const bodySize = hasText ? usual : Math.min(usual, mostCommonNear(rows, (r) => r.size, 0.25, (r) => r.text.length) ?? usual);
-  const isSmaller = (r: Row) => r.size < bodySize - 0.7;
-  const isSmall = (r: Row) => r.size < bodySize * 0.87;
-  // Everything from the first note to the foot of the column is small print.
-  const isFoot = (from: number, test = isSmaller) => from >= 0 && rows.slice(from).every((r) => test(r) && !r.mono && captionType(r.text) === undefined && !LEADER.test(r.text));
-  const lines = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && g.box.x1 - g.box.x0 > bodySize);
-  const isRule = ({ box }: PdfGraphic) => box.x0 < left + 4 && box.x1 > left && box.x1 - box.x0 < (right - left) * 0.5;
-  // Lines side by side, or with others below them, are in a table.
-  const rules = lines.filter((g) => isRule(g) && !lines.some((other) => other !== g && other.box.y0 > g.box.y0 - 1));
-  let start = -1;
-  for (const rule of rules) {
-    const at = rows.findIndex((r) => r.top > rule.box.y0 - 2 && isSmaller(r));
-    if (isFoot(at) && rows[at]!.top - rule.box.y1 < bodySize * 2) start = at;
-  }
-  // Without a rule, notes are the small rows at the foot that open with a raised number, or stand far below the text.
-  if (start < 0) {
-    const first = (test: (r: Row) => boolean) => { let i = rows.length; while (i > 0 && isFoot(i - 1, test)) i--; return i; };
-    const small = first(isSmall);
-    start = rows.findIndex((r, n) => n >= small && noteMarker(r) !== undefined);
-    const smaller = first(isSmaller);
-    const gap = smaller > 0 && smaller < rows.length ? rows[smaller]!.baseline - rows[smaller - 1]!.baseline : 0;
-    const isApart = (spaces: number) => gap > leading * bodySize * spaces;
-    // The first page has notes on the authors and on who may copy the text, and in others some are marked. More of them list where authors work.
-    const marked = rows.slice(smaller).filter((row) => noteMarker(row) !== undefined).length;
-    const isBelowText = rows.slice(0, smaller).filter((row) => !isSmaller(row) && countWords(row) > 2).length > 3;
-    const count = rows.length - smaller;
-    if (start < 0 && ((isApart(1.8) && count < 5) || (isApart(1.5) && count < 16 && isBelowText && (page === 1 || (marked > 0 && marked < 5))))) start = smaller;
-  }
-  if (start < 0) return;
-  for (let i = start; i < rows.length; i++) claim(i, { type: "note" });
-}
-
-/** The marker a footnote opens with: a number or sign, raised or in a smaller size. */
-export function noteMarker(row: Row): string | undefined {
-  const [first, second] = row.cells.flatMap((c) => c.pieces);
-  const text = first?.text.trim() ?? "";
-  if (!first || !/^(\d{1,3}|[*†‡§¶])$/.test(text)) return undefined;
-  return first.script === "superscript" || first.size < row.size - 0.3 || (second !== undefined && first.size < second.size) ? text : undefined;
 }
 
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {

@@ -42,9 +42,10 @@ test("captions: in the size of the text, with a dash, or under a label of their 
     { lines: [...USUAL, line("Table 1 – Results of the survey", 270), ...after] },
     { lines: [...USUAL, line("TABLE II", 270, { size: 8 }), line("RESULTS OF THE SURVEY", 282, { size: 6.4 }), ...after] },
     { lines: [...USUAL, line("Fig 3. A map", 270), ...after] },
+    { lines: [...USUAL, line("Fig. 4.— A plan", 270), ...after] },
     { lines: [...USUAL, line("Table 1 shows what we found.", 270), ...after] },
   );
-  assert.deepEqual(texts.filter((t) => t.startsWith("caption")), ["caption Results of the survey", "caption RESULTS OF THE SURVEY", "caption A map"]);
+  assert.deepEqual(texts.filter((t) => t.startsWith("caption")), ["caption Results of the survey", "caption RESULTS OF THE SURVEY", "caption A map", "caption A plan"]);
 });
 
 test("a sentence goes on past the words of a figure with a caption, and not past a heading or another text", async () => {
@@ -90,4 +91,27 @@ test("notes: the usual size is known although it is rounded in several ways", as
   const small = Array.from({ length: 5 }, (_, i) => line(fill("1 usual text ", 9), 300 + i * 11, { size: 9 }));
   const texts = await read({ lines: [...body, ...small], graphics: [rule(288)] });
   assert.deepEqual(texts.map((t) => t.split(" ")[0]), ["paragraph", "footnote"]);
+});
+
+test("notes: in small type at the foot, a sign before a capital opens a note, and a raised sign names it", async () => {
+  const small = (text: string, y: number) => line(text, y, { size: 8 });
+  const cited = line("The end of it all", 244);
+  const mark = line("‡", 241, { size: 6, x: cited.box.x1 });
+  const end: PdfLine = { box: { ...cited.box, x1: mark.box.x1 }, runs: [...cited.runs, ...mark.runs] };
+  const notes = [small("‡ It is a general fact that the stars,", 262), small("§ 3 and all after it say so, are far.", 271), small("∗The sun is near.", 280)];
+  const texts = await read({ lines: [...USUAL, end, ...notes] });
+  assert.deepEqual(texts.slice(1), ["footnote It is a general fact that the stars, § 3 and all after it say so, are far.", "footnote The sun is near."]);
+});
+
+test("notes: they can stand above a drawing at the foot of a page, and not in the middle of the text", async () => {
+  const note = (n: string, text: string, y: number): PdfLine => {
+    const [number, words] = [line(n, y - 3, { size: 6 }), line(text, y, { size: 8, x: PAGE.left + 3 })];
+    return { box: { ...words.box, x0: PAGE.left }, runs: [...number.runs, ...words.runs] };
+  };
+  const notes = [note("8", "Made in the north.", 260), note("9", "Made in the south.", 270)];
+  const drawing: PdfGraphic = { kind: "fill", box: { x0: 100, y0: 300, x1: 300, y1: 400 } };
+  const figure = { lines: [...USUAL, ...notes, line("Figure 1: A box.", 420, { size: 8 })], graphics: [drawing] };
+  const isNote = (text: string) => text.startsWith("footnote");
+  assert.deepEqual((await read(figure)).filter(isNote), ["footnote Made in the north.", "footnote Made in the south."]);
+  assert.deepEqual((await read({ lines: [...USUAL, ...notes, ...USUAL.map((l, i) => line(l.runs[0]!.text, 300 + i * 12))] })).filter(isNote), []);
 });

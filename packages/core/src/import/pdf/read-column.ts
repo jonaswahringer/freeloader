@@ -3,9 +3,10 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry, isLanguageTag, programEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
+import { noteMarker, withoutMarker } from "./find-notes.ts";
 import { hangsFrom, isBetweenLines, isDivided, justifiedEdges, runsOn, splitParagraphs, startsSmall, type Edges } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
-import { equationLabel, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
+import { equationLabel, LIST_MARKER, type Zone } from "./zones.ts";
 
 export interface ColumnContent {
   elements: Element[];
@@ -122,7 +123,7 @@ class Reader {
       const marker = noteMarker(row);
       if (marker !== undefined || !entry) {
         const pieces = linesOf(row);
-        entry = { marker, lines: [marker === undefined ? pieces : pieces.slice(pieces.findIndex((p) => p.text.trim()) + 1)] };
+        entry = { marker, lines: [marker === undefined ? pieces : withoutMarker(pieces, marker)] };
         this.#out.notes.push({ kind: "footnote", page: row.page, column: this.#column.index, entries: [entry], first: row, last: row, indent: 0, textIndent: 0, left: this.#column.left, right: this.#column.right });
       } else {
         entry.lines.push(linesOf(row));

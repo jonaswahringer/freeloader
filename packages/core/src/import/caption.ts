@@ -16,12 +16,12 @@ export function captionType(text: string): "figure" | "table" | "listing" | unde
  * sentence can begin with "Figure 2.1 shows" as well.
  */
 export function opensCaption(text: string): boolean {
-  return /^(?:figure|fig\.?|plate|chart|diagram|map)\s+[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?[.:]\s/i.test(text);
+  return /^(?:figure|fig\.?|plate|chart|diagram|map)\s+[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?(?:[.:]\s|\.\s?[–—])/i.test(text);
 }
 
 /** The same for what stands beside a table: "Table 2: Results", "Table 2 – Results". */
 export function opensTableCaption(text: string): boolean {
-  return /^table\s+(?:[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+)(?:[.:]|\s+[-–—])\s/i.test(text);
+  return /^table\s+(?:[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+)(?:(?:[.:]|\s+[-–—])\s|\.\s?[–—])/i.test(text);
 }
 
 /** Whether a line has nothing but the label, and the caption itself stands below. */
