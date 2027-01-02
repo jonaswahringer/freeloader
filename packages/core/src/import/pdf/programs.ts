@@ -63,7 +63,10 @@ export function findCounted(rows: readonly Row[], bodySize: number): Program[] {
     else if (numbers[i] !== undefined) programs.push({ title: [], steps: [row] });
     else if (goesOn && row.size < bodySize * 0.95 && numbers[i - 1] !== undefined && row.x0 > before!.x0 + row.size) program!.push(row);
   });
-  return programs.filter(({ steps }) => steps.filter((row) => lineNumber(row) !== undefined && row.text.length > 4).length > 1);
+  // Counted rows with cells below each other are those of a table. The words of code can stand as far apart, but anywhere.
+  const startOf = (row: Row) => row.cells[2]?.box.x0;
+  const isTable = (steps: readonly Row[]) => steps.length > 2 && steps.some((first) => startOf(first) !== undefined && steps.filter((row) => Math.abs((startOf(row) ?? -Infinity) - startOf(first)!) < 1).length * 2 > steps.length);
+  return programs.filter(({ steps }) => !isRunningText(steps) && !isTable(steps) && steps.filter((row) => lineNumber(row) !== undefined && row.text.length > 4).length > 1);
 }
 
 const isCode = (steps: readonly Row[]) => steps.filter((step) => step.mono).length * 2 > steps.length;

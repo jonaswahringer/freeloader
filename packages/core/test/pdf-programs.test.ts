@@ -69,24 +69,41 @@ test("programs: counted steps in the size of the text are code, with the caption
   assert.equal(blocks.filter((b) => b.kind === "caption").length, 1);
 });
 
-test("programs: running text is none, where its lines are counted in the margin or stand between lines below a title", async () => {
-  const words = ["The river comes down from the hills in the north and", "runs past the old mill, where the road ends today and", "nobody has lived for years. In spring the water is high", "and the fields beside it are wet until the early summer."];
-  const counted = words.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text, 100 + i * 12)]);
-  assert.deepEqual(code(await read(counted, [])), []);
-  const blocks = await read([line("Procedure 4 How to find the mill", 100), ...words.map((text, i) => line(text, 118 + i * 12))], [rule(88), rule(105), rule(160)]);
+const RIVER = [
+  "The river comes down from the hills in the north and", "runs past the old mill, where the road ends today and", "nobody has lived for years. In spring the water is high", "and the fields beside it are wet until the early summer.",
+  "The mill was built by two brothers who had come here", "from the coast. They brought their own stones with them", "and a wheel that was larger than all of the others in", "the valley, and for a while the whole village had work.",
+];
+/** Lines with their numbers in the margin, in small print. */
+const counted = (lines: readonly string[], style: (i: number) => { mono?: boolean; x?: number } = () => ({})) => lines.flatMap((text, i) => [line(`${i + 1}`, 60 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text, 60 + i * 12, style(i))]);
+
+test("programs: text between lines below a title is none", async () => {
+  const blocks = await read([line("Procedure 4 How to find the mill", 100), ...RIVER.slice(0, 4).map((text, i) => line(text, 118 + i * 12))], [rule(88), rule(105), rule(160)]);
   assert.deepEqual(code(blocks), []);
   assert.ok(blocks.some((b) => b.kind === "paragraph" && /comes down .* early summer/.test(b.items[0]!.text)));
 });
 
-test("programs: lines counted in the margin run on without their numbers, and counted code in words stays a program", async () => {
-  const words = ["The river comes down from the hills in the north and", "runs past the old mill, where the road ends today and", "nobody has lived for years. In spring the water is high", "and the fields beside it are wet until the early summer."];
-  const counted = (lines: string[], style: { mono?: boolean } = {}) => lines.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text, 100 + i * 12, style)]);
-  const blocks = await read(counted(words), []);
-  assert.ok(blocks.some((b) => b.items[0]!.text === words.join(" ")), blocks.map((b) => b.items[0]!.text).join("\n"));
+test("lines counted in the margin run on without their numbers", async () => {
+  const blocks = await read(counted(RIVER), []);
+  assert.deepEqual(code(blocks), []);
+  assert.match(blocks.map((b) => b.items[0]!.text).join(" "), new RegExp(RIVER.join(" ")));
+});
+
+test("the numbers of steps, notes, code and the rows of a table are not taken for those of lines in the margin", async () => {
+  const steps = ["take the first node out of the queue and mark it", "add all of the nodes that are near it to the queue", "go back to line 2 until nothing is left in the queue", "return the nodes in the order that they were marked"];
+  const [program] = code(await read(counted([...steps, ...steps]), []));
+  assert.deepEqual(program?.items.map((i) => i.text.trim().split(" ")[0]), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+  assert.equal(code(await read(counted(RIVER.map((text) => text.toLowerCase()), (i) => ({ x: PAGE.left + (i % 4) * 10 })), [])).length, 1);
+  const query = ["select the name from all people where age is null", "union select the name from all places where size is null"];
+  const [listing] = code(await read(counted([...query, ...query, ...query, ...query], () => ({ mono: true })), []));
+  assert.ok(listing?.items.every((i) => /^\s*\d/.test(i.text)));
+  const rows = Array.from({ length: 9 }, (_, i) => [line(`${i + 1}`, 118 + i * 12, { size: 6 }), line("a small house near the river", 118 + i * 12, { x: 70 }), line("where two brothers lived", 118 + i * 12, { x: 225 })]).flat();
+  const table = await read([line("No", 100, { size: 6 }), line("What", 100, { x: 70 }), line("Why", 100, { x: 225 }), ...rows], [rule(88), rule(105), rule(220)]);
+  assert.match(table.find((b) => b.kind === "table")?.items.map((i) => i.text).join("\n") ?? "", /9.*small house/);
+});
+
+test("programs: counted code in words is one, in capitals as well", async () => {
   const query = ["SELECT name FROM people WHERE age IS NULL", "UNION SELECT name FROM places WHERE size IS NULL", "ORDER BY name ASC LIMIT ten OFFSET five ROWS"];
-  assert.equal(code(await read(counted(query, { mono: true }), [])).length, 1);
-  const nested = words.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text.toLowerCase().slice(0, 50), 100 + i * 12, { x: PAGE.left + i * 10 })]);
-  assert.equal(code(await read(nested, [])).length, 1);
+  assert.equal(code(await read(counted(query, () => ({ mono: true })), [])).length, 1);
   const steps = ["Pick the first node of the whole graph", "Mark all of the nodes that are near it", "Stop when there are no more nodes left"];
   assert.equal(code(await read(counted(steps), [])).length, 1);
 });

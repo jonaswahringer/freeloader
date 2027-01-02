@@ -35,16 +35,26 @@ export function withoutLineNumbers(rows: readonly Row[], cut: (row: Row, x: numb
   });
 }
 
-/** Notes and the steps of a program are counted as well, but not many of them go on in the next line. */
-const FEWEST = 4;
+/** Notes, entries and steps are counted as well, but seldom as many of them look like running text. */
+const FEWEST = 8;
 
-/** Phrases that begin below each other, of which most reach the edge at the right and many go on from the line above, as no list and no code does. */
+/**
+ * Phrases that begin below each other, of which most reach the edge at the right and many go on from
+ * the line above. In some a sentence ends and the next one begins, as in no list, poem or code.
+ */
 export function isRunningText(rows: readonly Row[]): boolean {
-  const printed = rows.filter((row) => !row.mono && /\p{L}/u.test(row.text));
-  const right = Math.max(...printed.map((row) => row.x1));
-  const isMore = (share: number, test: (row: Row) => boolean) => printed.filter(test).length > printed.length * share;
-  const startOf = (row: Row) => lineNumber(row)?.textAt ?? row.x0;
-  return printed.length * 2 > rows.length && printed.some((first) => isMore(0.7, (row) => Math.abs(startOf(row) - startOf(first)) < 1))
-    && isMore(0.6, (row) => (row.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 4 && right - row.x1 < row.size * 6)
-    && isMore(0.4, (row) => /^\s*(?:\d+\s+)?\p{Ll}/u.test(row.text));
+  const lines = rows.map((row) => ({ row, x0: lineNumber(row)?.textAt ?? row.x0, text: textOf(row) })).filter(({ text }) => /\p{L}/u.test(text));
+  const right = Math.max(...lines.map(({ row }) => row.x1));
+  const isMore = (share: number, test: (line: (typeof lines)[number]) => boolean) => lines.filter(test).length > lines.length * share;
+  return lines.length * 2 > rows.length
+    && lines.some(({ x0 }) => isMore(0.7, (line) => Math.abs(line.x0 - x0) < 1))
+    && isMore(0.6, ({ row, text }) => (text.match(/\p{L}{2,}/gu)?.length ?? 0) > 4 && right - row.x1 < row.size * 6)
+    && isMore(0.4, ({ text }) => /^\p{Ll}/u.test(text))
+    && lines.some(({ text }) => /\p{Ll}[.?!]["”’)]?\s+["“‘(]?\p{Lu}/u.test(text));
+}
+
+/** What stands beside the number. Nothing where it is code or the cells of a table. */
+function textOf({ cells, text }: Row): string {
+  const runs = cells.flatMap((cell) => cell.runs).filter((run) => /\p{L}/u.test(run.text));
+  return cells.length > 2 || runs.every((run) => run.mono) ? "" : text.replace(/^\s*\d{1,3}\s+/, "").trim();
 }

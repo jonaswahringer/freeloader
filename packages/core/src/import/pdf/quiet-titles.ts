@@ -75,26 +75,32 @@ function add<T>(groups: Map<string, T[]>, key: string, item: T): void {
 }
 
 /**
- * The names of those who speak in a play or an interview, above their words: the same few come
- * back again and again after others. Between the same parts of two recipes stands a larger title.
+ * The names of those who speak in a play or an interview, above their words: most of them come back
+ * after others. Between the same parts of two recipes stands a larger title.
  */
 function findSpeakers(candidates: readonly Candidate[], { largestText }: Metrics): Set<Candidate> {
-  const byLook = new Map<string, { title: Candidate; part: number }[]>();
-  let part = 0;
-  for (const title of candidates) {
-    if (title.look.size >= largestText * 1.3) part++;
-    else if (!title.runIn && title.rows.length === 1 && (title.look.bold || title.look.capitals || title.look.italic)) add(byLook, keyOf(title.look), { title, part });
+  const byLook = new Map<string, Candidate[]>();
+  for (const c of candidates) {
+    if (!c.runIn && c.rows.length === 1 && c.look.size < largestText * 1.3 && (c.look.bold || c.look.capitals || c.look.italic)) add(byLook, keyOf(c.look), c);
   }
-  const isBack = (group: readonly { title: Candidate; part: number }[]) => {
-    const last = new Map<string, number>();
-    return group.filter(({ title, part }, i) => {
-      const key = `${part} ${title.row.text.trim()}`;
-      const before = last.get(key);
-      last.set(key, i);
-      return before !== undefined && before < i - 1;
-    }).length;
-  };
-  return new Set([...byLook.values()].filter((group) => group.length > 3 && isBack(group) * 3 >= group.length).flatMap((group) => group.map(({ title }) => title)));
+  return new Set([...byLook.values()].filter((group) => group.length > 3 && areSpeakers(group, candidates)).flat());
+}
+
+function areSpeakers(titles: readonly Candidate[], candidates: readonly Candidate[]): boolean {
+  const own = new Set(titles);
+  const { size } = titles[0]!.look;
+  const last = new Map<string, { at: number; part: number }>();
+  const back = new Set<string>();
+  let [at, part] = [0, 0];
+  for (const c of candidates) {
+    if (c.look.size > size + 0.5) part++;
+    if (!own.has(c)) continue;
+    const name = c.row.text.trim();
+    const before = last.get(name);
+    if (before && before.part === part && before.at < at - 1) back.add(name);
+    last.set(name, { at: at++, part });
+  }
+  return back.size * 2 >= last.size;
 }
 
 const statesFormula = ({ rows }: Candidate) => rows.some((row) => /[=<>≤≥∈]/.test(row.text));

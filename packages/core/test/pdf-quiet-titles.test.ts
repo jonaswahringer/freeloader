@@ -79,3 +79,9 @@ test("quiet titles: the same parts below each of several larger titles are title
   const play = [0, 1].map((n) => turns.slice(n * 3, n * 3 + 3).flatMap((name, i) => part(name, 60 + i * 80, 12)));
   assert.deepEqual(await outline(...play), []);
 });
+
+test("titles of one size: one that comes again and again between others makes them no speakers", async () => {
+  const names = ["The mill", "Summary", "The river", "Summary", "The sea", "Summary"];
+  const pages = [0, 1, 2].map((n) => names.slice(n * 2, n * 2 + 2).flatMap((name, i) => [line(name, 60 + i * 100, { size: 12, bold: true }), ...text(80 + i * 100)]));
+  assert.deepEqual(await outline(...pages), names.map((name) => `1 ${name}`));
+});

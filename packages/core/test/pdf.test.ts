@@ -393,3 +393,12 @@ test("running heads that are larger than the text go, also where they change wit
     assert.ok(!/The Mill|Book of Water/.test(blocksOf(book).map(blockText).join(" ")));
   }
 });
+
+test("large titles with a number at the top of each page or of every third one stay", async () => {
+  const body = (i: number) => [90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEFGHIJKL"[i]} `), y));
+  const lessons = await read(Array.from({ length: 6 }, (_, i) => page([line(`Lesson ${i + 1}`, 50, { size: 20 }), ...body(i)])));
+  assert.deepEqual(lessons.chapters.map((c) => c.title), [1, 2, 3, 4, 5, 6].map((n) => `Lesson ${n}`));
+  const parts = ["Reading", "Grammar", "Words"];
+  const book = await read(Array.from({ length: 9 }, (_, i) => page([line(parts[i % 3]!, 50, { size: 20 }), ...body(i)])));
+  assert.deepEqual(book.chapters.map((c) => c.title), [...parts, ...parts, ...parts]);
+});

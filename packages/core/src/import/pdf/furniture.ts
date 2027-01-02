@@ -52,7 +52,7 @@ function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
       if (!isWithin(words === "#" || isHead ? 0.16 : 0.1)) continue;
       // A title or a note can stand there as well, and only its number changes.
       const isLarge = words !== "#" && line.runs[0]!.size > bodySize + 0.5;
-      const isExact = (isLarge && (isHead || isSlide(page))) || (isHead && words !== "#" && y === last);
+      const isExact = isLarge || (isHead && words !== "#" && y === last);
       const key = isExact ? textOf(line) : words;
       const slot = `${y < page.height / 2 ? "top" : "bottom"}${Math.round(y / 2)}`;
       slots.set(slot, [...(slots.get(slot) ?? []), { page: p, line, key, isLarge }]);
@@ -75,15 +75,17 @@ function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
 const isSlide = ({ width, height }: PdfPage) => width > height;
 
 /**
- * Whether large lines at one height are the titles of slides. Some slides have the same one, and
- * others have their own, while nearly every running head comes again. On slides, a head is on nearly all of them.
+ * Whether large lines at one height are titles, as those of slides or lessons. Some pages have the
+ * same one, and others have their own, while nearly every running head comes again on the next page
+ * or the one after it. On slides, a head is on nearly all of them.
  */
 function areTitles(large: readonly Printed[], pages: readonly PdfPage[]): boolean {
-  const keys = new Map<string, Set<number>>();
-  for (const { key, page } of large) keys.set(key, (keys.get(key) ?? new Set()).add(page));
-  const counts = [...keys.values()].map((found) => found.size);
-  if (large.some(({ page }) => isSlide(pages[page]!))) return Math.max(...counts) < pages.length * 0.8;
-  return counts.filter((count) => count > 1).length < counts.length * 0.75;
+  const byKey = new Map<string, number[]>();
+  for (const { key, page } of large) byKey.set(key, [...(byKey.get(key) ?? []), page]);
+  const found = [...byKey.values()];
+  if (large.some(({ page }) => isSlide(pages[page]!))) return Math.max(...found.map((on) => on.length)) < pages.length * 0.8;
+  const again = found.filter((on) => on.some((page) => on.includes(page + 1) || on.includes(page + 2)));
+  return again.length < found.length * 0.75 && again.flat().length < large.length * 0.85;
 }
 
 /** True when nothing is printed in the two lines above and below. */

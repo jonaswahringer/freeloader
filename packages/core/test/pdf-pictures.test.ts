@@ -233,4 +233,6 @@ test("short lines of text below a drawing whose caption is above it are no label
   assert.ok(/It fell\./.test(texts) && /Nobody saw it\./.test(texts) && !/left/.test(texts), texts);
   const indented = await read([{ lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("It fell in May.", 65, 212), prose(280), prose(292)], shapes: [box(100, 90, 300, 200)] }]);
   assert.ok(indented.blocks.some((b) => blockText(b) === "It fell in May."));
+  const choices = await read([{ lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("a) 12 m", PAGE.left, 212), text("b) 15 m", 150, 212), text("c) 20 m", 250, 212), prose(280), prose(292)], shapes: [box(100, 90, 300, 200)] }]);
+  assert.match(choices.blocks.map(blockText).join(" "), /12 m\s+b\) 15 m\s+c\) 20 m/);
 });
