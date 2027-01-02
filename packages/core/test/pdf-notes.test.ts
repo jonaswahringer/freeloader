@@ -115,3 +115,10 @@ test("notes: they can stand above a drawing at the foot of a page, and not in th
   assert.deepEqual((await read(figure)).filter(isNote), ["footnote Made in the north.", "footnote Made in the south."]);
   assert.deepEqual((await read({ lines: [...USUAL, ...notes, ...USUAL.map((l, i) => line(l.runs[0]!.text, 300 + i * 12))] })).filter(isNote), []);
 });
+
+test("notes: small print with a line as wide as itself between its rows is a table", async () => {
+  const cells = (y: number, ...texts: string[]) => texts.map((text, i) => line(text, y, { size: 8, x: 100 + i * 80 }));
+  const lines = [...USUAL, ...cells(500, "", "Low", "High").slice(1), ...cells(514, "Costs", "105", "88"), ...cells(524, "Demand", "11", "25")];
+  const texts = await read({ lines: USUAL }, { lines, graphics: [rule(490, 90, 300), rule(504, 90, 300), rule(528, 90, 300)] });
+  assert.deepEqual(texts.map((t) => t.split(" ")[0]), ["paragraph", "table"]);
+});

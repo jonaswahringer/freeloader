@@ -33,14 +33,17 @@ export function markNotes({ page, rows, graphics, left, right }: Column, { bodyS
     const small = first(isSmall);
     start = rows.findIndex((r, n) => n >= small && noteMarker(r) !== undefined);
     const smaller = first(isSmaller);
+    const foot = rows.slice(smaller);
     const gap = smaller > 0 && smaller < rows.length ? rows[smaller]!.baseline - rows[smaller - 1]!.baseline : 0;
     const isApart = (spaces: number) => gap > leading * bodySize * spaces;
     // The first page has notes on the authors and on who may copy the text, and in others some are marked. More of them list where authors work.
-    const marked = rows.slice(smaller).filter((row) => noteMarker(row) !== undefined).length;
+    const marked = foot.filter((row) => noteMarker(row) !== undefined).length;
     const isBelowText = rows.slice(0, smaller).filter((row) => !isSmaller(row) && countWords(row) > 2).length > 3;
-    const count = rows.length - smaller;
+    const count = foot.length;
+    // With a line between its rows, as wide as all of them, it is a table.
+    const isTable = foot.length > 0 && lines.some(({ box }) => foot.every((r) => box.x0 < r.x0 && box.x1 > r.x1) && box.y0 > foot[0]!.baseline && box.y1 < foot.at(-1)!.baseline);
     const areAuthors = page === 1 && isApart(1.5) && count < 16 && isBelowText;
-    if (areAuthors || (start < 0 && ((isApart(1.8) && count < 5) || (isApart(1.5) && count < 16 && isBelowText && marked > 0 && marked < 5)))) start = smaller;
+    if (areAuthors || (start < 0 && !isTable && ((isApart(1.8) && count < 5) || (isApart(1.5) && count < 16 && isBelowText && marked > 0 && marked < 5)))) start = smaller;
   }
   if (start < 0) return;
   for (let i = start; i < rows.length; i++) claim(i, { type: "note" });

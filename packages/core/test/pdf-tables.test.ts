@@ -475,3 +475,24 @@ test("tables: where rows begin with a cell in each column, a line with most of t
   const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 360), rule(105, "stroke", 55, 360), rule(192, "stroke", 55, 360)]);
   assert.deepEqual(table?.slice(1), [1, 2, 3].map((n) => `Finding the stars by their light|[${n}]|All of them in one long list|A telescope and a computer`));
 });
+
+test("tables: the sign between a number and its error begins no column in the header", async () => {
+  const entry = (y: number, name: string, [a, b, error]: [string, string, string]) => row(y, [name, 70], [a, 140], [b, 190], ["18.36", 240], ["±", 272], [error, 284]);
+  const lines = [...row(100, ["one", 142], ["two", 192], ["m", 262], ["±", 270], ["s", 290]), ...entry(118, "alpha", ["33.8", "15.6", "14.33"]), ...entry(130, "beta", ["17.6", "13.6", "17.01"]), ...entry(142, "gamma", ["14.6", "10.9", "11.84"])];
+  const [table] = await tablesIn(lines, [rule(88), rule(105), rule(148)]);
+  assert.deepEqual(table?.slice(0, 2), ["|one|two|m ± s", "alpha|33.8|15.6|18.36 ± 14.33"]);
+});
+
+test("tables: names with a share in brackets make one row with a name in the middle of their two lines", async () => {
+  const entry = (y: number, name: string) => row(y, [name, 70], ["-5.0%", 170], ["-8.6%", 270]);
+  const header = [...row(100, ["Process heat", 160], ["Process heat", 260]), ...row(106, ["Potential", 70]), ...row(112, ["low (9.7%)", 165], ["mid (47.8%)", 262])];
+  const [table] = await tablesIn([...header, ...entry(132, "alpha"), ...entry(144, "beta")], [rule(88), rule(118), rule(150)]);
+  assert.deepEqual(table?.slice(0, 2), ["Potential|Process heat low (9.7%)|Process heat mid (47.8%)", "alpha|-5.0%|-8.6%"]);
+});
+
+test("tables: the words of a header can stand wide apart where each column begins with one of them", async () => {
+  const entry = (y: number, name: string) => row(y, [name, 60], ["218", 150], ["84.2", 250]);
+  const lines = [...row(100, ["Name", 60], ["Invested", 150], ["costs", 215], ["Invested", 250], ["costs", 315]), ...entry(118, "alpha"), ...entry(130, "beta"), ...entry(142, "gamma")];
+  const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 360), rule(105, "stroke", 55, 360), rule(148, "stroke", 55, 360)]);
+  assert.equal(table?.[0], "Name|Invested costs|Invested costs");
+});

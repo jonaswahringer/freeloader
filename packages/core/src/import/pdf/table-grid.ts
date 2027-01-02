@@ -222,9 +222,11 @@ function areFigures(lines: readonly Line[], gap: Gap): boolean {
 
 /** Numbers and their errors in one cell can stand apart as well: "18.36 ±  1.25". */
 function isBesideSign(lines: readonly Line[], gap: Gap): boolean {
-  const pairs = lines.flatMap(({ words }) => words.flatMap((w, i) => (i > 0 && words[i - 1]!.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 ? [words[i - 1]!.text.endsWith("±") || w.text.startsWith("±")] : [])));
+  const pairs = lines.flatMap(({ words }) => words.flatMap((w, i) => (i > 0 && words[i - 1]!.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 ? [isAroundSign(words[i - 1]!, w)] : [])));
   return pairs.length > 1 && pairs.every(Boolean);
 }
+
+const isAroundSign = (before: Word, after: Word) => before.text.endsWith("±") || after.text.startsWith("±");
 
 /** Two numbers with a dash between them that stands as close to both as words do. */
 function isRange(words: readonly Word[], size: number): boolean {
@@ -258,18 +260,18 @@ function fill({ row, words: printed }: Line, gaps: readonly Gap[], dividers: rea
   const spoken = phrasesOf({ row, words });
   const tight = tightGaps(spoken, words, gaps);
   const opens = (w: Word) => (/\d/.test(w.text) && isFigure(w.text) ? gaps : tight).some((gap) => startsAt(w, gap));
-  const startsCell = whites.map((white, i) => isWide(white, row.size) || isParted[i]! || opens(words[i]!));
+  const startsCell = whites.map((white, i) => (isWide(white, row.size) && !(i > 0 && isAroundSign(words[i - 1]!, words[i]!))) || isParted[i]! || opens(words[i]!));
   const phrases = startsCell.filter(Boolean).length;
   // As many cells as columns: each has its own, wherever it stands. Words set far apart in one column are none.
   const isEach = phrases === filled.length && new Set(words.map((word) => columnAt(middle(word), gaps))).size * 2 > phrases;
   const space = Math.min(row.size * 0.33, ...whites.filter((white) => white > row.size * 0.15)) * 1.3;
-  // Where each column starts in this line: after the widest white that touches the gap.
+  // Where each column starts in this line: right where its other cells do, or after the widest white that touches the gap.
   const starts = gaps.map((gap) => {
     if (tight.includes(gap)) return gap.x1 - 0.6;
-    const around = words.flatMap((w, i) => (i > 0 && w.x0 > gap.x0 && words[i - 1]!.x1 < gap.x1 + 1 ? [{ x: w.x0, white: whites[i]! }] : []));
+    const around = words.flatMap((w, i) => (i > 0 && w.x0 > gap.x0 && words[i - 1]!.x1 < gap.x1 + 1 ? [{ x: w.x0, white: whites[i]!, isExact: startsAt(w, gap) && isWide(whites[i]!, row.size) }] : []));
     // Centred over its column, the first cell of a header can start in the white before it.
     if (around.length === 0) return spoken.some((p) => p.x0 > gap.x0 && p.x0 < gap.x1 && middle(p) > gap.x1) ? gap.x0 : middle(gap);
-    return around.reduce((a, b) => (b.white > a.white ? b : a)).x;
+    return (around.find((a) => a.isExact) ?? around.reduce((a, b) => (b.white > a.white ? b : a))).x;
   });
   let column = 0;
   let phrase = -1;
@@ -384,7 +386,7 @@ function goesOn(group: Group, { line, filled }: Filling, widths: readonly number
   // A cell in the middle of two lines, which fill the same columns without it, has both beside it.
   const first = group.lines[0]!;
   const isSame = filled.every((words, column) => (words === undefined) === (first.filled[column] === undefined));
-  const isInWords = isHeader && ![...group.lines.map((l) => l.line), line].some(({ row }) => /\d/.test(row.text));
+  const isInWords = isHeader && ![...group.lines.map((l) => l.line), line].some(({ row }) => /\d/.test(withoutBrackets(row.text)));
   if (isInWords && group.lines.length === 2 && step < size * 0.85 && last.line.row.baseline - first.line.row.baseline < size * 0.85 && isSame) return true;
   // Sentences that go on in small letters, in however many columns.
   if (step < size * 1.5 && own.every(({ words, above }) => above !== undefined && above.length > 2 && !/[.:;!?]$/.test(textIn(above)) && /^\p{Ll}{2}/u.test(textIn(words)))) return true;
@@ -405,6 +407,9 @@ function goesOn(group: Group, { line, filled }: Filling, widths: readonly number
     return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && (isOpen || !hasRoom(above, words[0]!, size * 0.25, width));
   });
 }
+
+/** What is said of a name in brackets, as in "Process heat (21.6%)", is no name. */
+const withoutBrackets = (text: string) => text.replace(/\([^()]*\)|\[[^[\]]*\]/g, "");
 
 const textIn = (words: readonly Word[]) => words.map((w) => w.text).join(" ");
 
