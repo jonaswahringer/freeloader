@@ -89,13 +89,15 @@ function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
     if (zones[index]!.type !== "text" || row.mono || !/\p{L}/u.test(row.text) || isEntry(row, column)) return [];
     const before = column.rows[index - 1];
     const above = before && (row.baseline - before.baseline) / line;
-    const [title, rest] = splitRunIn(row) ?? [];
+    // What hangs below makes it a point or a definition in a list.
+    const isPoint = hangsBelow(row, column.rows[index + 1]);
+    const [title, rest] = (isPoint && readNumber(row.text)?.parts.length === 1 ? undefined : splitRunIn(row)) ?? [];
     if (title && rest) return [{ row: title, zoned, index, rows: [title], look: lookOf(title, column), above, below: undefined, runIn: { printed: row, rest } }];
     const next = column.rows[index + 1];
     const isFull = column.right - row.x1 < metrics.bodySize;
     const [end, text] = (isFull && next && zones[index + 1]!.type === "text" && readNumber(row.text)?.isPunctuated ? splitContinued(row, next) : undefined) ?? [];
     if (end && text) return [{ row, zoned, index, rows: [row, end], look: lookOf(row, column), above, below: undefined, runIn: { printed: next!, rest: text } }];
-    const [opening, after] = (above === undefined || above > 1.2 ? splitBoldOpening(row) : undefined) ?? [];
+    const [opening, after] = (!isPoint && (above === undefined || above > 1.2) ? splitBoldOpening(row) : undefined) ?? [];
     if (opening && after) return [{ row: opening, zoned, index, rows: [opening], look: lookOf(opening, column), above, below: undefined, runIn: { printed: row, rest: after }, isOpening: true }].filter((c) => above === undefined || above > 1.5 || isDashed(c));
     const look = lookOf(row, column);
     const rows = [row];
@@ -119,17 +121,19 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
   if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
   // "2.1" below "2" opens a title of its own.
   if (isBelowNumber(rows[0]!, next) || opensNumberedStatement(next.text)) return false;
+  // Right below the first word after the number.
+  const isUnder = rows[0]!.cells.length === 2 && Math.abs(next.x0 - rows[0]!.cells[1]!.box.x0) < 1;
   if (isDistinct(look, metrics)) {
     const own = lookOf(next, column);
     // The further words of small capitals may all begin with a small one.
     const isAlike = Math.abs(own.size - look.size) < 0.15 || (look.capitals && own.centred && (look.centred || last.x1 - last.x0 > (column.right - column.left) * 0.85) && own.size < look.size && own.size > look.size * 0.75);
     // A formula in a bold title can be in another style.
     const isBold = own.bold || (look.centred && own.centred && look.bold && next.cells[0]!.pieces[0]!.strong);
-    return isAlike && isBold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals);
+    return isAlike && isBold === look.bold && own.italic === look.italic && (!look.capitals || own.capitals || isUnder);
   }
   if (Math.abs(next.size - last.size) >= 0.15) return false;
   const after = column.rows[column.rows.indexOf(next) + 1];
-  const isFull = column.right - last.x1 < metrics.bodySize * 4 || (look.centred && lookOf(next, column).centred && last.x1 - last.x0 > (column.right - column.left) * 0.5);
+  const isFull = isUnder || column.right - last.x1 < metrics.bodySize * 4 || (look.centred && lookOf(next, column).centred && last.x1 - last.x0 > (column.right - column.left) * 0.5);
   return rows.length < 3 && isFull && after !== undefined && after.baseline - next.baseline > metrics.leading * metrics.bodySize * 1.12;
 }
 
@@ -195,6 +199,9 @@ function isOnlyNumberBold(row: Row, number: SectionNumber): boolean {
   return first!.strong && first!.text.trim().length <= number.length && !rest.some((p) => p.strong);
 }
 
+/** Whether the next line is set in below the text of this one. */
+const hangsBelow = (row: Row, next: Row | undefined) => next !== undefined && next.x0 > row.x0 + row.size * 0.5 && next.baseline - row.baseline < row.size * 1.5;
+
 /** The further lines of a point in a list are set in below its text. Those of a paragraph start at the edge. */
 function hangs(row: Row, column: Column): boolean {
   const next = column.rows[column.rows.indexOf(row) + 1];
@@ -209,9 +216,9 @@ function isInFront({ row }: Candidate, { row: first }: Candidate): boolean {
 }
 
 /** The title of the document is the largest type before the first heading. */
-function titleOf(front: readonly Candidate[], { bodySize }: Metrics): Candidate | undefined {
+function titleOf(front: readonly Candidate[], { largestText }: Metrics): Candidate | undefined {
   const largest = front.filter((c) => c.row.page === front[0]!.row.page).reduce<Candidate | undefined>((a, b) => (a && a.row.size >= b.row.size ? a : b), undefined);
-  return largest && largest.row.size >= bodySize * 1.15 ? largest : undefined;
+  return largest && largest.row.size >= largestText * 1.15 ? largest : undefined;
 }
 
 interface Known { look: Look; level: number }
@@ -227,8 +234,8 @@ function unnumberedLevel(candidate: Candidate, known: readonly Known[], isFront:
   const isNamed = UNNUMBERED.test(text);
   const isAlone = isParted(candidate);
   // Words in italics stand apart in many places, such as theorems. Only a usual title needs no type of its own.
-  const isLikeKnown = isAlone && /[\p{L}]\.$/u.test(text) && look.size > metrics.bodySize * 1.05 && known.some((k) => keyOf(k.look) === keyOf(look));
-  const isStrong = look.bold || look.capitals || look.size > metrics.bodySize * 1.05 || (isNamed && look.centred && isAlone);
+  const isLikeKnown = isAlone && /[\p{L}]\.$/u.test(text) && look.size > metrics.largestText * 1.05 && known.some((k) => keyOf(k.look) === keyOf(look));
+  const isStrong = look.bold || look.capitals || look.size > metrics.largestText * 1.05 || (isNamed && look.centred && isAlone);
   if (!isStrong || (above !== undefined && above < 1.15 && !isLabelled) || row.cells.length > 1 || text.length > 150 || (/[,;:]$|\w\.$/.test(text) && !isNamed && !isLikeKnown) || !/^[\p{L}\p{N}"“‘(].*\p{L}{3}/u.test(text)) return undefined;
   if ((isFront && row.page === 1 && !isNamed) || endsPlain(candidate)) return undefined;
   const alike = known.filter((k) => keyOf(k.look) === keyOf(look));
@@ -260,13 +267,13 @@ function bySize(look: Look, known: readonly Known[]): number {
 }
 
 /** In a document without numbers: larger type, or bold type a little larger than the text. */
-function standsOut(candidate: Candidate, { bodySize }: Metrics): boolean {
+function standsOut(candidate: Candidate, { largestText }: Metrics): boolean {
   const { row, above } = candidate;
-  const isNumber = (row.cells.length === 2 || row.size >= bodySize * 1.3) && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
+  const isNumber = (row.cells.length === 2 || row.size >= largestText * 1.3) && /^(?:\d+|[A-Z])(?:\.\d+)*\.?$/.test(row.cells[0]!.text.trim());
   if ((row.cells.length > 1 && !isNumber) || isAuthors(candidate)) return false;
-  if (row.size >= bodySize * 1.3) return true;
+  if (row.size >= largestText * 1.3) return true;
   if (candidate.look.centred && above !== undefined && standsAlone(candidate)) return true;
-  return row.bold && (above === undefined || above > 1.2) && (row.size > bodySize * 1.03 || (row.italic && row.size >= bodySize * 0.99));
+  return row.bold && (above === undefined || above > 1.2) && (row.size > largestText * 1.03 || (row.italic && row.size >= largestText * 0.99));
 }
 
 /** Several names with the signs or numbers of their notes, in large type below the title. */
@@ -312,8 +319,8 @@ function isCentred({ x0, x1, size }: Row, left: number, right: number): boolean 
 const isCapitals = (text: string) => (text.match(/\p{L}/gu)?.length ?? 0) > 2 && text === text.toUpperCase();
 
 /** Whether a title differs from running text by its type alone. */
-function isDistinct(look: Look, { bodySize }: Metrics): boolean {
-  return look.bold || look.italic || look.capitals || look.size > bodySize * 1.05;
+function isDistinct(look: Look, { largestText }: Metrics): boolean {
+  return look.bold || look.italic || look.capitals || look.size > largestText * 1.05;
 }
 
 const keyOf = (l: Look) => [Math.round(l.size * 5), l.bold, l.italic].join(" ");

@@ -160,3 +160,16 @@ test("headings: a title in capitals in the middle needs no white between it and 
   const found = await titles([line("Words: stars, moons", 60, { size: 9 }), words("I. INTRODUCTION", 72), ...text(88), words("II. METHODS", 130), ...text(146), words("III. RESULTS", 190), ...text(206)]);
   assert.deepEqual(found.filter((t) => /^I+\./.test(t)), ["I. INTRODUCTION", "II. METHODS", "III. RESULTS"]);
 });
+
+test("headings: words in bold right above a paragraph are none in the size that a part of the text is set in, such as an appendix", async () => {
+  const large = (text: string, y: number, isBold = false) => line(text, y, { size: 12, bold: isBold });
+  const appendix = [large("This part is set in larger type than the others", 470), large("and it goes on for a few lines", 484), large("A look at the sides", 512, true), large("of them all is next, and there are many", 526)];
+  const found = await titles([...paper(names, [full("Some text", 154), full("goes on", 166)]), ...appendix]);
+  assert.ok(!found.some((t) => /A look/.test(t)), found.join(" | "));
+});
+
+test("headings: a title goes on right below its first word, even where that line is short and in other letters", async () => {
+  const words = (text: string, y: number) => line(text, y, { bold: true, x: 90 });
+  const found = await titles(paper(names, [full("Some text", 154), full("goes on", 166), bold("2.1.", 200), words("THE SPEED OF", 200), words("46Sc nuclei", 212), full("They are", 236), full("fast", 248)]));
+  assert.ok(found.includes("  2.1. THE SPEED OF 46Sc nuclei"), found.join(" | "));
+});

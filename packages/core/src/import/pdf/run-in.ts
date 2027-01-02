@@ -1,6 +1,6 @@
 import type { PdfRun } from "./engine.ts";
 import { splitRow, type Row } from "./layout.ts";
-import { opensStatement, readNumber } from "./section-numbers.ts";
+import { opensNumberedStatement, opensStatement, readNumber } from "./section-numbers.ts";
 
 /**
  * Cuts a numbered title from the text that goes on in the same line: "1.2. Main results.
@@ -51,6 +51,6 @@ export function splitBoldOpening(row: Row): [title: Row, rest: Row] | undefined 
   // A formula in a title is no text after it, nor is one at its end.
   const rest = letters.slice(end);
   if (rest.some((l) => l.bold) || !/\p{L}{3}/u.test(rest.map((l) => l.text).join(""))) return undefined;
-  if (!/^\p{Lu}[\p{L}-]{4,}(?:\.[–—])?$/u.test(title) || /^proof/i.test(title) || !/\p{Lu}/u.test(letters[end]!.text)) return undefined;
+  if (!/^\p{Lu}[\p{L}\p{N}-]{4,}(?:\.[–—])?$/u.test(title) || opensNumberedStatement(row.text) || /^(?:proof|fig|tab|step|case|eq)/i.test(title) || !/\p{Lu}/u.test(letters[end]!.text)) return undefined;
   return splitRow(row, letters[end]!.x);
 }

@@ -48,6 +48,8 @@ export interface Column {
 
 export interface Metrics {
   bodySize: number;
+  /** The largest size that a good part of the text is set in, in most documents the same. Some have an appendix in another. */
+  largestText: number;
   /** Usual distance between baselines, as a multiple of the size. */
   leading: number;
   justified: boolean;
@@ -66,7 +68,8 @@ const isPaper = ({ kind, box }: PdfGraphic, { width, height }: PdfPage) => kind 
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
   const content = restoreLetters(pages.map((page) => drawnUnderscores(page.lines.filter((line) => !furniture.has(line)).map(joinOverprints), page.graphics)));
-  const bodySize = mostCommonNear(content.flat().flatMap((l) => l.runs), (r) => r.size, 0.25, (r) => r.text.trim().length) ?? 10;
+  const runs = content.flat().flatMap((l) => l.runs);
+  const bodySize = mostCommonNear(runs, (r) => r.size, 0.25, (r) => r.text.trim().length) ?? 10;
   const gutters = findGutters(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
 
   const columns: Column[] = [];
@@ -81,7 +84,14 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     });
   });
   setEdges(columns, bodySize);
-  return { metrics: { bodySize, ...measure(columns, bodySize), columns: gutters.some(Boolean) ? 2 : 1 }, columns };
+  return { metrics: { bodySize, largestText: largestText(runs, bodySize), ...measure(columns, bodySize), columns: gutters.some(Boolean) ? 2 : 1 }, columns };
+}
+
+function largestText(runs: readonly PdfRun[], bodySize: number): number {
+  const lettersAt = (size: number) => runs.reduce((n, r) => (Math.abs(r.size - size) < 0.25 ? n + r.text.trim().length : n), 0);
+  const all = runs.reduce((n, r) => n + r.text.trim().length, 0);
+  const sizes = [...new Set(runs.map((r) => r.size))].filter((size) => size > bodySize && size < bodySize * 1.3);
+  return Math.max(bodySize, ...sizes.filter((size) => lettersAt(size) > all * 0.1));
 }
 
 /** Some programs draw a ruled line as a picture of one dot, stretched. */

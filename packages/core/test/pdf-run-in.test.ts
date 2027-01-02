@@ -73,3 +73,14 @@ test("run-in titles: one that fills its line, or whose text ends with a letter i
   const found = await sections(["I.", "II.", "III."], [mixed, line("and they are all we need here.".padEnd(60, "x"), 142), line("The last one is not there.", 154), italic("2) Of the moons:", 166), line("They are as many as the stars.".padEnd(60, "x"), 178), line("None is missing.", 190)]);
   assert.deepEqual(found.map((s) => s.split(":")[0]!), ["I. Introduction", "1) Of the stars", "2) Of the moons", "II. Methods", "III. Results"]);
 });
+
+test("run-in titles: a point whose further lines hang below its text is none", async () => {
+  const found = await sections(["I.", "II.", "III."], [runIn("A. Create a list.", "We took", 154), line("them from a book.", 166, { x: 62 }), runIn("B. Sort it.", "There are", 178), line("four of them.", 190, { x: 62 })]);
+  assert.equal(found.length, 3, found.join(" | "));
+});
+
+test("run-in titles: words in bold that open paragraphs can hold digits, and labels are none", async () => {
+  const open = (...titles: string[]) => outline(...titles.flatMap((title, i) => [runIn(title, "We use the following", 130 + i * 40), line("and go on.", 142 + i * 40)]));
+  assert.equal((await open("Model-20 Details", "Model-50 Details", "Training")).length, 6);
+  assert.equal((await open("Step", "Case", "Equation")).length, 3);
+});
