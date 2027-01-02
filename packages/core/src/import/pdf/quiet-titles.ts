@@ -5,11 +5,13 @@ import { opensNumberedStatement, opensStatement } from "./section-numbers.ts";
 /**
  * Some papers print titles without numbers in the size of their text or smaller: in
  * capitals, bold or italic, alone on a line. One such line can be anything. Where several
- * look the same, they are the headings of the document, along with the `loud` ones in larger
+ * look the same, they are the headings of the document, along with `all` that are in larger
  * type. Gives each its level, and none where the size of the type says it all.
  */
-export function withQuietTitles(loud: readonly Candidate[], candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number | undefined> {
-  const quiet = repeated(candidates.filter((c) => !loud.includes(c) && isQuietTitle(c, metrics)));
+export function withQuietTitles(all: readonly Candidate[], candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number | undefined> {
+  const speakers = findSpeakers(candidates, metrics);
+  const loud = all.filter((c) => !speakers.has(c));
+  const quiet = repeated(candidates.filter((c) => !loud.includes(c) && !speakers.has(c) && isQuietTitle(c, metrics)));
   // The title of the document and its authors are larger, and there is one of each.
   const titles = loud.filter((c) => !loud.some((other) => other !== c && other.rows.includes(c.row)));
   const sections = titles.filter((c) => titles.some((other) => other !== c && sizeOf(other.look) === sizeOf(c.look) && other.look.capitals === c.look.capitals));
@@ -61,12 +63,38 @@ function isQuietTitle({ look, rows, row, runIn, above, below, index, zoned: { co
 /** Those whose look is found on three places and two pages. What states a formula doesn't count, but can be one of them. */
 function repeated(titles: readonly Candidate[]): Candidate[] {
   const byLook = new Map<string, Candidate[]>();
-  for (const title of titles) if (!statesFormula(title)) byLook.set(keyOf(title.look), [...(byLook.get(keyOf(title.look)) ?? []), title]);
-  const found = new Set([...byLook].filter(([, alike]) => alike.length > 2 && new Set(alike.map(({ row }) => row.page)).size > 1 && !areSpeakers(alike)).map(([key]) => key));
+  for (const title of titles) if (!statesFormula(title)) add(byLook, keyOf(title.look), title);
+  const found = new Set([...byLook].filter(([, alike]) => alike.length > 2 && new Set(alike.map(({ row }) => row.page)).size > 1).map(([key]) => key));
   return titles.filter(({ look }) => found.has(keyOf(look)));
 }
 
-/** The same few names again and again, as those who speak in a play or an interview have them above their words. */
-const areSpeakers = (titles: readonly Candidate[]) => titles.length > 3 && new Set(titles.map(({ row }) => row.text.trim())).size * 2 <= titles.length;
+function add<T>(groups: Map<string, T[]>, key: string, item: T): void {
+  const group = groups.get(key);
+  if (group) group.push(item);
+  else groups.set(key, [item]);
+}
+
+/**
+ * The names of those who speak in a play or an interview, above their words: the same few come
+ * back again and again after others. Between the same parts of two recipes stands a larger title.
+ */
+function findSpeakers(candidates: readonly Candidate[], { largestText }: Metrics): Set<Candidate> {
+  const byLook = new Map<string, { title: Candidate; part: number }[]>();
+  let part = 0;
+  for (const title of candidates) {
+    if (title.look.size >= largestText * 1.3) part++;
+    else if (!title.runIn && title.rows.length === 1 && (title.look.bold || title.look.capitals || title.look.italic)) add(byLook, keyOf(title.look), { title, part });
+  }
+  const isBack = (group: readonly { title: Candidate; part: number }[]) => {
+    const last = new Map<string, number>();
+    return group.filter(({ title, part }, i) => {
+      const key = `${part} ${title.row.text.trim()}`;
+      const before = last.get(key);
+      last.set(key, i);
+      return before !== undefined && before < i - 1;
+    }).length;
+  };
+  return new Set([...byLook.values()].filter((group) => group.length > 3 && isBack(group) * 3 >= group.length).flatMap((group) => group.map(({ title }) => title)));
+}
 
 const statesFormula = ({ rows }: Candidate) => rows.some((row) => /[=<>≤≥∈]/.test(row.text));

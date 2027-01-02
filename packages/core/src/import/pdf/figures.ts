@@ -79,8 +79,10 @@ export function markFigures({ rows, graphics, left, right }: Column, { bodySize,
     if (shapes.length === 0) return undefined;
     const bottom = -topOf(shapes, turned);
     let last = end - 1;
-    // In the size of the text, only the row right below the drawing can name its parts. What opens at the edge is text, however short.
-    const isOfDrawing = (row: Row, above: number) => row.size < bodySize * 0.95 || (above < bottom && row.x0 > left + bodySize);
+    // In the size of the text, only the row right below the drawing can name its parts or, in the middle, an axis.
+    const [from, to] = [Math.min(...shapes.map((g) => g.box.x0)), Math.max(...shapes.map((g) => g.box.x1))];
+    const isInMiddle = (row: Row) => row.cells.length > 1 || Math.abs(row.x0 + row.x1 - from - to) < bodySize * 4;
+    const isOfDrawing = (row: Row, above: number) => row.size < bodySize * 0.95 || (above < bottom && isInMiddle(row));
     const isLabel = (row: Row, above: number) => row.baseline - Math.max(bottom, above) < bodySize * 2.5 && !row.bold && isShort(row, place) && isOfDrawing(row, above);
     while (last + 1 < until && (rows[last + 1]!.top < bottom || isLabel(rows[last + 1]!, rows[last]!.baseline))) last++;
     return last >= end ? last : undefined;

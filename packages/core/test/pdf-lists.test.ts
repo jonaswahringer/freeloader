@@ -77,3 +77,9 @@ test("lists: an open entry goes on at the top of the next page, past a note at t
   const rest = [line(fill("Ada and from others who saw", 66), 40, { x: 66 }), line(fill("Annabella at the sea and in", 66), 52, { x: 66 }), line("the north.", 64, { x: 66 })];
   assert.equal((await read([...usual(330), ...entry, note], [...rest, ...usual(100)])).find((t) => t.startsWith("bulletList")), "bulletList One stone is larger than… the others, as is known from… Ada and from others who saw… Annabella at the sea and in… the north.");
 });
+
+test("lists: one entry that asks or calls leaves the others a list", async () => {
+  const entries = (...texts: string[]) => [...usual(200), ...texts.map((text, i) => line(`– ${text}`, 100 + i * 12, { x: 62 }))];
+  assert.deepEqual(await read(entries("bring water", "bring bread", "do not be late!", "bring a coat")), ["bulletList bring water / bring bread / do not be late! / bring a coat"]);
+  assert.deepEqual(await read(entries("What the river is", "Where does it end?", "Who lives there")), ["bulletList What the river is / Where does it end? / Who lives there"]);
+});

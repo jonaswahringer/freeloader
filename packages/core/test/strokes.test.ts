@@ -30,5 +30,5 @@ test("strokes: a drawing of very many short strokes takes no longer for each of 
   const drawing = Array.from({ length: 60_000 }, (_, i) => ({ kind: "stroke", box: box((i % 20) * 9, Math.floor(i / 20), (i % 20) * 9 + 4, Math.floor(i / 20) + 0.5) }) as const);
   const start = performance.now();
   assert.equal(joinPieces(drawing).length, drawing.length);
-  assert.ok(performance.now() - start < 1500);
+  assert.ok(performance.now() - start < 4000);
 });

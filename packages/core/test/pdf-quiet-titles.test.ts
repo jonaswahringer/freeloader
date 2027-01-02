@@ -70,3 +70,12 @@ test("quiet titles: names of speakers that come again and again are none", async
   const pages = [0, 1, 2].map(() => [...said("DOCTOR", 60), ...said("NURSE", 140), ...said("DOCTOR", 220)]);
   assert.deepEqual(await outline(...pages), []);
 });
+
+test("quiet titles: the same parts below each of several larger titles are titles, and speakers in a little larger type are none", async () => {
+  const part = (name: string, y: number, size = 10) => [line(name, y, { bold: true, size }), ...text(y + 20)];
+  const recipes = ["Bread", "Soup", "Cake"].map((name) => [line(name, 50, { size: 18, bold: true }), ...text(80), ...part("Ingredients", 150), ...part("Method", 230)]);
+  assert.deepEqual(await outline([line("A Book of Recipes", 50, { size: 24, bold: true }), ...text(80)], ...recipes).then((titles) => titles.slice(1)), ["Bread", "Soup", "Cake"].flatMap((name) => [`1 ${name}`, "2 Ingredients", "2 Method"]));
+  const turns = ["ANNA", "BEN", "ANNA", "CARL", "BEN", "ANNA"];
+  const play = [0, 1].map((n) => turns.slice(n * 3, n * 3 + 3).flatMap((name, i) => part(name, 60 + i * 80, 12)));
+  assert.deepEqual(await outline(...play), []);
+});

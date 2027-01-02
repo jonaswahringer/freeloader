@@ -195,3 +195,9 @@ test("headings: a title of three letters is one, like the numbered ones", async 
   const found = await titles([...paper(names, []), bold("Ink", 470), full("We made it", 494), full("of soot", 506)]);
   assert.ok(found.includes("Ink"), found.join(" | "));
 });
+
+test("headings: plain numbered titles are some where one of them has no text below it", async () => {
+  const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
+  const found = await titles([line("1. Introduction", 60), ...text(84), line("2. Methods", 130), line("3. Results", 154), ...text(178), line("4. Outlook", 224), ...text(248)]);
+  assert.deepEqual(found.map((title) => title.trim()), ["1. Introduction", "2. Methods", "3. Results", "4. Outlook"]);
+});

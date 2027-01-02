@@ -169,14 +169,17 @@ function haveLargeTitles(candidates: readonly Candidate[], { largestText }: Metr
   return large.some((key) => large.filter((other) => other === key).length > 2);
 }
 
-/** The next step is right below this one, or the last one right above, with no text between them. */
+/** One of three steps or more right below each other, with no text between them. */
 function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNumber | undefined): boolean {
   if (number?.parts.length !== 1) return false;
-  const countsTo = (row: Row | undefined, value: number) => {
+  const counts = (row: Row | undefined, value: number) => {
     const other = row && readNumber(row.text);
     return other?.kind === number.kind && other.parts.length === 1 && other.parts[0] === value;
   };
-  return countsTo(column.rows[index + rows.length], number.parts[0]! + 1) || countsTo(column.rows[index - 1], number.parts[0]! - 1);
+  let [before, after] = [0, 0];
+  while (counts(column.rows[index - 1 - before], number.parts[0]! - 1 - before)) before++;
+  while (counts(column.rows[index + rows.length + after], number.parts[0]! + 1 + after)) after++;
+  return before + after > 1;
 }
 
 /** Whether the number is as bold as its title. That of a point in a list often is not. */
