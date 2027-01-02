@@ -126,3 +126,11 @@ test("columns that are printed as one are one, and a cell the key can't read mus
   assert.equal(valueOf(scoreTables([table!], [[["A", "-0.67"], ["B", "?"], ["C", "12.5"]]])), 1);
   assert.equal(valueOf(scoreTables([table!], [[["A", "-0.67"], ["B", ""], ["C", "12.5"]]])), 5 / 6);
 });
+
+test("the names of columns can stand in braces or be a single sign", () => {
+  const table = (names: string) => String.raw`\documentclass{article}\begin{document}\begin{deluxetable}{lc}\tablehead{${names}}\startdata Alpha & 100 \\ Beta & 200 \enddata\end{deluxetable}\end{document}`;
+  for (const names of [String.raw`\colhead{X} & \colhead{Y}`, String.raw`\colhead X & \colhead Y`]) {
+    const { tables } = readTex("names", papersIn(new Map([["main.tex", table(names)]]))[0]!);
+    assert.deepEqual(tables[0]?.rows.map((row) => row.map((cell) => cell.text)), [["X", "Y"], ["Alpha", "100"], ["Beta", "200"]]);
+  }
+});

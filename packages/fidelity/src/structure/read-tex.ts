@@ -232,8 +232,6 @@ class Reader {
   #begin(name: string): void {
     const end = (then: () => void) => { this.#open.push({ name, end: then }); };
     if (this.#in.beginEnvironment(name)) return;
-    const body = this.#in.environments.get(name);
-    if (body) return;
     if (name === "document") { this.#words = []; this.#key.units.length = 0; return; }
     if (name === "abstract") { this.#abstract(true); return end(() => this.#abstract(false)); }
     if (/thebibliography$/.test(name)) { this.#body(name); return this.#break("cut"); }
@@ -363,11 +361,12 @@ function readRows(source: readonly Token[], read: ReadCell, joints: readonly Joi
         break;
       }
       case "tablehead": case "colhead": {
-        // Its argument holds cells like the rest of the table: go on without the braces.
-        const open = body.findIndex((t, n) => n > i && t.type === "open");
+        // Its argument holds cells like the rest of the table: go on without the braces. A single sign has none.
+        const open = body.findIndex((t, n) => n > i && t.type !== "space");
+        if (body[open]?.type !== "open") break;
         let close = open;
         for (let d = 0; close < body.length; close++) { if (body[close]!.type === "open") d++; if (body[close]!.type === "close" && --d === 0) break; }
-        if (open > 0) body = [...body.slice(0, i + 1), ...body.slice(open + 1, close), ...body.slice(close + 1)];
+        body = [...body.slice(0, i + 1), ...body.slice(open + 1, close), ...body.slice(close + 1)];
         break;
       }
       // What was set so far is the head of the first page; the head of the other pages follows.
