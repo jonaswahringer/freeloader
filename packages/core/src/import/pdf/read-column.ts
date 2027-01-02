@@ -217,7 +217,19 @@ class Reader {
     const next = this.#column.rows[this.#column.rows.indexOf(row) + 1];
     if (!DASH.test(row.text) || row.text.trimStart().startsWith("—") || row.x0 - this.#column.left < this.#m.bodySize * 0.4 || !next) return false;
     const step = next.x0 - row.x0;
-    return (step > row.size * 0.5 && step < row.size * 2 && this.#isNear(row, next)) || (Math.abs(step) < 1 && DASH.test(next.text));
+    return (step > row.size * 0.5 && step < row.size * 2 && this.#isNear(row, next)) || (Math.abs(step) < 1 && DASH.test(next.text) && !this.#isSpeech(row));
+  }
+
+  /** What people say to each other: lines with a dash of which some ask or call and others answer, or one goes on at the edge as a paragraph does. */
+  #isSpeech(row: Row): boolean {
+    const { rows } = this.#column;
+    const isSpoken = (other: Row | undefined): other is Row => other !== undefined && DASH.test(other.text) && Math.abs(other.x0 - row.x0) < 1;
+    let [from, to] = [rows.indexOf(row), rows.indexOf(row)];
+    while (isSpoken(rows[from - 1])) from--;
+    while (isSpoken(rows[to + 1])) to++;
+    const [last, after] = [rows[to]!, rows[to + 1]];
+    const isAnswered = [/[?!]["”’]?\s*$/, /[^?!"”’\s]["”’]?\s*$/].every((end) => rows.slice(from, to + 1).some((other) => end.test(other.text)));
+    return isAnswered || (after !== undefined && after.x0 < row.x0 - row.size * 0.4 && this.#isNear(last, after) && startsSmall(after));
   }
 
   #startsList(row: Row): boolean {

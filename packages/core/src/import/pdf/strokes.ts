@@ -22,9 +22,13 @@ const LONGEST_PIECE = 10;
 /** Some packages draw a ruled line in short pieces, each of which begins where the last one ends. */
 export function joinPieces(graphics: readonly PdfGraphic[]): PdfGraphic[] {
   const lines: PdfGraphic[] = [];
+  /** The lines before this one are above all pieces that are left. */
+  let from = 0;
   for (const piece of graphics.filter(isPiece).sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0)) {
-    const before = lines.findIndex((line) => isContinued(line, piece));
-    if (before < 0) lines.push(piece);
+    while (from < lines.length && lines[from]!.box.y0 < piece.box.y0 - 0.1) from++;
+    let before = from;
+    while (before < lines.length && !isContinued(lines[before]!, piece)) before++;
+    if (before === lines.length) lines.push(piece);
     else lines[before] = { ...piece, box: { ...piece.box, x0: lines[before]!.box.x0, x1: Math.max(lines[before]!.box.x1, piece.box.x1) } };
   }
   return [...graphics.filter((g) => !isPiece(g)), ...lines];

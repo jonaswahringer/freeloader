@@ -55,16 +55,18 @@ function isQuietTitle({ look, rows, row, runIn, above, below, index, zoned: { co
     && (above === undefined || above > 1.3) && below !== undefined && (below > 1.15 || (look.bold && (above === undefined || above > 1.5)))
     && after.some((next) => Math.abs(next.size - bodySize) < 0.3 && (after.length < 4 || next.x1 - next.x0 > (column.right - column.left) * 0.5))
     && countWords(after[0]!) > 1 && /^["“‘(]?\p{Lu}/u.test(after[0]!.text.trim())
-    && text.length < 120 && /^\p{Lu}.*\p{L}{3}.*[^.:;,]$/u.test(text) && !opensStatement(text) && !opensNumberedStatement(text);
+    && text.length < 120 && /^(?=\p{Lu}).*\p{L}{3}.*(?<![.:;,])$/u.test(text) && !opensStatement(text) && !opensNumberedStatement(text);
 }
 
 /** Those whose look is found on three places and two pages. What states a formula doesn't count, but can be one of them. */
 function repeated(titles: readonly Candidate[]): Candidate[] {
-  const plain = titles.filter((c) => !statesFormula(c));
-  return titles.filter(({ look }) => {
-    const alike = plain.filter((other) => keyOf(other.look) === keyOf(look));
-    return alike.length > 2 && new Set(alike.map(({ row }) => row.page)).size > 1;
-  });
+  const byLook = new Map<string, Candidate[]>();
+  for (const title of titles) if (!statesFormula(title)) byLook.set(keyOf(title.look), [...(byLook.get(keyOf(title.look)) ?? []), title]);
+  const found = new Set([...byLook].filter(([, alike]) => alike.length > 2 && new Set(alike.map(({ row }) => row.page)).size > 1 && !areSpeakers(alike)).map(([key]) => key));
+  return titles.filter(({ look }) => found.has(keyOf(look)));
 }
+
+/** The same few names again and again, as those who speak in a play or an interview have them above their words. */
+const areSpeakers = (titles: readonly Candidate[]) => titles.length > 3 && new Set(titles.map(({ row }) => row.text.trim())).size * 2 <= titles.length;
 
 const statesFormula = ({ rows }: Candidate) => rows.some((row) => /[=<>≤≥∈]/.test(row.text));

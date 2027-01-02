@@ -25,3 +25,10 @@ test("strokes: short pieces that touch are one line, and two whole lines that to
   const apart = [[stroke(50, 200.2), stroke(200, 340)], [stroke(50, 53), stroke(55, 58)]];
   for (const lines of apart) assert.deepEqual(joinPieces(lines), lines);
 });
+
+test("strokes: a drawing of very many short strokes takes no longer for each of them", () => {
+  const drawing = Array.from({ length: 60_000 }, (_, i) => ({ kind: "stroke", box: box((i % 20) * 9, Math.floor(i / 20), (i % 20) * 9 + 4, Math.floor(i / 20) + 0.5) }) as const);
+  const start = performance.now();
+  assert.equal(joinPieces(drawing).length, drawing.length);
+  assert.ok(performance.now() - start < 1500);
+});

@@ -20,6 +20,13 @@ test("lists: entries that open with a dash are a list where their lines hang or 
   assert.deepEqual(await read([line("– One.", 100, { x: 56 }), line("– Two.", 112, { x: 56 }), ...usual(160)]), ["bulletList One. / Two."]);
 });
 
+test("lists: what people say to each other after dashes is none", async () => {
+  const spoken = [line("– Who is there?", 100, { x: 62 }), line("– Nobody.", 112, { x: 62 }), line("– Then come in.", 124, { x: 62 })];
+  assert.ok(!(await read([...usual(200), ...spoken])).some((t) => t.startsWith("bulletList")));
+  const long = [line("– Nobody is there.", 100, { x: 62 }), line(fill("– Then come in and tell us", 62), 112, { x: 62 }), line("what you have seen.", 124)];
+  assert.ok(!(await read([...usual(200), ...long])).some((t) => t.startsWith("bulletList")));
+});
+
 test("lists: a dash in the middle of a sentence or before a source opens none", async () => {
   const sentence = [line(fill("The sea was calm"), 100), line(fill("– as it had been for days"), 112), line("when they left.", 124)];
   const source = line("— A sailor of the north", 150, { x: 200 });

@@ -64,3 +64,9 @@ test("quiet titles: those in bold can stand right above their text", async () =>
   const pages = ["The data set", "The names of them", "How they are counted"].map((title) => [...text(60), line(title, 110, { bold: true }), ...text(122)]);
   assert.deepEqual(await outline(...pages), ["1 The data set", "1 The names of them", "1 How they are counted"]);
 });
+
+test("quiet titles: names of speakers that come again and again are none", async () => {
+  const said = (name: string, y: number) => [line(name, y, { bold: true }), ...text(y + 20)];
+  const pages = [0, 1, 2].map(() => [...said("DOCTOR", 60), ...said("NURSE", 140), ...said("DOCTOR", 220)]);
+  assert.deepEqual(await outline(...pages), []);
+});

@@ -190,3 +190,8 @@ test("headings: counted steps in the type of the text are none, with white betwe
   const found = await titles([full("Some text", 60), full("goes on", 72), ...steps.map((step, i) => line(step, 100 + i * 20)), full("Then it", 180), full("works", 192)]);
   assert.ok(!found.some((title) => /cover|lever/.test(title)), found.join(" | "));
 });
+
+test("headings: a title of three letters is one, like the numbered ones", async () => {
+  const found = await titles([...paper(names, []), bold("Ink", 470), full("We made it", 494), full("of soot", 506)]);
+  assert.ok(found.includes("Ink"), found.join(" | "));
+});
