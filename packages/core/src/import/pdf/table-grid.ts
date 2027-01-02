@@ -33,7 +33,7 @@ interface Word {
 interface Line {
   row: Row;
   words: Word[];
-  /** Has words that stand apart. A heading across several columns has none. */
+  /** Has words that stand apart, or nothing but figures. A heading across several columns has neither. */
   isRegular: boolean;
 }
 
@@ -76,7 +76,7 @@ const isWide = (gap: number, size: number) => gap > size * 0.5;
 function linesOf(rows: readonly Row[]): Line[] {
   return rows.map((row) => {
     const words = row.cells.flatMap(wordsOf).sort((a, b) => a.x0 - b.x0);
-    return { row, words, isRegular: phrasesOf({ row, words }).length > 1 };
+    return { row, words, isRegular: phrasesOf({ row, words }).length > 1 || (words.length > 2 && words.every((w) => isFigure(w.text))) };
   });
 }
 
@@ -179,19 +179,25 @@ function onlyColumns(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
   return least > 0.5 ? [...gaps] : onlyColumns(gaps.filter((_, i) => i !== shares.indexOf(least)), lines);
 }
 
-/** Figures with a white between them in several lines are never one cell, however close, but for groups of three: "12 345". */
+/** Figures with a white between them in several lines are never one cell, however close, but for groups of three: "12 345", and ranges: "1202 - 2011". */
 function areFigures(lines: readonly Line[], gap: Gap): boolean {
   const pairs = lines.flatMap(({ row, words }) => words.flatMap((w, i) => {
     const before = words[i - 1];
-    return before && before.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 ? [{ before: before.text, after: w.text, isWide: isWide(w.x0 - before.x1, row.size) }] : [];
+    return before && before.x1 <= gap.x0 + 0.5 && w.x0 >= gap.x1 - 0.5 && !isRange(words.slice(Math.max(0, i - 2), i + 1), row.size) && !isRange(words.slice(i - 1, i + 2), row.size) ? [{ before: before.text, after: w.text, isWide: isWide(w.x0 - before.x1, row.size) }] : [];
   }));
   const close = pairs.filter((p) => !p.isWide);
   const areGroups = close.every(({ before, after }) => /^\d{1,3}$/.test(before) && /^\d{3}\b/.test(after));
   return pairs.length > 2 && !areGroups && close.every(({ before, after }) => !before.endsWith(",") && isFigure(before) && isFigure(after));
 }
 
-/** A number, or the dash where there is none. */
-const isFigure = (text: string) => /^(?:[+\-−–—]?[\d.,]*\d(?:[-−±]\d[\d.]*)?%?|[\-−–—])$/.test(text);
+/** Two numbers with a dash between them that stands as close to both as words do. */
+function isRange(words: readonly Word[], size: number): boolean {
+  const [from, dash, to] = words;
+  return to !== undefined && /^[-–—]$/.test(dash!.text) && /\d$/.test(from!.text) && /^\d/.test(to.text) && !isWide(dash!.x0 - from!.x1, size) && !isWide(to.x0 - dash!.x1, size);
+}
+
+/** A number, also with its error as in "0.97(6)", or the dash where there is none. */
+const isFigure = (text: string) => /^(?:[+\-−–—]?[\d.,]*\d(?:[-−±]\d[\d.]*)?(?:\([\d.]+\))*%?|[\-−–—])$/.test(text);
 
 const middle = ({ x0, x1 }: { x0: number; x1: number }) => (x0 + x1) / 2;
 const columnAt = (x: number, gaps: readonly Gap[]) => gaps.filter((g) => middle(g) < x).length;

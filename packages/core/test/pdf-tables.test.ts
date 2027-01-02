@@ -329,3 +329,15 @@ test("tables: a double line drawn in short pieces is one line as well", async ()
   const side = { kind: "stroke", box: { x0: 60, x1: 60.5, y0: 110, y1: 114 } } as const;
   assert.deepEqual(await tablesIn(lines, [rule(88), ...inPieces(105), ...inPieces(107.5), rule(138), side]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
 });
+
+test("tables: numbers with their errors have a column each, however close they stand", async () => {
+  const close = (y: number, n: string, a: string, b: string, c: string) => row(y, [n, 70], [a, 84], [b, 133], [c, 182]);
+  const lines = [...row(100, ["L", 70], ["ab", 95], ["cd", 145], ["ef", 195]), ...close(120, "24", "0.9705(6)", "0.9471(1)", "1.0131(5)"), ...close(133, "32", "0.9737(5)", "0.9536(1)", "1.0201(6)"), ...close(146, "48", "0.9774(8)", "0.9597(2)", "1.0301(7)")];
+  assert.deepEqual(await tablesIn(lines, [rule(88, "stroke", 60, 240), rule(105, "stroke", 60, 240), rule(151, "stroke", 60, 240)]), [["L|ab|cd|ef", "24|0.9705(6)|0.9471(1)|1.0131(5)", "32|0.9737(5)|0.9536(1)|1.0201(6)", "48|0.9774(8)|0.9597(2)|1.0301(7)"]]);
+});
+
+test("tables: a range of years is one cell", async () => {
+  const years = (y: number, name: string, from: string, to: string) => row(y, [name, 70], [from, 180], ["-", 203], [to, 211], ["12", 300]);
+  const lines = [...row(100, ["Town", 70], ["Named between", 170], ["Streets", 290]), ...years(120, "Paris", "1202", "2011"), ...years(133, "Vienna", "1778", "2018"), ...years(146, "London", "1030", "2013")];
+  assert.deepEqual(await tablesIn(lines, [rule(88), rule(105), rule(151)]), [["Town|Named between|Streets", "Paris|1202 - 2011|12", "Vienna|1778 - 2018|12", "London|1030 - 2013|12"]]);
+});
