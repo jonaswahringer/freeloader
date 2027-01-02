@@ -134,6 +134,14 @@ test("a running head goes as well where a small sheet is printed on a large one"
   assert.ok(!blocksOf(book).map(blockText).some((text) => /THE TITLE|WRITER/.test(text)));
 });
 
+test("the titles of slides stay, though several are the same and all stand at one height", async () => {
+  const titles = ["Aims", "Method", "Method", "Results", "Results", "Results", "Results", "Outlook"];
+  for (const y of [45, 90]) {
+    const book = await read(titles.map((title, i) => page([line(title, y, { size: 20 }), line(full(`What slide ${"ABCDEFGH"[i]} says `), 200), line("ends here.", 214)])));
+    assert.deepEqual(book.chapters.map((c) => c.title), titles);
+  }
+});
+
 /** Pages that open and end with the given lines, and hold prose in between. */
 const pagesWith = (count: number, extra: (n: number) => { top?: PdfLine[]; bottom?: PdfLine[] }) => Array.from({ length: count }, (_, i) => {
   const { top = [], bottom = [] } = extra(i + 1);

@@ -25,7 +25,13 @@ const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").replace(
 const baselineOf = (line: PdfLine) => line.runs[0]!.baseline;
 
 /** A line in a margin, and what it says apart from its numbers. */
-interface Printed { page: number; line: PdfLine; key: string }
+interface Printed {
+  page: number;
+  line: PdfLine;
+  key: string;
+  /** Much larger than the text, as the title of a slide is and a running head seldom. */
+  isLarge: boolean;
+}
 
 /**
  * Found by where they are: the same baseline in the top or bottom margin of many
@@ -45,24 +51,32 @@ function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
       const isHead = (y === first || y === last) && !isWithin(0.1);
       if (!isWithin(words === "#" || isHead ? 0.16 : 0.1)) continue;
       // A title or a note can stand there as well, and only its number changes.
-      const isExact = isHead && words !== "#" && (y === last || line.runs[0]!.size > bodySize + 0.5);
+      const { size } = line.runs[0]!;
+      const isLarge = words !== "#" && size > bodySize * 1.25;
+      const isExact = isLarge || (isHead && words !== "#" && (y === last || size > bodySize + 0.5));
       const key = isExact ? textOf(line) : words;
       const slot = `${y < page.height / 2 ? "top" : "bottom"}${Math.round(y / 2)}`;
-      slots.set(slot, [...(slots.get(slot) ?? []), { page: p, line, key }]);
+      slots.set(slot, [...(slots.get(slot) ?? []), { page: p, line, key, isLarge }]);
     }
   });
   return [...slots.values()].flatMap((slot) => {
     const onPages = new Set(slot.map((s) => s.page)).size;
     if (onPages < Math.max(3, pages.length * 0.25)) return [];
     // Signs that stand side by side on one page repeat nothing.
-    const isRepeated = (s: Printed) => slot.some((o) => o.page !== s.page && o.key === s.key);
+    const isRepeated = (s: Printed) => {
+      const same = slot.filter((o) => o.page !== s.page && o.key === s.key);
+      return same.length > 0 && (!s.isLarge || isOnMost([s, ...same].map((o) => o.page), pages.length));
+    };
     const repeated = slot.filter(isRepeated);
     const repeating = new Set(repeated.map((s) => s.page));
     if (repeating.size < onPages * 0.6 || repeated.length < slot.length * 0.6) return [];
     // The name of a chapter of one page is beside the page number, or far from the text. A line of the text is neither.
-    return slot.filter((s) => repeated.includes(s) || repeating.has(s.page) || isApart(s.line, pages[s.page]!)).map((s) => s.line);
+    return slot.filter((s) => repeated.includes(s) || (!s.isLarge && (repeating.has(s.page) || isApart(s.line, pages[s.page]!)))).map((s) => s.line);
   });
 }
+
+/** On most pages, or on every other one. Several slides can have the same title as well, but fewer and in a row. */
+const isOnMost = (found: readonly number[], count: number) => found.length > count / 2 || (found.length > count / 4 && found.every((p) => p % 2 === found[0]! % 2));
 
 /** True when nothing is printed in the two lines above and below. */
 function isApart(line: PdfLine, page: PdfPage): boolean {
