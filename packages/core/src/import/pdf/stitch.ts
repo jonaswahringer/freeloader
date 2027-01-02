@@ -49,7 +49,9 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics.leading);
     const finished = isFinished(a);
     if (TEXTS.has(a.kind) && !finished && goesOnInSmall(a, b)) return true;
-    if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
+    // A paragraph whose further lines go back to the edge is no rest of an entry.
+    const isNew = finished && b.opens && b.entries[0]!.lines.length > 1;
+    if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && !isNew && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
     if (a.kind !== "paragraph") return false;
     if (b.continues) return true;
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;

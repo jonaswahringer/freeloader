@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { importPdf, type PdfEngine, type PdfLine } from "../src/index.ts";
+import { blocksOf, line, PAGE, valid } from "./helpers.ts";
+
+/** Words up to the right edge, as in a justified line. */
+const fill = (text: string, x = PAGE.left) => text.padEnd((PAGE.right - x) / 5, "x");
+const usual = (y: number) => Array.from({ length: 12 }, (_, i) => line(fill("Usual text. "), y + i * 12));
+
+/** The blocks that are no usual text, with a slash between entries and a mark before those inside another one. */
+async function read(...pages: PdfLine[][]): Promise<string[]> {
+  const engine: PdfEngine = { open: async () => ({ pageCount: pages.length, page: async (i) => ({ ...PAGE, lines: pages[i]!, graphics: [] }), drawing: async () => "<svg/>", close: () => {} }) };
+  const blocks = blocksOf(valid(await importPdf(new Uint8Array([1]), engine, { name: "book.pdf" })));
+  return blocks.map((b) => `${b.kind} ${b.items.map((i) => (i.depth ? "> " : "") + i.text.replace(/x{2,}/g, "…")).join(" / ")}`).filter((t) => !t.includes("Usual"));
+}
+
+test("lists: entries that open with a dash are a list where their lines hang or another dash follows", async () => {
+  const hanging = [line(fill("– The first is long", 56), 100, { x: 56 }), line("and goes on.", 112, { x: 66 }), line("– The second.", 124, { x: 56 })];
+  assert.deepEqual(await read([...hanging, ...usual(160)]), ["bulletList The first is long… and goes on. / The second."]);
+  assert.deepEqual(await read([line("– One.", 100, { x: 56 }), line("– Two.", 112, { x: 56 }), ...usual(160)]), ["bulletList One. / Two."]);
+});
+
+test("lists: a dash in the middle of a sentence or before a source opens none", async () => {
+  const sentence = [line(fill("The sea was calm"), 100), line(fill("– as it had been for days"), 112), line("when they left.", 124)];
+  const source = line("— A sailor of the north", 150, { x: 200 });
+  assert.ok(!(await read([...sentence, source, ...usual(200)])).some((t) => t.startsWith("bulletList")));
+});
+
+test("lists: entries with numbers at the edge of the text are a list when they count and their lines hang", async () => {
+  const entry = (n: number, y: number) => [line(fill(`${n}. Take the stone`, 52), y, { x: 52 }), line("and throw it.", y + 12, { x: 64 })];
+  assert.deepEqual(await read([line("There are two steps:", 88), ...entry(1, 100), ...entry(2, 124), ...usual(160)]), ["paragraph There are two steps:", "numberedList Take the stone… and throw it. / Take the stone… and throw it."]);
+  const sentence = [line(fill("They went there in two ways:"), 88), line(fill("1) by sea, as it is"), 100), line(fill("the shortest way, and"), 112), line("2) by land.", 124)];
+  assert.equal((await read([...sentence, ...usual(160)])).length, 1);
+});
+
+test("lists: an entry goes on below a bold name that is a little smaller", async () => {
+  const name = line("– Step 1: Find all of the stones on the shore. ", 100, { x: 56, size: 9.5, bold: true });
+  const rest = line("Then", 100, { x: name.box.x1, size: 10 });
+  const first: PdfLine = { box: { ...name.box, x1: rest.box.x1 }, runs: [...name.runs, ...rest.runs] };
+  assert.deepEqual(await read([first, line("count them.", 112, { x: 66 }), ...usual(160)]), ["bulletList Step 1: Find all of the stones on the shore. Then count them."]);
+});
+
+test("lists: a number that opens no count goes on with the entry", async () => {
+  const entry = [line(fill("• The stones weigh from 313 to 736 (205–", 56), 100, { x: 56 }), line("990) pounds.", 112, { x: 68 })];
+  assert.deepEqual(await read([...entry, ...usual(160)]), ["bulletList The stones weigh from 313 to 736 (205–… 990) pounds."]);
+});
+
+test("lists: a new paragraph at the top of the next page is no rest of the last entry", async () => {
+  const entries = [line(fill("• One stone is larger than", 56), 544, { x: 56 }), line("the others.", 556, { x: 66 })];
+  const top = [line(fill("Here begins a thought", 66), 100, { x: 66 }), line("that is new.", 112)];
+  assert.deepEqual(await read([...usual(380), ...entries], [...top, ...usual(160)]), ["bulletList One stone is larger than… the others.", "paragraph Here begins a thought… that is new."]);
+});

@@ -20,7 +20,6 @@ const ORNAMENT = /^[⁂*•·✦✧❦❧~–—\s]{1,9}$/;
 /** In a list of contents a title can be so long that only a few dots have room. */
 const ENTRY_END = /\s*(?:[·.…]\s*){5,}$|(?:\s[·.…]){2,}\s*$/;
 const ATTRIBUTION = /^(?:—|–|--)\s*(?=\S)/;
-/** A dash marks an entry only below an entry with another marker; elsewhere it is speech or a source. */
 const DASH = /^\s*[–—-](?=\s)/;
 
 /** Reads one column from top to bottom into elements. `zones` says what each row is part of. */
@@ -211,7 +210,16 @@ class Reader {
     this.#push("equation", rows, [{ lines }], { label: label && [label.pieces], picture });
   }
 
+  /** A dash marks an entry where the lines below hang from it or open with one as well. Elsewhere it is speech, a source or a part of a sentence. */
+  #opensWithDash(row: Row): boolean {
+    const next = this.#column.rows[this.#column.rows.indexOf(row) + 1];
+    if (!DASH.test(row.text) || row.text.trimStart().startsWith("—") || row.x0 - this.#column.left < this.#m.bodySize * 0.4 || !next) return false;
+    const step = next.x0 - row.x0;
+    return (step > row.size * 0.5 && step < row.size * 2 && this.#isNear(row, next)) || (Math.abs(step) < 1 && DASH.test(next.text));
+  }
+
   #startsList(row: Row): boolean {
+    if (this.#opensWithDash(row)) return true;
     const match = LIST_MARKER.exec(row.text);
     if (!match) return false;
     if (match[1]) return true;
@@ -223,30 +231,39 @@ class Reader {
     return Number.parseInt(match[2]!, 10) === Number.parseInt(before ?? "", 10) + 1 && row.x0 > this.#column.left + this.#m.bodySize * 0.4;
   }
 
+  /** The next row that is not set in further than "1." opens with "2.". */
+  #isCounted(row: Row): boolean {
+    const below = this.#column.rows.slice(this.#column.rows.indexOf(row) + 1).find((other) => other.x0 < row.x0 + row.size * 0.4);
+    return below !== undefined && LIST_MARKER.exec(below.text)?.[2] === "2" && Math.abs(below.x0 - row.x0) < 1;
+  }
+
   #list(): void {
     const opener = this.#row()!;
-    const kind = LIST_MARKER.exec(opener.text)![1] ? "bulletList" : "numberedList";
+    const main = LIST_MARKER.exec(opener.text);
+    const kind = !main || main[1] ? "bulletList" : "numberedList";
     const entries: Entry[] = [];
     let textX = 0;
     const rows = this.#take((row, zone, last) => {
       if (zone.type !== "text") return false;
-      const match = LIST_MARKER.exec(row.text);
-      if (match && Math.abs(row.x0 - opener.x0) < 3 && Boolean(match[1]) === (kind === "bulletList")) {
+      const match = LIST_MARKER.exec(row.text) ?? (main ? null : DASH.exec(row.text));
+      const isBullet = match !== null && match[2] === undefined;
+      if (match && Math.abs(row.x0 - opener.x0) < 3 && isBullet === (kind === "bulletList")) {
         const pieces = linesOf(row);
         const marker = match[0].trim();
         entries.push({ marker, lines: [dropPrefix(pieces, match[0].length)] });
         textX = row.cells[1]?.box.x0 ?? 0;
         return true;
       }
-      // A list inside an entry of this one.
+      // A list inside an entry of this one. A number that opens no count is a part of the text, as in "(205–990)".
       const deeper = match?.[0] ?? DASH.exec(row.text)?.[0];
-      if (last && deeper !== undefined && row.x0 > opener.x0 + this.#m.bodySize * 0.8 && Boolean(match?.[1] ?? deeper) === (kind === "bulletList")) {
+      const isNext = !match?.[2] || /^[1ai]$/.test(match[2]) || entries.at(-1)?.depth === 1;
+      if (last && deeper !== undefined && row.x0 > opener.x0 + this.#m.bodySize * 0.8 && kind === "bulletList" && isNext) {
         entries.push({ marker: deeper.trim(), depth: 1, lines: [dropPrefix(linesOf(row), deeper.length)] });
         textX = row.cells[1]?.box.x0 ?? 0;
         return true;
       }
       const hangs = row.x0 > opener.x0 + this.#m.bodySize * 0.4 && (textX === 0 || Math.abs(row.x0 - textX) < 4);
-      if (!last || !hangs || row.baseline - last.baseline > this.#m.leading * this.#m.bodySize * 1.25 || Math.abs(row.size - last.size) > 0.3) return false;
+      if (!last || !hangs || row.baseline - last.baseline > this.#m.leading * this.#m.bodySize * 1.25 || !isSameSize(last, row)) return false;
       textX = row.x0;
       entries[entries.length - 1]!.lines.push(linesOf(row));
       return true;
@@ -304,8 +321,9 @@ class Reader {
   /** Whether a row in the middle of running text begins something else. */
   #startsOther(row: Row): boolean {
     if (row.besideDropCap) return false;
+    if (this.#opensWithDash(row)) return true;
     const match = LIST_MARKER.exec(row.text);
-    if (match && (match[1] || match[2] === "1") && (row.cells.length > 1 || match[1] || row.x0 > this.#column.left + this.#m.bodySize * 0.4)) return true;
+    if (match && (match[1] || match[2] === "1") && (row.cells.length > 1 || match[1] || row.x0 > this.#column.left + this.#m.bodySize * 0.4 || this.#isCounted(row))) return true;
     if (row.cells.length > 1 && equationLabel(row, this.#column)) return true;
     if (ORNAMENT.test(row.text) || LEADER.test(row.text)) return true;
     const inset = row.x0 - this.#column.left > this.#m.bodySize * 1.7;
@@ -314,6 +332,12 @@ class Reader {
 }
 
 // MARK: Rows and lines
+
+/** A bold name can be a little smaller than the text after it, so what counts is where one row ends and the other begins. */
+function isSameSize(above: Row, row: Row): boolean {
+  const end = above.cells.at(-1)!.pieces.at(-1)!.size;
+  return Math.abs(above.size - row.size) <= 0.3 || Math.abs(end - row.cells[0]!.pieces[0]!.size) <= 0.3;
+}
 
 function linesOf(row: Row): TextLine {
   const out: Piece[] = [];
