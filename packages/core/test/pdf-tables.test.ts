@@ -341,3 +341,20 @@ test("tables: a range of years is one cell", async () => {
   const lines = [...row(100, ["Town", 70], ["Named between", 170], ["Streets", 290]), ...years(120, "Paris", "1202", "2011"), ...years(133, "Vienna", "1778", "2018"), ...years(146, "London", "1030", "2013")];
   assert.deepEqual(await tablesIn(lines, [rule(88), rule(105), rule(151)]), [["Town|Named between|Streets", "Paris|1202 - 2011|12", "Vienna|1778 - 2018|12", "London|1030 - 2013|12"]]);
 });
+
+test("tables: a line under some columns keeps rows apart, and a label in the middle of them stands beside the first", async () => {
+  const lines = [
+    ...row(99, ["add", 190], ["a + b", 250]), ...row(104.5, ["Sums", 70]), ...row(110, ["take", 190], ["a - b", 250]),
+    ...row(127, ["times", 190], ["a * b", 250]), ...row(132.5, ["Products", 70]), ...row(138, ["over", 190], ["a / b", 250]),
+    ...row(155, ["none", 190], ["a", 250]), ...row(171, ["Else", 70], ["zero", 190], ["0", 250]),
+  ];
+  const graphics = [rule(88), rule(101.5, "stroke", 180, 340), rule(115), rule(129.5, "stroke", 180, 340), rule(143), rule(160), rule(176), ...upright(180, 99, 110, 127, 138, 155, 171), ...upright(240, 99, 110, 127, 138, 155, 171)];
+  assert.deepEqual(await tablesIn(lines, graphics), [["Sums|add|a + b", "|take|a - b", "Products|times|a * b", "|over|a / b", "|none|a", "Else|zero|0"]]);
+});
+
+test("tables: what stands here and there between two drawn lines is one column", async () => {
+  const lines = [["Event", "Time", "Place in time"], ["A", "8", "one"], ["B", "18", "two"], ["C", "24", "six"], ["D", "25", "ten"]].flatMap(([event, time, place], i) =>
+    row(100 + i * 16, [event!, 70], [time!, 130], [place!, i === 0 ? 220 : 170 + i * 30]));
+  const graphics = [rule(88), ...Array.from({ length: 5 }, (_, i) => rule(105 + i * 16)), ...upright(120, 100, 116, 132, 148, 164), ...upright(160, 100, 116, 132, 148, 164)];
+  assert.deepEqual(await tablesIn(lines, graphics), [["Event|Time|Place in time", "A|8|one", "B|18|two", "C|24|six", "D|25|ten"]]);
+});

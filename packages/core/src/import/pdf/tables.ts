@@ -1,7 +1,7 @@
 import { opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { splitRow, type Row } from "./layout.ts";
-import { readGrid, type Divider, type Grid } from "./table-grid.ts";
+import { readGrid, type Parted, type Divider, type Grid } from "./table-grid.ts";
 
 export interface Table extends Grid {
   /** Everything printed in it, from the top. */
@@ -118,10 +118,20 @@ function readPart({ bands, top, mostTight, isLined }: Part, shapes: readonly Box
   const printed = bands.flat();
   const marks = marksIn(shapes, printed);
   if (isAlgorithm(printed) || (isDrawing(marks, printed) && !(isLined && areDashes(marks))) || isFormula(printed, mostTight)) return undefined;
-  // Longer than the line of a fraction or the bar over a sign.
-  const isParted = (above: Row, below: Row) => shapes.some((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > above.size * 2.5 && b.y0 > above.baseline && b.y1 < below.baseline - below.size * 0.5);
-  const grid = readGrid(bands, dividersOf(shapes, top, printed), isParted);
+  const dividers = dividersOf(shapes, top, printed);
+  const grid = readGrid(bands, dividers, partedBy(shapes, [top.x0, ...dividers.map(({ x }) => x), top.x1]));
   return grid && grid.rows.length > 1 && !isScattered(grid) ? { ...grid, printed } : undefined;
+}
+
+/** Lines below some columns of a table, whose columns have borders drawn at `borders`, or none but at its edges. */
+function partedBy(shapes: readonly Box[], borders: readonly number[]): Parted {
+  // Longer than the line of a fraction or the bar over a sign.
+  const between = (above: Row, below: Row) => shapes.filter((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > above.size * 2.5 && b.y0 > above.baseline && b.y1 < below.baseline - below.size * 0.5);
+  const isBorder = (x: number) => borders.some((border) => Math.abs(x - border) < 2);
+  return {
+    inHeader: (above, below) => between(above, below).length > 0,
+    inBody: (above, below) => borders.length > 2 && between(above, below).some((b) => isBorder(b.x0) && isBorder(b.x1)),
+  };
 }
 
 /** The labels around a chart stand in many columns, and most of these are empty in each row. */
@@ -274,7 +284,7 @@ function dividersOf(shapes: readonly Box[], top: Rule, printed: readonly Row[]):
     else drawn.push({ x: box.x0, pieces: [box] });
   }
   const height = (pieces: readonly Box[]) => pieces.reduce((sum, p) => sum + Math.min(p.y1, y1) - Math.max(p.y0, y0), 0);
-  return drawn.filter(({ pieces }) => height(pieces) > (y1 - y0) * 0.5);
+  return drawn.filter(({ pieces }) => height(pieces) > (y1 - y0) * 0.35);
 }
 
 /** Each cell starts where one of the table does. */

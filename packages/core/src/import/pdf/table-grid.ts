@@ -14,6 +14,12 @@ interface Span { x0: number; x1: number }
 /** A line drawn between two columns, with the height of each of its pieces. */
 export interface Divider { x: number; pieces: readonly { y0: number; y1: number }[] }
 
+/** Whether a line is drawn between two rows, below some of their columns. */
+type IsParted = (above: Row, below: Row) => boolean;
+
+/** In a header any line can be one of these, in the body only one from the border of a column to that of another. */
+export interface Parted { inHeader: IsParted; inBody: IsParted }
+
 /** A span of white from the top of a table to its foot, which keeps two columns apart. */
 type Gap = Span;
 
@@ -46,22 +52,24 @@ interface Group { lines: { line: Line; filled: Filled }[] }
 /**
  * Reads rows of text as a table. Its columns are the spans of white that go through all
  * lines, and the lines drawn between them, `dividers`. `bands` are the rows between two ruled lines;
- * the first one is the header, in which
- * `isParted` says whether a line is drawn below some of its columns. Gives nothing when there is only one column.
+ * the first one is the header. Gives nothing when there is only one column.
  */
-export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly Divider[], isParted: (above: Row, below: Row) => boolean): Grid | undefined {
+export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly Divider[], parted: Parted): Grid | undefined {
   const lines = bands.map((band) => linesOf(band));
   // What stands above a line under some columns is the title of these.
   const [header = [], ...body] = lines;
-  const names = header.filter((line, i) => !header.slice(i + 1).some((below) => isParted(line.row, below.row)));
-  const gaps = findGaps([names, ...body], dividers);
+  const names = header.filter((line, i) => !header.slice(i + 1).some((below) => parted.inHeader(line.row, below.row)));
+  const gaps = findGaps([names, ...body], dividers, lines);
   if (gaps.length === 0) return undefined;
   const widths = widthsOf(lines.flat(), gaps);
   const filled = lines.map((band) => band.map((line) => ({ line, filled: fill(line, gaps, dividers) })));
   // With a line under each row, what stands between two lines is one row. Around groups or in a header with cells across several columns it is not.
   const isRuled = lines.length > 3;
-  const isSpanned = lines[0]!.some((line, i) => i > 0 && isParted(lines[0]![i - 1]!.row, line.row)) || lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
-  const groups = filled.map((band, i) => (isRuled && !(i === 0 && isSpanned) && isOneRow(band) ? [{ lines: band }] : joinWrapped(band, widths, i === 0 ? isParted : undefined)));
+  const isSpanned = lines[0]!.some((line, i) => i > 0 && parted.inHeader(lines[0]![i - 1]!.row, line.row)) || lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
+  const groups = filled.map((band, i) => {
+    const isWhole = isRuled && !(i === 0 && isSpanned) && !band.some(({ line }) => parted.inBody(band[0]!.line.row, line.row)) && isOneRow(band);
+    return isWhole ? [{ lines: band }] : joinWrapped(band, widths, parted, i === 0);
+  });
   return {
     columns: widths.length,
     rows: groups.flat().map((g) => cellsOf(g, widths.length)),
@@ -104,7 +112,7 @@ function wordsOf(cell: Cell): Word[] {
   return words;
 }
 
-function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divider[]): Gap[] {
+function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divider[], whole: readonly (readonly Line[])[]): Gap[] {
   const all = bands.flat().filter((l) => l.isRegular);
   // The words of a header can be wider than the cells below them.
   const body = bands.slice(1).flat().filter((l) => l.isRegular);
@@ -116,9 +124,24 @@ function findGaps(bands: readonly (readonly Line[])[], dividers: readonly Divide
   const gaps = onlyColumns([...usual, ...beside].sort((a, b) => a.x0 - b.x0), regular);
   // A line drawn in the white says where one column ends and the next begins.
   const drawn = dividers.map(({ x }) => ({ x0: x, x1: x }));
-  const both = [...gaps.filter((g) => drawn.every(({ x0 }) => x0 < g.x0 || x0 > g.x1)), ...drawn].sort((a, b) => a.x0 - b.x0);
+  const white = gaps.filter((g) => drawn.every(({ x0 }) => x0 < g.x0 || x0 > g.x1));
+  const both = [...white.filter((g) => drawn.length === 0 || isBetweenCells(g, drawn, whole)), ...drawn].sort((a, b) => a.x0 - b.x0);
   const filled = new Set(bands.flat().flatMap((l) => l.words).map((w) => columnAt(middle(w), both)));
   return withoutSpanned(both.filter((_, i) => filled.has(i + 1) && (i > 0 || filled.has(0))), all);
+}
+
+/** What stands here and there between two drawn lines, and never side by side, is one column. A label can stand in the middle of two rows. */
+function isBetweenCells({ x0, x1 }: Gap, drawn: readonly Gap[], [header = [], ...body]: readonly (readonly Line[])[]): boolean {
+  const from = Math.max(-Infinity, ...drawn.filter((d) => d.x0 <= x0).map((d) => d.x0));
+  const to = Math.min(Infinity, ...drawn.filter((d) => d.x0 >= x1).map((d) => d.x0));
+  // Numbers can stand close, the names of columns are of several words.
+  const printed = [...header.map((line) => ({ row: line.row, spans: phrasesOf(line) })), ...body.flat().map(({ row, words }) => ({ row, spans: words }))];
+  const rowsIn = (left: number, right: number) => printed.filter(({ spans }) => spans.some((s) => s.x0 > left - 1 && s.x1 < right + 1)).map(({ row }) => row);
+  const sides = [rowsIn(from, x0), rowsIn(x1, to)] as const;
+  const isNear = (step: number, size: number) => step > 0 && step < size * 0.8;
+  const isBeside = (row: Row, others: readonly Row[]) => others.includes(row)
+    || (others.some((o) => isNear(o.baseline - row.baseline, row.size)) && others.some((o) => isNear(row.baseline - o.baseline, row.size)));
+  return sides[0].some((row) => isBeside(row, sides[1])) || sides[1].some((row) => isBeside(row, sides[0]));
 }
 
 /** A cell across two columns stands between them, where the other rows have nothing. That makes no column. */
@@ -291,12 +314,13 @@ function attached({ line, filled }: { line: Line; filled: Filled }, last: { line
 /** A word that is cut at the end of a line goes on in the next one. */
 const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{L}\p{Ll}/u.test(below);
 
-/** A cell with more text than fits in its column goes on in the next printed line. Only a header has `isParted`. */
-function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], isParted?: (above: Row, below: Row) => boolean): Group[] {
+/** A cell with more text than fits in its column goes on in the next printed line. */
+function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], { inHeader, inBody }: Parted, isHeader: boolean): Group[] {
   const groups: Group[] = [];
   for (const [i, next] of lines.entries()) {
     const group = groups[groups.length - 1];
-    if (group && !isTitle(next, lines[i + 1]) && !isParted?.(group.lines[group.lines.length - 1]!.line.row, next.line.row) && goesOn(group, next, widths, isParted !== undefined)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
+    const isParted = group?.lines.some(({ line }, n) => inBody(line.row, next.line.row) || (isHeader && n === group.lines.length - 1 && inHeader(line.row, next.line.row)));
+    if (group && !isTitle(next, lines[i + 1]) && !isParted && goesOn(group, next, widths, isHeader)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
   return groups;
