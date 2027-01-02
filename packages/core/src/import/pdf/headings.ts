@@ -151,12 +151,32 @@ function isBelowNumber(row: Row, next: Row): boolean {
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
   // Below "Appendix" or "Supplementary material" the parts are counted from the first one again.
   let isAppended = false;
+  const hasLargeTitles = haveLargeTitles(candidates, metrics);
   const found = candidates.flatMap((candidate): (Numbered & { candidate: Candidate })[] => {
     if (/^(?:appendi(?:x|ces)|supplement(?:ary|al)?(?:\s+(?:materials?|information))?)$/i.test(candidate.row.text.trim())) isAppended = true;
     const number = readNumber(candidate.row.text);
-    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size, isAppended }] : [];
+    const isPlain = !isDistinct(candidate.look, metrics);
+    if (isPlain && (hasLargeTitles || isStep(candidate, number))) return [];
+    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: !isPlain, size: candidate.look.size, isAppended }] : [];
   });
   return new Map(sequences(found).map(({ item, level }) => [item.candidate, level]));
+}
+
+/** Several titles in one large type without numbers. Then what is counted in the type of the text is no title. */
+function haveLargeTitles(candidates: readonly Candidate[], { largestText }: Metrics): boolean {
+  const isTitle = (text: string) => /^\p{Lu}.*\p{L}{3}/u.test(text) && !/[=<>|]|[.,;:]$/.test(text);
+  const large = candidates.filter((c) => c.look.size >= largestText * 1.3 && isParted(c) && !readNumber(c.row.text) && isTitle(c.row.text.trim())).map(({ look }) => keyOf(look));
+  return large.some((key) => large.filter((other) => other === key).length > 2);
+}
+
+/** The next step is right below this one, or the last one right above, with no text between them. */
+function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNumber | undefined): boolean {
+  if (number?.parts.length !== 1) return false;
+  const countsTo = (row: Row | undefined, value: number) => {
+    const other = row && readNumber(row.text);
+    return other?.kind === number.kind && other.parts.length === 1 && other.parts[0] === value;
+  };
+  return countsTo(column.rows[index + rows.length], number.parts[0]! + 1) || countsTo(column.rows[index - 1], number.parts[0]! - 1);
 }
 
 /** Whether the number is as bold as its title. That of a point in a list often is not. */

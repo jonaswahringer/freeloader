@@ -180,3 +180,13 @@ test("headings: a title goes on right below its first word, even where that line
   const found = await titles(paper(names, [full("Some text", 154), full("goes on", 166), bold("2.1.", 200), words("THE SPEED OF", 200), words("46Sc nuclei", 212), full("They are", 236), full("fast", 248)]));
   assert.ok(found.includes("  2.1. THE SPEED OF 46Sc nuclei"), found.join(" | "));
 });
+
+test("headings: counted steps in the type of the text are none, with white between them or below larger titles", async () => {
+  const large = (text: string, y: number) => line(text, y, { size: 16, bold: true });
+  const chapters = ["The Case", "The Paper", "The Ink"].flatMap((title, i) => [large(title, 50 + i * 60), full("Some text", 75 + i * 60), full("goes on", 87 + i * 60)]);
+  const steps = ["1. Open the cover", "2. Lift the lever", "3. Close the cover"];
+  assert.deepEqual(await titles([...chapters, ...steps.map((step, i) => line(step, 250 + i * 20)), full("Then it", 330), full("works", 342)]), ["The Case", "The Paper", "The Ink"]);
+  assert.deepEqual(await titles([...chapters, ...steps.flatMap((step, i) => [line(step, 250 + i * 60), full("This is", 270 + i * 60), full("easy", 282 + i * 60)])]), ["The Case", "The Paper", "The Ink"]);
+  const found = await titles([full("Some text", 60), full("goes on", 72), ...steps.map((step, i) => line(step, 100 + i * 20)), full("Then it", 180), full("works", 192)]);
+  assert.ok(!found.some((title) => /cover|lever/.test(title)), found.join(" | "));
+});
