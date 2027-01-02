@@ -46,3 +46,25 @@ test("programs: between lines, steps that are counted make one under any title, 
   const table = await read([line("No.", 100), line("Name", 100, { x: 150 }), line("Share", 100, { x: 280 }), ...row(1, 118), ...row(2, 130), ...row(3, 142)], [rule(88), rule(105), rule(148)]);
   assert.deepEqual([code(table).length, table.filter((b) => b.kind === "table").length], [0, 1]);
 });
+
+test("programs: the title can have several lines, and the line below it can be double", async () => {
+  const title = [line("Algorithm 1: A sum of squares, where all", 65), line("of the numbers are whole ones, and", 77), line("none of them is less than zero or", 89), line("more than ten, as we said above.", 101)];
+  const blocks = await read([...title, ...STEPS], [rule(53), rule(106), rule(108), rule(148)]);
+  assert.deepEqual(code(blocks).map((b) => b.items.length), [3]);
+  assert.match(blocks.find((b) => b.kind === "caption")!.items[0]!.text, /A sum of squares, .* as we said above\.$/);
+});
+
+test("programs: a title above code in a type of its own is no text, and a sentence above the first line is no title", async () => {
+  const mono = ["for (;;) {", "  add(x);", "}"].map((text, i) => line(text, 118 + i * 12, { mono: true }));
+  const blocks = await read([line("Program 2 The changed one", 100), ...mono], [rule(88), rule(105), rule(148)]);
+  assert.deepEqual([code(blocks).length, blocks.filter((b) => b.kind === "caption").length], [1, 1]);
+  const [program] = code(await read([line("Algorithm 3 works for all.", 70), line("Algorithm 3 A sum of squares", 100), ...STEPS], [rule(88), rule(105), rule(148)]));
+  assert.equal(program?.items.length, 3);
+});
+
+test("programs: counted steps in the size of the text are code, with the caption in the middle right below", async () => {
+  const steps = ["take all numbers;", "add them;", "return the sum;"].flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 7 }), line(text, 100 + i * 12, { x: 64 })]);
+  const blocks = await read([...steps, line("Algorithm 1: The sum of numbers", 136, { x: 122.5 })], []);
+  assert.deepEqual(code(blocks).map((b) => b.items.length), [3]);
+  assert.equal(blocks.filter((b) => b.kind === "caption").length, 1);
+});

@@ -24,6 +24,11 @@ export function opensTableCaption(text: string): boolean {
   return /^table\s+(?:[A-Z]?[.\-–]?\d+(?:[.\-–]\d+)*[a-z]?|[IVXLC]+)(?:(?:[.:]|\s+[-–—])\s|\.\s?[–—])/i.test(text);
 }
 
+/** The same for a program: "Listing 1: A loop", "Algorithm 1: Sorting". With a full stop, it can be a definition in the text. */
+export function opensProgramCaption(text: string): boolean {
+  return /^(?:listing|algorithm)\s+\d+(?:[.\-–]\d+)*:\s/i.test(text);
+}
+
 /** Whether a line has nothing but the label, and the caption itself stands below. */
 export function isCaptionLabel(text: string): boolean {
   return CAPTION.exec(text)?.[0].trim() === text.trim();

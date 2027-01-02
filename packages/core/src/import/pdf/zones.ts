@@ -1,5 +1,5 @@
 import type { Picture } from "../../format/schema.ts";
-import { captionType, isCaptionLabel, opensCaption, opensTableCaption } from "../caption.ts";
+import { captionType, isCaptionLabel, opensCaption, opensProgramCaption, opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { isLanguageTag } from "./code.ts";
 import { findContents } from "./contents.ts";
@@ -58,7 +58,7 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   for (const { printed } of tables) markSmallPrint(rows, zones, rows.indexOf(printed[printed.length - 1]!), metrics, claim);
   // A drawing that text follows has its caption above it.
   zones.forEach((zone, i) => { if (zone.type === "figure") markSmallPrint(rows, zones, i, metrics, claim); });
-  markTextCaptions(rows, zones, metrics, claim);
+  markTextCaptions(column, zones, metrics, claim);
   markNotesAbove(rows, zones, metrics, claim);
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
@@ -171,11 +171,13 @@ function markSmallPrint(rows: readonly Row[], zones: readonly Zone[], last: numb
 }
 
 /** A caption in the size of the text, apart from the text above it: that of a table, or of a figure whose drawing was not found. */
-function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leading }: Metrics, claim: Claim): void {
+function markTextCaptions({ rows, left, right }: Column, zones: readonly Zone[], { leading }: Metrics, claim: Claim): void {
   const isNext = (i: number) => zones[i]?.type === "text" && isAsLarge(rows[i]!, rows[i - 1]!) && rows[i]!.baseline - rows[i - 1]!.baseline < leading * rows[i]!.size * 1.2;
   rows.forEach((row, i) => {
-    const of = opensTableCaption(row.text) ? "table" : opensCaption(row.text) ? "figure" : undefined;
-    if (!of || zones[i]!.type !== "text" || (i > 0 && isNext(i))) return;
+    const of = opensTableCaption(row.text) ? "table" : opensCaption(row.text) ? "figure" : opensProgramCaption(row.text) ? "listing" : undefined;
+    // The one of a program stands right below its last step, in the middle.
+    const isBelowSteps = of === "listing" && row.x0 > left + row.size && Math.abs(row.x0 - left - (right - row.x1)) < row.size;
+    if (!of || zones[i]!.type !== "text" || (i > 0 && isNext(i) && !isBelowSteps)) return;
     const zone: Zone = { type: "caption", of };
     claim(i, zone);
     // A short line is the last one.
