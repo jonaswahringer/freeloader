@@ -16,7 +16,7 @@ const CIRCLE = "\u20DD";
 export function joinOverprints(line: PdfLine): PdfLine {
   const runs: PdfRun[] = [];
   for (const source of line.runs) {
-    const run = source.mono ? source : joinInside(source);
+    const run = source.mono ? source : joinInside({ ...source, text: withEpsilon(source.text) });
     const last = runs[runs.length - 1];
     const joined = last && !run.mono && !last.mono ? circled(last, run) ?? accented(last, run) : undefined;
     if (joined) runs[runs.length - 1] = joined;
@@ -33,34 +33,62 @@ function circled(letter: PdfRun, circle: PdfRun): PdfRun | undefined {
 
 function accented(before: PdfRun, letter: PdfRun): PdfRun | undefined {
   const end = before.text.length - 1;
-  const sameStyle = before.size === letter.size && before.bold === letter.bold && Math.abs(before.baseline - letter.baseline) < 0.3;
-  const char = compose(before.text[end], letter.text[0]);
-  if (!sameStyle || !char || letter.x0 > before.x1 - letter.size * 0.05) return undefined;
+  const sign = compose(before.text[end], letter.text[0]);
+  if (!sign || before.size !== letter.size || letter.x0 > before.x1 - letter.size * 0.05) return undefined;
+  // Over a tall letter the accent is printed higher, and in math it can come from another font.
+  const isAlone = before.text.trim().length === 1;
+  const drop = letter.baseline - before.baseline;
+  if (isAlone ? drop < -0.3 || drop > letter.size * 0.35 : Math.abs(drop) >= 0.3 || before.bold !== letter.bold) return undefined;
   return {
-    ...before,
-    text: before.text.slice(0, end) + char + letter.text.slice(1),
-    starts: [...before.starts.slice(0, end), ...letter.starts],
+    ...(isAlone ? letter : before),
+    text: before.text.slice(0, end) + sign + letter.text.slice(1),
+    starts: [...before.starts.slice(0, end), ...[...sign].map(() => letter.starts[0]!), ...letter.starts.slice(1)],
+    x0: Math.min(before.x0, letter.x0),
     x1: Math.max(before.x1, letter.x1),
   };
 }
+
+/** TeX's epsilon is called "epsilon1", which is read as an o with a hook. Between letters it is one. */
+const withEpsilon = (text: string) => text.replace(/(?<!\p{L})ǫ(?!\p{L})/gu, "ϵ");
 
 /** Joins an accent and a letter that the engine left in one run, because they overlap only a little. */
 function joinInside(run: PdfRun): PdfRun {
   let { text, starts } = run;
   for (let i = 0; i < text.length - 1; i++) {
-    const char = compose(text[i], text[i + 1]);
-    if (!char || starts[i + 1]! - starts[i]! > run.size * 0.2) continue;
-    text = text.slice(0, i) + char + text.slice(i + 2);
-    starts = [...starts.slice(0, i), ...starts.slice(i + 1)];
+    const sign = compose(text[i], text[i + 1]);
+    if (!sign || starts[i + 1]! - starts[i]! > run.size * 0.2) continue;
+    text = text.slice(0, i) + sign + text.slice(i + 2);
+    starts = [...starts.slice(0, i), ...[...sign].map(() => starts[i + 1]!), ...starts.slice(i + 2)];
   }
   return text === run.text ? run : { ...run, text, starts };
 }
 
-/** The one character that an accent and a letter make, if there is one. */
+/** What an accent and a letter make: one character, or the letter and a mark that stands over it. */
 function compose(accent: string | undefined, letter: string | undefined): string | undefined {
   const mark = accent === undefined ? undefined : ACCENTS[accent];
   if (!mark || !letter || !/\p{L}/u.test(letter)) return undefined;
   // Under an accent, i and j are printed without their dot.
-  const char = ((letter === "ı" ? "i" : letter === "ȷ" ? "j" : letter) + mark).normalize("NFC");
-  return char.length === 1 ? char : undefined;
+  return ((letter === "ı" ? "i" : letter === "ȷ" ? "j" : letter) + mark).normalize("NFC");
+}
+
+/** Korean syllables up to where the letters of formulas can be mistaken for them. */
+const KOREAN = /[\uAC00-\uD3FF]/;
+const CUT_LETTER = /[\uD400-\uD7FF]/g;
+
+/**
+ * The letters of formulas have numbers of five digits, such as 1D45B for an italic n. Some
+ * programs write only the last four, which name a Korean syllable. Puts the letter back
+ * where the document has no other Korean.
+ */
+export function restoreLetters(pages: readonly PdfLine[][]): PdfLine[][] {
+  const runs = pages.flat().flatMap((line) => line.runs);
+  if (!runs.some((run) => run.text.search(CUT_LETTER) >= 0) || runs.some((run) => KOREAN.test(run.text))) return [...pages];
+  const restored = (run: PdfRun) => ({ ...run, text: run.text.replace(CUT_LETTER, (sign) => plainLetter(String.fromCodePoint(0x10000 + sign.charCodeAt(0))) ?? sign) });
+  return pages.map((lines) => lines.map((line) => ({ ...line, runs: line.runs.map(restored) })));
+}
+
+/** One sign for one, as each has its place in the line. */
+function plainLetter(letter: string): string | undefined {
+  const plain = letter === "\u{1D455}" ? "h" : letter.normalize("NFKC");
+  return plain.length === 1 ? plain : undefined;
 }

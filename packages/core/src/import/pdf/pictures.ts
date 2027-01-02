@@ -114,9 +114,10 @@ class ColumnInk {
       && row.baseline > f.baseline && row.baseline - f.baseline < metrics.leading * row.size * 1.1));
     this.#fixed = new Set(column.rows.filter((row, i) => fixed.includes(row) || (isOpen(zones[i]!) && equationLabel(row, column) === undefined && goesOn(row))));
     const middle = (column.left + column.right) / 2;
-    const reach = column.of === 1 ? Infinity : (column.right - column.left) / 2 + metrics.bodySize;
+    const reach = column.side === "full" ? Infinity : (column.right - column.left) / 2 + metrics.bodySize;
     for (const mark of drawing.marks) {
-      if (Math.abs((mark.box.x0 + mark.box.x1) / 2 - middle) > reach) continue;
+      const y = (mark.box.y0 + mark.box.y1) / 2;
+      if (Math.abs((mark.box.x0 + mark.box.x1) / 2 - middle) > reach || y < column.top || y > column.bottom) continue;
       if (mark.kind === "glyph") {
         const key = Math.round(mark.baseline!);
         const row = [key, key - 1, key + 1].flatMap((k) => lines.get(k) ?? []).find((l) => mark.x! >= l.x0 && mark.x! <= l.x1)?.row;
@@ -142,6 +143,12 @@ class ColumnInk {
   proseAbove(row: Row): number {
     const { rows } = this.#zoned.column;
     return rows.slice(0, rows.indexOf(row)).filter((r) => this.#fixed.has(r)).at(-1)?.baseline ?? 0;
+  }
+
+  /** Where the first row below that no picture can go past begins. */
+  proseBelow(row: Row): number {
+    const { rows } = this.#zoned.column;
+    return rows.slice(rows.indexOf(row) + 1).find((r) => this.#fixed.has(r))?.top ?? Infinity;
   }
 
   take(marks: Iterable<Mark>): void {
@@ -322,7 +329,7 @@ function isLimitOf(small: Mark, sign: Mark, bodySize: number): boolean {
 
 // MARK: Figures
 
-/** Gives each figure caption the drawing above it. Returns how many have none. */
+/** Gives each figure caption the drawing above it, or the one below it. Returns how many have none. */
 function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Drawing, { bodySize }: Metrics): number {
   const { rows } = column;
   let missing = 0;
@@ -331,7 +338,12 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
     if (zone.type !== "caption" || zone.of !== "figure") continue;
     const first = i;
     while (zones[i + 1] === zone) i++;
-    const marks = figureAbove(rows[first]!, ink, column.right - column.left, bodySize);
+    const [top, bottom] = [rows[first]!, rows[i]!];
+    /** The last of the rows beside the caption that hold words of a figure. */
+    const lastFrom = (at: number, step: 1 | -1) => { while (zones[at + step]?.type === "figure") at += step; return rows[at]!; };
+    const from = (place: Omit<Place, "widest">) => figureFrom({ ...place, widest: column.right - column.left }, ink, bodySize);
+    const marks = from({ start: top.top, end: ink.proseAbove(top), least: lastFrom(first, -1).top })
+      ?? (isAbove(zones, i) ? from({ start: bottom.bottom, end: ink.proseBelow(bottom), least: lastFrom(i, 1).bottom }) : undefined);
     if (!marks) {
       const above = zones[first - 1]?.type;
       if (above !== "code" && above !== "table") missing++;
@@ -345,30 +357,47 @@ function cutFigures({ column, zones }: ZonedColumn, ink: ColumnInk, drawing: Dra
   return missing;
 }
 
+/** Whether a caption that ends here stands above its drawing. One that has a caption below it belongs to that. */
+function isAbove(zones: readonly Zone[], end: number): boolean {
+  let next = end + 1;
+  while (zones[next]?.type === "figure") next++;
+  const after = zones[next];
+  return !(after?.type === "caption" && after.of === "figure");
+}
+
+/** Where to look for a drawing: from the caption to the end of the free space, and at least as far as its words are known to reach. */
+interface Place { start: number; end: number; least: number; widest: number }
+
 /**
- * Goes up from the caption through all that is drawn, until a gap or a line of
- * prose. Letters bridge the way from one shape to the next, but a figure starts
+ * Goes up or down from the caption through all that is drawn, until a gap or a line
+ * of prose. Letters bridge the way from one shape to the next, but a figure starts
  * with a shape: letters alone are text.
  */
-function figureAbove(caption: Row, ink: ColumnInk, widest: number, bodySize: number): Set<Mark> | undefined {
-  const between = [...ink.free].filter((m) => m.box.y0 > ink.proseAbove(caption) && m.box.y1 < caption.top + bodySize * 0.5);
-  const above = between.filter((m) => !isFrameLine(m, between, widest)).sort((a, b) => b.box.y1 - a.box.y1);
+function figureFrom({ start, end, least, widest }: Place, ink: ColumnInk, bodySize: number): Set<Mark> | undefined {
+  /** How far away something begins and ends, seen from the caption. */
+  const near = ({ box }: Mark) => (end < start ? start - box.y1 : box.y0 - start);
+  const far = ({ box }: Mark) => (end < start ? start - box.y0 : box.y1 - start);
+  // An accent in the caption can stand higher than its line.
+  const between = [...ink.free].filter((m) => far(m) < Math.abs(end - start) && near(m) > -bodySize * (m.kind === "glyph" ? 0.1 : 0.5));
   const marks = new Set<Mark>();
-  let top = caption.top - bodySize * 3;
-  for (const mark of above) {
-    if (mark.box.y1 < top - bodySize * 1.5) break;
+  let reached = Math.max(bodySize * 3, Math.abs(least - start));
+  for (const mark of between.filter((m) => !isFrameLine(m, between, widest, bodySize)).sort((a, b) => near(a) - near(b))) {
+    if (near(mark) > reached + bodySize * 1.5) break;
     marks.add(mark);
-    top = marks.size === 1 ? mark.box.y0 : Math.min(top, mark.box.y0);
+    reached = Math.max(reached, far(mark));
   }
   const shapes = [...marks].filter((m) => m.kind !== "glyph");
   const { y0, y1 } = shapes.length > 0 ? extent(shapes) : { y0: 0, y1: 0 };
   return y1 - y0 > bodySize * 1.5 ? marks : undefined;
 }
 
-/** A line as wide as the column that nothing touches is the frame or the rule around a figure. */
-function isFrameLine(line: Mark, marks: readonly Mark[], widest: number): boolean {
+/** A line as wide as the column that nothing touches, and that doesn't part what stands close above and below it, is the frame or the rule around a figure. */
+function isFrameLine(line: Mark, marks: readonly Mark[], widest: number, bodySize: number): boolean {
   if (!isFractionLine(line) || line.box.x1 - line.box.x0 < widest * 0.95) return false;
-  return !marks.some((m) => m !== line && !isFractionLine(m) && m.box.y0 < line.box.y1 + 1 && m.box.y1 > line.box.y0 - 1);
+  const { y0, y1 } = line.box;
+  const others = marks.filter((m) => !isFractionLine(m)).map((m) => m.box);
+  const isParting = others.some((b) => b.y1 < y0 && b.y1 > y0 - bodySize * 2) && others.some((b) => b.y0 > y1 && b.y0 < y1 + bodySize * 2);
+  return !isParting && !others.some((b) => b.y0 < y1 + 1 && b.y1 > y0 - 1);
 }
 
 function extent(marks: Iterable<Mark>): Box {

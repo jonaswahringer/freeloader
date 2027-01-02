@@ -1,16 +1,14 @@
+import { entryOf, splitCell, toCells, type Cell, type Entry } from "./cells.ts";
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
-import { joinOverprints } from "./glyphs.ts";
-import { mostCommon } from "./statistics.ts";
-import { pieceText, piecesOf, type Piece } from "./text.ts";
-
-/** A piece of a row: a table cell, a list marker, or the whole line. */
-export interface Cell {
-  box: Box;
-  pieces: Piece[];
-  text: string;
-  runs: readonly PdfRun[];
-}
+import { joinOverprints, restoreLetters } from "./glyphs.ts";
+import { withoutLineNumbers } from "./line-numbers.ts";
+import { joinOffcuts } from "./offcuts.ts";
+import { drawnUnderscores } from "./underscores.ts";
+import { findGutters, splitPage, type Region } from "./regions.ts";
+import { mostCommon, mostCommonNear } from "./statistics.ts";
+import { joinPieces } from "./strokes.ts";
+import { splitAtFigures } from "./wraps.ts";
 
 /** Everything printed on one baseline of one column. */
 export interface Row {
@@ -34,14 +32,15 @@ export interface Row {
   besideDropCap: boolean;
 }
 
-/** One column of one page: the unit the reader's eye runs down. */
+/** One column of one page, or a part that goes across: the unit the reader's eye runs down. */
 export interface Column {
   page: number;
   index: number;
-  /** How many columns the page has. */
-  of: 1 | 2;
+  side: Region["side"];
   left: number;
   right: number;
+  top: number;
+  bottom: number;
   rows: Row[];
   graphics: PdfGraphic[];
   /** Where running heads and page numbers stand on the page. They are not among the rows. */
@@ -50,6 +49,8 @@ export interface Column {
 
 export interface Metrics {
   bodySize: number;
+  /** The largest size that a good part of the text is set in, in most documents the same. Some have an appendix in another. */
+  largestText: number;
   /** Usual distance between baselines, as a multiple of the size. */
   leading: number;
   justified: boolean;
@@ -61,44 +62,48 @@ export interface Layout {
   columns: Column[];
 }
 
+/** The colour of the whole page, which says nothing about what stands on it. */
+const isPaper = ({ kind, box }: PdfGraphic, { width, height }: PdfPage) => kind === "fill" && box.x1 - box.x0 > width * 0.95 && box.y1 - box.y0 > height * 0.95;
+
 /** Turns pages into columns of rows, in reading order and without running heads. */
 export function layOut(pages: readonly PdfPage[]): Layout {
   const furniture = findFurniture(pages);
-  const content = pages.map((page) => page.lines.filter((line) => !furniture.has(line)).map(joinOverprints));
-  const bodySize = mostCommon(content.flat().flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
-  const twoColumns = usesTwoColumns(pages, content, bodySize);
+  const content = restoreLetters(pages.map((page) => drawnUnderscores(page.lines.filter((line) => !furniture.has(line)).map(joinOverprints), page.graphics)));
+  const runs = content.flat().flatMap((l) => l.runs);
+  const bodySize = mostCommonNear(runs, (r) => r.size, 0.25, (r) => r.text.trim().length) ?? 10;
+  const gutters = findGutters(pages.map(({ width, graphics }, p) => ({ width, lines: content[p]!, graphics })), bodySize);
 
   const columns: Column[] = [];
   pages.forEach((page, p) => {
-    const middle = page.width / 2;
-    // A contents page or a wide table can use the full width in a two-column book.
-    const wide = content[p]!.filter((l) => l.box.x0 < page.width * 0.4 && l.box.x1 > page.width * 0.6).length;
-    const of = twoColumns && wide < Math.max(3, content[p]!.length * 0.1) ? 2 : 1;
-    const heads = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
-    for (let index = 0; index < of; index++) {
-      const mine = (box: Box) => of === 1 || ((box.x0 + box.x1) / 2 < middle ? 0 : 1) === index;
-      const lines = content[p]!.filter((l) => mine(l.box));
-      const rows = toRows(lines, p + 1, index);
-      if (rows.length > 0) columns.push({ page: p + 1, index, of, left: 0, right: 0, rows, graphics: page.graphics.filter((g) => mine(g.box)), furniture: heads });
-    }
+    const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
+    const graphics = joinPieces(page.graphics.filter((g) => !isPaper(g, page)).map(asLine));
+    const gutter = gutters[p];
+    const regions = gutter ? splitPage(content[p]!, graphics, gutter, p === 0) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
+    regions.forEach(({ lines, ...region }, index) => {
+      const rows = withoutLineNumbers(toRows(lines, p + 1, index), (row, x) => splitRow(row, x)?.[1] ?? row);
+      if (rows.length > 0) columns.push({ ...region, page: p + 1, index, left: 0, right: 0, rows, furniture: furnitureHere });
+    });
   });
   setEdges(columns, bodySize);
-  return { metrics: { bodySize, ...measure(columns, bodySize), columns: twoColumns ? 2 : 1 }, columns };
+  return { metrics: { bodySize, largestText: largestText(runs, bodySize), ...measure(columns, bodySize), columns: gutters.some(Boolean) ? 2 : 1 }, columns };
 }
 
-function usesTwoColumns(pages: readonly PdfPage[], content: readonly (readonly PdfLine[])[], bodySize: number): boolean {
-  let left = 0, right = 0, total = 0;
-  pages.forEach((page, p) => {
-    for (const line of content[p]!) {
-      const length = line.runs.reduce((n, r) => n + r.text.length, 0);
-      if (length < 15 || Math.abs(line.runs[0]!.size - bodySize) > 0.3) continue;
-      total += length;
-      if (line.box.x1 < page.width * 0.51) left += length;
-      else if (line.box.x0 > page.width * 0.49) right += length;
-    }
-  });
-  return total > 0 && left + right > total * 0.7 && Math.min(left, right) > total * 0.15;
+function largestText(runs: readonly PdfRun[], bodySize: number): number {
+  // What is in bold are titles, which can be a good part of all that is on a slide.
+  const lettersAt = (size: number) => runs.filter((r) => !r.bold).reduce((n, r) => (Math.abs(r.size - size) < 0.25 ? n + r.text.trim().length : n), 0);
+  const all = runs.reduce((n, r) => n + r.text.trim().length, 0);
+  const sizes = [...new Set(runs.map((r) => r.size))].filter((size) => size > bodySize && size < bodySize * 1.3);
+  return Math.max(bodySize, ...sizes.filter((size) => lettersAt(size) > all * 0.1));
 }
+
+/** Some programs draw a ruled line as a picture of one dot, stretched. */
+function asLine(graphic: PdfGraphic): PdfGraphic {
+  const { kind, box } = graphic;
+  return kind === "image" && Math.min(box.x1 - box.x0, box.y1 - box.y0) < 1.5 ? { box, kind: "fill" } : graphic;
+}
+
+/** Drawn apart from the letter it stands over, and a little higher. */
+const ACCENT = /^\s*[ˆ˜¯˙¨´`ˇ˘]\s*$/;
 
 function toRows(source: readonly PdfLine[], page: number, column: number): Row[] {
   const { lines, caps } = splitDropCaps(source);
@@ -107,35 +112,20 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
   for (const entry of cells) {
     const group = groups[groups.length - 1];
     const fits = group && entry.main.baseline - group[0]!.main.baseline < 2.6
-      && group.every((o) => Math.abs(entry.main.baseline - o.main.baseline) < 0.3 || entry.cell.box.x0 > o.cell.box.x1 - 3 || entry.cell.box.x1 < o.cell.box.x0 + 3);
+      && group.every((o) => ACCENT.test(o.cell.text) || Math.abs(entry.main.baseline - o.main.baseline) < 0.3 || entry.cell.box.x0 > o.cell.box.x1 - 3 || entry.cell.box.x1 < o.cell.box.x0 + 3);
     if (fits) group.push(entry);
     else groups.push([entry]);
   }
-  return groups.map((group) => {
-    group.sort((a, b) => a.cell.box.x0 - b.cell.box.x0);
-    const runs = group.flatMap((g) => g.runs).filter((r) => r.text.trim());
-    const main = group.reduce((a, b) => (b.cell.text.length > a.cell.text.length ? b : a)).main;
-    const x0 = Math.min(...group.map((g) => g.cell.box.x0));
-    const top = Math.min(...group.map((g) => g.cell.box.y0));
-    const row: Row = {
-      page, column, x0, top,
-      cells: group.map((g) => g.cell),
-      text: group.map((g) => g.cell.text.trim()).join(" "),
-      x1: Math.max(...group.map((g) => g.cell.box.x1)),
-      bottom: Math.max(...group.map((g) => g.cell.box.y1)),
-      baseline: main.baseline, size: main.size,
-      bold: runs.every((r) => r.bold), italic: runs.every((r) => r.italic), mono: runs.every((r) => r.mono),
-      firstWord: firstWordWidth(group[0]!.runs),
-      besideDropCap: false,
-    };
+  return joinOffcuts(groups).map((group) => {
+    const row = rowOf(group.sort((a, b) => a.cell.box.x0 - b.cell.box.x0), page, column);
     for (const cap of caps) {
-      if (x0 < cap.box.x1 - 1 || top >= cap.box.y1 - main.size || top < cap.box.y0 - main.size) continue;
+      if (row.x0 < cap.box.x1 - 1 || row.top >= cap.box.y1 - row.size || row.top < cap.box.y0 - row.size) continue;
       row.besideDropCap = true;
       if (!cap.used) {
         cap.used = true;
         const first = row.cells[0]!;
         // The letter belongs to the word after it, unless the text starts with a space.
-        first.pieces = [{ text: cap.text, strong: false, emphasis: false, code: false, size: main.size }, ...first.pieces];
+        first.pieces = [{ text: cap.text, strong: false, emphasis: false, code: false, size: row.size }, ...first.pieces];
         first.text = cap.text + first.text;
         row.text = cap.text + row.text;
         row.x0 = cap.box.x0;
@@ -143,6 +133,40 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
     }
     return row;
   });
+}
+
+/** One row of what is printed on a baseline, from left to right. */
+function rowOf(entries: readonly Entry[], page: number, column: number): Row {
+  const cells = entries.map((e) => e.cell);
+  const runs = entries.flatMap((e) => e.runs).filter((r) => r.text.trim());
+  const main = entries.reduce((a, b) => (b.cell.text.length > a.cell.text.length ? b : a)).main;
+  return {
+    page, column, cells,
+    text: cells.map((c) => c.text.trim()).join(" "),
+    x0: Math.min(...cells.map((c) => c.box.x0)),
+    x1: Math.max(...cells.map((c) => c.box.x1)),
+    top: Math.min(...cells.map((c) => c.box.y0)),
+    bottom: Math.max(...cells.map((c) => c.box.y1)),
+    baseline: main.baseline, size: main.size,
+    bold: runs.every((r) => r.bold), italic: runs.every((r) => r.italic), mono: runs.every((r) => r.mono),
+    firstWord: firstWordWidth(entries[0]!.runs),
+    besideDropCap: false,
+  };
+}
+
+/** Signs, figures and single letters, as in a table or on an axis, are no words. */
+export const countWords = (row: Row): number => row.text.match(/\p{L}{2,}/gu)?.length ?? 0;
+
+/** Cuts a row in two at a position between two characters. */
+export function splitRow(row: Row, x: number): [Row, Row] | undefined {
+  const [left, right]: [Cell[], Cell[]] = [[], []];
+  for (const cell of row.cells) {
+    const parts = cell.box.x0 < x - 1 && cell.box.x1 > x + 1 ? splitCell(cell, x) : undefined;
+    if (parts) { left.push(parts[0]); right.push(parts[1]); } else (cell.box.x0 < x - 1 ? left : right).push(cell);
+  }
+  if (left.length === 0 || right.length === 0) return undefined;
+  const whole = (cells: readonly Cell[]) => rowOf(cells.map((c) => entryOf(c.runs, c.box)), row.page, row.column);
+  return [whole(left), whole(right)];
 }
 
 function firstWordWidth(runs: readonly PdfRun[]): number {
@@ -167,72 +191,38 @@ function splitDropCaps(source: readonly PdfLine[]): { lines: PdfLine[]; caps: Dr
   return { lines, caps };
 }
 
-interface Entry { cell: Cell; main: { size: number; baseline: number }; runs: readonly PdfRun[] }
-
-/** Usually one cell; two where the pen jumped back, which separates touching table cells. */
-function toCells(line: PdfLine): Entry[] {
-  const groups: PdfRun[][] = [];
-  for (const run of line.runs) {
-    const group = groups[groups.length - 1];
-    const last = group?.[group.length - 1];
-    if (last && run.x0 > last.x1 - Math.max(run.size, last.size) / 4) group!.push(run);
-    else groups.push([run]);
-  }
-  return groups.filter((g) => g.some((r) => r.text.trim())).map((runs) => entryOf(runs, line.box));
+/** Where lines end: as far as all but a few reach, unless many end at one place well before that. */
+function usualEnd(rows: readonly Row[], bodySize: number): number | undefined {
+  const ends = rows.map((r) => r.x1).sort((a, b) => a - b);
+  const reach = ends[Math.floor(ends.length * 0.95)];
+  const edge = mostCommon(ends, Math.round);
+  if (reach === undefined || edge === undefined || reach - edge < bodySize * 0.6) return reach;
+  return ends.filter((x) => Math.abs(x - edge) < 1).length > Math.max(4, ends.length * 0.25) ? edge : reach;
 }
 
-function entryOf(runs: readonly PdfRun[], box: Pick<Box, "y0" | "y1">): Entry {
-  const size = mainSize(runs);
-  const baseline = mostCommon(runs.filter((r) => r.size === size), (r) => r.baseline, (r) => r.text.length)!;
-  const pieces = piecesOf(runs, { size, baseline });
-  // Trailing spaces have a width but nothing is printed there.
-  const last = runs[runs.length - 1]!;
-  const printed = last.text.trimEnd().length;
-  const x1 = printed < last.text.length ? last.starts[printed]! : last.x1;
-  return { cell: { box: { x0: runs[0]!.x0, x1, y0: box.y0, y1: box.y1 }, pieces, text: pieceText(pieces), runs }, main: { size, baseline }, runs };
+/** Where lines start: at the most common place, or to the left of it where a good part of them do, as around a long list. */
+function usualStart(rows: readonly Row[]): number | undefined {
+  const edge = mostCommon(rows, (r) => Math.round(r.x0));
+  if (edge === undefined) return undefined;
+  const countAt = (x: number) => rows.filter((r) => Math.round(r.x0) === x).length;
+  const least = Math.max(3, countAt(edge) * 0.3);
+  return Math.min(edge, ...[...new Set(rows.map((r) => Math.round(r.x0)))].filter((x) => x < edge && countAt(x) >= least));
 }
 
-/**
- * The size of the text proper. Code in a line is often set smaller and long
- * indexes can outnumber the letters they hang from, so neither decides it.
- */
-function mainSize(runs: readonly PdfRun[]): number {
-  const letters = (list: readonly PdfRun[]) => list.reduce((n, r) => n + r.text.replace(/\s/g, "").length, 0);
-  const prose = runs.filter((r) => !r.mono);
-  const from = letters(prose) > 0 ? prose : runs;
-  const sizes = [...new Set(from.map((r) => r.size))].sort((a, b) => b - a);
-  return sizes.find((s) => letters(from.filter((r) => r.size === s)) >= letters(from) * 0.25) ?? sizes[0]!;
-}
-
-/** Cuts a cell in two at a position between two characters, where table columns touch. */
-export function splitCell(cell: Cell, x: number): [Cell, Cell] | undefined {
-  const [left, right]: [PdfRun[], PdfRun[]] = [[], []];
-  for (const run of cell.runs) {
-    const at = run.starts.findIndex((s) => s > x - 1.5);
-    if (at < 0) left.push(run);
-    else if (at === 0) right.push(run);
-    else {
-      left.push({ ...run, text: run.text.slice(0, at), starts: run.starts.slice(0, at), x1: run.starts[at]! });
-      right.push({ ...run, text: run.text.slice(at), starts: run.starts.slice(at), x0: run.starts[at]! });
-    }
-  }
-  const starts = right[0]?.x0;
-  if (left.length === 0 || starts === undefined || Math.abs(starts - x) > 1.5) return undefined;
-  return [entryOf(left, cell.box).cell, entryOf(right, cell.box).cell];
-}
-
-/** Text edges per column, apart for left and right pages, whose margins may differ. */
+/** Text edges per column, apart for left and right pages, whose margins may differ. What stands at a figure has its own. */
 function setEdges(columns: Column[], bodySize: number): void {
-  const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.text.length > 20 && !r.besideDropCap;
-  for (const parity of [0, 1]) for (const [of, index] of [[1, 0], [2, 0], [2, 1]] as const) {
-    const alike = columns.filter((c) => c.of === of && c.index === index);
-    const group = alike.filter((c) => c.page % 2 === parity);
+  const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && countWords(r) > 2 && !r.besideDropCap;
+  const groups = (["full", "left", "right"] as const).flatMap((side) => {
+    const alike = columns.filter((c) => c.side === side);
+    return [0, 1].map((parity) => ({ alike, group: alike.filter((c) => c.page % 2 === parity) }));
+  });
+  const single = columns.filter((c) => c.side === "beside" || c.side === "aside").map((c) => ({ alike: [c], group: [c] }));
+  for (const { alike, group } of [...groups, ...single]) {
     if (group.length === 0) continue;
     const all = group.some((c) => c.rows.some(isBody)) ? group : alike;
     const rows = all.flatMap((c) => c.rows.filter(isBody));
-    const left = mostCommon(rows, (r) => Math.round(r.x0)) ?? Math.min(...all.flatMap((c) => c.rows.map((r) => r.x0)));
-    const ends = rows.map((r) => r.x1).sort((a, b) => a - b);
-    const right = ends[Math.floor(ends.length * 0.95)] ?? Math.max(...all.flatMap((c) => c.rows.map((r) => r.x1)));
+    const left = usualStart(rows) ?? Math.min(...all.flatMap((c) => c.rows.map((r) => r.x0)));
+    const right = usualEnd(rows, bodySize) ?? Math.max(...all.flatMap((c) => c.rows.map((r) => r.x1)));
     for (const c of group) { c.left = left; c.right = right; }
   }
 }

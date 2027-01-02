@@ -1,6 +1,6 @@
 import { finishBook, type BookDraft, type DraftBlock, type DraftItem } from "../../format/draft.ts";
 import { contentHash } from "../../format/hash.ts";
-import { EMPTY, plain, type RichText } from "../../format/rich-text.ts";
+import { EMPTY, type RichText } from "../../format/rich-text.ts";
 import type { BlockKind, Book, Diagnostic } from "../../format/schema.ts";
 import { splitCaptionLabel } from "../caption.ts";
 import { ImportError } from "../errors.ts";
@@ -10,6 +10,7 @@ import { codeLines } from "./code.ts";
 import type { Element, TextLine } from "./elements.ts";
 import type { PdfDocument, PdfEngine, PdfPage } from "./engine.ts";
 import { layOut, type Layout, type Row } from "./layout.ts";
+import { markHeadings } from "./headings.ts";
 import { linkNotes, takeCited } from "./notes.ts";
 import { cutPictures } from "./pictures.ts";
 import { readColumn } from "./read-column.ts";
@@ -73,6 +74,7 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   const diagnostics: Diagnostic[] = [];
   const titlePage = takeTitlePage(layout);
   const columns = layout.columns.map((column) => ({ column, zones: findZones(column, layout.metrics) }));
+  markHeadings(columns, layout.metrics);
   const pictures = await cutPictures(columns, layout.metrics, document, onPage);
 
   const elements: Element[] = [];
@@ -103,10 +105,10 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   }));
   for (const element of stitch(elements, layout.metrics)) {
     if (element.kind === "heading") {
-      flow.push({ heading: { size: tierOf(element), text: text(element.entries[0]!.lines).text }, page: element.page });
-      continue;
-    }
-    flow.push({ block: toBlock(element, text) });
+      // A title has no styles, so the number of a note would be read as a part of its last word.
+      const words = element.entries[0]!.lines.map((line) => line.filter((piece) => !piece.note));
+      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(words).text.replace(/\s*[–—]$/, "") }, page: element.page });
+    } else flow.push({ block: toBlock(element, text) });
     const cited = takeCited(element, notes);
     if (cited.length > 0) {
       const items = cited.map((n): DraftItem => ({ marker: n.entries[0]!.marker, content: text(n.entries[0]!.lines) }));
@@ -147,7 +149,7 @@ function toBlock(element: Element, text: ToText): DraftBlock {
     }
     case "code": return {
       ...base, kind, language: element.language,
-      items: codeLines(element.entries).map((line) => ({ content: plain(line) })),
+      items: codeLines(element.entries).map((line) => ({ content: toRichText(line, { keepSpaces: true }) })),
     };
     case "verse": return { ...base, kind, items: element.entries.map((e) => ({ content: toRichText(e.lines[0]!, { keepSpaces: true }) })) };
     case "table": return {
@@ -164,7 +166,8 @@ function toBlock(element: Element, text: ToText): DraftBlock {
 
 /**
  * A title page has little text, and its title is much larger than the body. Its
- * lines belong together by style, not by the rules for running text.
+ * lines belong together by style, not by the rules for running text. Where other
+ * pages have a title like it at the same height, as lessons do, it is one of them.
  */
 function takeTitlePage(layout: Layout): { title?: string; blocks: Row[][] } {
   const page = layout.columns[0]?.page;
@@ -172,6 +175,8 @@ function takeTitlePage(layout: Layout): { title?: string; blocks: Row[][] } {
   const rows = own.flatMap((c) => c.rows).sort((a, b) => a.baseline - b.baseline);
   const largest = rows.reduce((a, b) => (b.size > a.size ? b : a), rows[0]!);
   if (page !== 1 || rows.length > 15 || largest.size < layout.metrics.bodySize * 1.8) return { blocks: [] };
+  const isLikeIt = (row: Row) => Math.abs(row.size - largest.size) < 0.3 && Math.abs(row.baseline - largest.baseline) < 2;
+  if (layout.columns.filter((c) => c.page !== page && c.rows.some(isLikeIt)).length > 1) return { blocks: [] };
   layout.columns.splice(0, own.length);
   const groups: Row[][] = [];
   for (const row of rows) {

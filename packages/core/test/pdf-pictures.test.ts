@@ -92,6 +92,87 @@ test("a figure is what is drawn above its caption: with its labels, without the 
   assert.ok(!blocks.some((b) => blockText(b).includes("axis")));
 });
 
+test("the labels of a chart are part of it, also where the box of its curve is larger than the space for it", async () => {
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("axis", 150, 130), text("(a) All schemes of both kinds.", 120, 185, { size: 8 }), text("Figure 1: A curve.", 100, 210, { size: 8 }), prose(250), prose(262)],
+    shapes: [{ svg: '<path fill="none" stroke="#ff0000" d="M120 100C150 180 200 180 280 110"/>', graphic: { kind: "stroke", box: { x0: 20, y0: 40, x1: 380, y1: 240 } } }],
+  }]);
+  assert.ok(!blocks.some((b) => /axis|schemes/.test(blockText(b))), blocks.map(blockText).join(" | "));
+});
+
+test("a figure of two drawings below each other has the names of both in it, and a caption in the size of the text is whole", async () => {
+  const caption = [text("Figure 1: Both of the parts in one figure, where the caption", 50, 330, { size: 9.9 }), text("goes on in a line whose letters are rounded otherwise.", 50, 341, { size: 10.1 })];
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("(a) Before the change, which takes two lines", 100, 180, { size: 8 }), text("of small print", 100, 190, { size: 8 }), text("(b) After it", 100, 305, { size: 8 }), ...caption, prose(380), prose(392)],
+    shapes: [box(100, 90, 300, 168), box(100, 205, 300, 293)],
+  }]);
+  // The text goes on past the figure.
+  assert.deepEqual(blocks.map((b) => b.kind), ["paragraph", "caption"]);
+  assert.match(blockText(blocks[1]!), /caption goes on in a line/);
+});
+
+test("the numbers and names of axes are part of the charts they stand under, and a table above a drawing is not", async () => {
+  const axis = (y: number) => [text("0", 110, y), text("10", 190, y), text("20", 280, y), text("Energy of the beams", 150, y + 13)];
+  const charts = await read([{
+    lines: [prose(40), prose(52), ...axis(180), ...axis(315), text("Figure 1: Two charts.", 100, 350, { size: 8 }), prose(390), prose(402)],
+    shapes: [[70, 168], [205, 303]].flatMap(([y0, y1]) => [box(100, y0! + 40, 180, y1!), box(190, y0!, 300, y1!)]),
+  }]);
+  assert.deepEqual(charts.blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  const ruled = (y: number): Shape => ({ ...rule(60, 340, y), graphic: { kind: "stroke", box: { x0: 60, x1: 340, y0: y, y1: y + 0.5 } } });
+  const cells = (y: number, a: string, b: string) => [text(a, 70, y), text(b, 260, y)];
+  const table = await read([{
+    lines: [prose(40), prose(52), ...cells(95, "Name", "Value"), ...cells(112, "alpha", "1.5"), ...cells(125, "beta", "2.5"), text("In metres", 70, 145), text("Figure 1: A drawing.", 100, 350, { size: 8 }), prose(390), prose(402)],
+    shapes: [ruled(83), ruled(100), ruled(130), box(100, 160, 300, 338)],
+  }]);
+  assert.ok(table.blocks.some((b) => b.kind === "table" && b.items.length === 3), table.blocks.map((b) => `${b.kind}: ${blockText(b)}`).join(" | "));
+});
+
+test("the numbers of a chart, in rows of cells between it and its caption, are part of the picture", async () => {
+  const cells = (y: number, ...words: string[]) => words.map((w, i) => text(w, PAGE.left + i * 50, y));
+  const { book, blocks } = await read([{
+    lines: [prose(40), prose(52), prose(64), ...cells(222, "Errors", "one", "two", "three", "four", "five", "six"), ...cells(245, "Mean", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"), ...cells(257, "Most", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6"), text("Figure 1: A chart with its numbers.", PAGE.left, 290), prose(330), prose(342), prose(354)],
+    shapes: [box(70, 90, 100, 205), box(150, 130, 180, 205), { ...rule(PAGE.left, PAGE.right, 230), graphic: { kind: "stroke", box: { x0: PAGE.left, x1: PAGE.right, y0: 229.7, y1: 230.2 } } }],
+  }]);
+  assert.deepEqual(kinds(blocks), [["paragraph", undefined, false], ["caption", "Figure 1", true]]);
+  assert.equal(contents(book, blocks[1]!)[1], 3);
+});
+
+test("a drawing can stand below its caption, with small print under it, and one with a caption of its own is left to that", async () => {
+  const chart = (y: number) => [box(100, y + 40, 180, y + 100), box(190, y, 300, y + 100)];
+  const labels = (y: number) => [text("left", 120, y + 60, { size: 9 }), text("0", 110, y + 112), text("20", 280, y + 112)];
+  const { book, blocks } = await read([{
+    lines: [prose(60), prose(72), text("Figure 1: A chart below.", 100, 110), ...labels(130), text("Notes: the first bar is that of the year before.", 50, 265, { size: 8 }), prose(300), prose(312)],
+    shapes: chart(130),
+  }]);
+  const caption = blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual([caption.label, contents(book, caption)], ["Figure 1", [7, 2]]);
+  assert.deepEqual(blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  const two = await read([{
+    lines: [text("Figure 1: Drawn on the page before.", 100, 60), ...labels(90), text("Figure 2: A chart above.", 100, 230), prose(300), prose(312)],
+    shapes: chart(90),
+  }]);
+  assert.deepEqual(two.blocks.filter((b) => b.kind === "caption").map((b) => [b.label, b.picture !== undefined]), [["Figure 1", false], ["Figure 2", true]]);
+});
+
+test("a figure reaches as far up as its words, and the names of drawings side by side are no text", async () => {
+  const names = (y: number, ...words: string[]) => words.map((word, i) => text(word, 50 + i * 155, y));
+  const { book, blocks } = await read([{
+    lines: [prose(40), prose(52), ...names(145, "(a) Before all of the", "(b) After it was done"), ...names(156, "changes made", "by all of them"), ...names(260, "(c) Before all of the", "(d) After it was done"), text("Figure 1: Four.", 150, 285), prose(340), prose(352)],
+    shapes: [[70, 130], [185, 245]].flatMap(([y0, y1]) => [box(50, y0!, 180, y1!), box(205, y0!, 340, y1!)]),
+  }]);
+  const caption = blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual(blocks.filter((b) => b.kind !== "caption" && !/^Words/.test(blockText(b))), []);
+  assert.equal(contents(book, caption)[1], 4);
+});
+
+test("a drawing without words can stand below its caption, and an accent in a caption is none of the drawing", async () => {
+  const below = await read([{ lines: [prose(60), prose(72), text("Figure 1: A map.", 100, 110), prose(300), prose(312)], shapes: [box(100, 130, 300, 260)] }]);
+  assert.ok(below.blocks.find((b) => b.kind === "caption")!.picture);
+  const above = await read([{ lines: [prose(40), prose(52), text("˜", 160, 222), text("Figure 1: The mass m of all.", 100, 225), prose(300), prose(312)], shapes: [box(100, 70, 300, 180)] }]);
+  const caption = above.blocks.find((b) => b.kind === "caption")!;
+  assert.deepEqual(caption.picture && contents(above.book, caption), [0, 1]);
+});
+
 test("an image shown twice is stored once, where every reader finds it", async () => {
   const pixels = '<image id="image_1" width="2" height="2" xlink:href="data:image/png;base64,AAAA"/>';
   const masked = (x: number, inside: string) => `<mask id="mask_${x}"><g transform="matrix(40,0,0,40,${x},100)">${inside}</g></mask><g mask="url(#mask_${x})"><path d="M${x} 100H${x + 80}V180H${x}Z"/></g>`;
@@ -132,4 +213,32 @@ test("words in a drawing that isn't found are reported as lost, not as part of t
   const { book } = await read([{ lines: [prose(100), prose(112), text("axis", 150, 180, { size: 6 }), text("Figure 9. Lost.", 100, 200, { size: 8 }), prose(240)] }]);
   const count = (code: string) => book.diagnostics.find((d) => d.code === code)?.count;
   assert.deepEqual([count("figure.labels"), count("figure.text-lost")], [undefined, 1]);
+});
+
+test("labels as large as the text belong to the drawing above a caption in small type, and the end of a paragraph does not", async () => {
+  const { blocks } = await read([{
+    lines: [prose(60), prose(72), text("the end of it.", PAGE.left, 84), text("Gammas", 150, 130), text("400 1.2 < p < 1.5 GeV", 52, 150), text("Betas", 200, 170), text("Figure 1. The rate.", 100, 200, { size: 8 }), prose(240), prose(252)],
+    shapes: [box(120, 110, 280, 112), box(120, 110, 122, 180), box(160, 140, 240, 175)],
+  }]);
+  assert.deepEqual(kinds(blocks).map(([kind]) => kind), ["paragraph", "caption", "paragraph"]);
+  assert.match(blockText(blocks[0]!), /the end of it\.$/);
+});
+
+test("short lines of text below a drawing whose caption is above it are no labels of it", async () => {
+  const { blocks } = await read([{
+    lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("left", 120, 212), text("right", 250, 212), text("It fell.", PAGE.left, 232), text("Nobody saw it.", 65, 250), prose(280), prose(292)],
+    shapes: [box(100, 90, 300, 200)],
+  }]);
+  const texts = blocks.map(blockText).join("\n");
+  assert.ok(/It fell\./.test(texts) && /Nobody saw it\./.test(texts) && !/left/.test(texts), texts);
+  const indented = await read([{ lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("It fell in May.", 65, 212), prose(280), prose(292)], shapes: [box(100, 90, 300, 200)] }]);
+  assert.ok(indented.blocks.some((b) => blockText(b) === "It fell in May."));
+  const choices = await read([{ lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("a) 12 m", PAGE.left, 212), text("b) 15 m", 150, 212), text("c) 20 m", 250, 212), prose(280), prose(292)], shapes: [box(100, 90, 300, 200)] }]);
+  assert.match(choices.blocks.map(blockText).join(" "), /12 m\s+b\) 15 m\s+c\) 20 m/);
+});
+
+test("small print above a caption stays where the drawing is below it", async () => {
+  const lines = [prose(40), prose(52), text("The terms apply to all who live in the house.", PAGE.left, 78, { size: 7 }), text("Figure 1. A chart below.", 100, 135), text("a label", 155, 260, { size: 8 }), prose(340), prose(352)];
+  const { blocks } = await read([{ lines, shapes: [box(100, 150, 300, 270)] }]);
+  assert.match(blocks.map(blockText).join(" "), /The terms apply to all/);
 });

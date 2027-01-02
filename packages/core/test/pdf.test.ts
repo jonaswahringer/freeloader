@@ -51,6 +51,22 @@ test("P-09: a hyphen at a line end is judged by the words of the book itself", a
   assert.match(await text("water\u00AD-", "colour", "The water-colour hangs."), / watercolour and/);
 });
 
+test("a note cited in a title stands right below it, and leaves no number in the title", async () => {
+  const title = line("The Support", 100, { size: 16, bold: true });
+  const raised = line("1", 94, { size: 9, x: title.box.x1, bold: true }).runs[0]!;
+  const rule: PdfGraphic = { kind: "stroke", box: { x0: PAGE.left, x1: 120, y0: 520, y1: 521 } };
+  const note: PdfLine = { ...line("The thanks.", 535, { size: 7, x: 58 }), runs: [line("1", 533, { size: 5 }).runs[0]!, line("The thanks.", 535, { size: 7, x: 58 }).runs[0]!] };
+  const text = Array.from({ length: 12 }, (_, i) => line(full("Many words of text come here "), 130 + i * 12));
+  const book = await read([page([{ ...title, runs: [...title.runs, raised] }, ...text, note], [rule])]);
+  assert.deepEqual(book.chapters.map((c) => c.title), ["The Support"]);
+  assert.deepEqual(blocksOf(book).map((b) => b.kind), ["footnote", "paragraph"]);
+  // A power is none, though nothing else cites the note.
+  const size = line("The size of R", 100, { size: 16, bold: true });
+  const power = line("2", 94, { size: 9, x: size.box.x1, bold: true }).runs[0]!;
+  const second: PdfLine = { ...note, runs: [line("2", 533, { size: 5 }).runs[0]!, note.runs[1]!] };
+  assert.deepEqual((await read([page([{ ...size, runs: [...size.runs, power] }, ...text, second], [rule])])).chapters.map((c) => c.title), ["The size of R2"]);
+});
+
 test("a paragraph goes on over a page break, past the note it cites", async () => {
   const cite = line(full("A claim that needs support").slice(0, 58), 500);
   const raised = { ...line("1", 497, { size: 6, x: 340 }).runs[0]! };
@@ -65,6 +81,25 @@ test("a paragraph goes on over a page break, past the note it cites", async () =
   assert.match(blockText(blocks[0]!), /continues on the next page\.$/);
   assert.deepEqual(spansOf(blocks[0]!), ["noteRef:1"]);
   assert.deepEqual(blocks[1]!.items.map((i) => [i.marker, i.text]), [["1", "The support."]]);
+});
+
+test("where no paragraph is set in, one goes on over a page break below a sentence that ends at the very edge", async () => {
+  const first = (end: string) => page([...Array.from({ length: 6 }, (_, i) => line(full("Some text that fills its lines "), 100 + i * 12)), line(end, 172)]);
+  const next = page([line(full("It is not done here"), 76), line("but there.", 88)]);
+  const count = async (end: string) => blocksOf(await read([first(end), next])).length;
+  assert.equal(await count(`${full("and goes on").slice(0, 59)}.`), 1);
+  assert.equal(await count(`${full("and goes on").slice(0, 58)}.`), 2);
+});
+
+test("where new paragraphs are set in, a full line at the top of a page goes on, however many references there are", async () => {
+  const indented = Array.from({ length: 4 }, (_, i) => [line(full("A thought that opens").slice(0, 57), 100 + i * 72, { x: 65 }), ...[1, 2, 3, 4].map((n) => line(full("and goes on "), 100 + i * 72 + n * 12)), line("until it ends.", 160 + i * 72)]).flat();
+  const references = Array.from({ length: 20 }, (_, i) => line(`Author ${i}, 1984.`, 130 + i * 11, { size: 8 }));
+  const pages = [
+    page([...indented, line(full("A last one that opens").slice(0, 57), 388, { x: 65 }), line(`${full("and goes on").slice(0, 59)}.`, 400)]),
+    page([line(full("It is not done here"), 76), line("but there.", 88), ...references]),
+  ];
+  const texts = blocksOf(await read(pages)).map(blockText);
+  assert.match(texts[4]!, /^A last one .*It is not done here.*but there\.$/);
 });
 
 test("a scanned PDF is refused, and a book without headings is one chapter", async () => {
@@ -93,6 +128,23 @@ test("a running head that changes with every section goes, by the page number be
   const texts = blocksOf(book).map(blockText).join("\n");
   assert.ok(!/ON MATTER/.test(texts) && !/^\d+$/m.test(texts), texts);
   assert.ok(book.chapters.some((c) => c.title === "Chapter 4"));
+});
+
+test("a running head goes as well where a small sheet is printed on a large one", async () => {
+  // At 17 % of the height.
+  const book = await read(Array.from({ length: 8 }, (_, i) => page([
+    line(`${i + 1}`, 102), line(i % 2 ? "THE TITLE OF ALL OF IT" : "A. WRITER", 102, { x: 150, size: 9 }),
+    line(full(`Opening words of page ${i} `), 126), line(full("and more of them "), 138), line("which end here.", 150),
+  ])));
+  assert.ok(!blocksOf(book).map(blockText).some((text) => /THE TITLE|WRITER/.test(text)));
+});
+
+test("the titles of slides stay, though several are the same and all stand at one height", async () => {
+  const titles = ["Aims", "Method", "Method", "Results", "Results", "Results", "Results", "Outlook"];
+  for (const y of [45, 90]) {
+    const book = await read(titles.map((title, i) => page([line(title, y, { size: 20 }), line(full(`What slide ${"ABCDEFGH"[i]} says `), 200), line("ends here.", 214)])));
+    assert.deepEqual(book.chapters.map((c) => c.title), titles);
+  }
 });
 
 /** Pages that open and end with the given lines, and hold prose in between. */
@@ -127,10 +179,32 @@ test("numbered headings at the top of the pages stay, whether the pages are numb
   }
 });
 
+test("text at the top of a page stays, though the brackets of a table on one page or a repeated line on others are at the same height", async () => {
+  const bracket = (x: number) => line("[", 50, { x });
+  const pages = pagesWith(8, (n) => ({ top: n === 8 ? Array.from({ length: 14 }, (_, i) => bracket(60 + i * 20)) : [line(full(`Page ${"ABCDEFG"[n - 1]} opens with its own words `), 50), line(full("and goes on here "), 62)] }));
+  assert.equal(blocksOf(await read(pages)).map(blockText).join("\n").match(/opens with its own words/g)?.length, 7);
+  const headed = pagesWith(8, (n) => ({ top: [n === 4 ? line(full("This page has no running head "), 50) : line("MY BOOK", 50), line(full("and goes on here "), 62)] }));
+  const texts = blocksOf(await read(headed)).map(blockText).join("\n");
+  assert.ok(/has no running head/.test(texts) && !/MY BOOK/.test(texts), texts);
+});
+
 test("a running head that is on one page only goes when it stands where the others do", async () => {
   const heads = ["ON RIVERS", "ON RIVERS", "ON LAKES", "ON SEAS", "ON SEAS", "ON SEAS"];
   const pages = pagesWith(6, (n) => ({ top: [line(`${n + 20} ${heads[n - 1]}`, 66)] }));
   assert.ok(!/ON (?:RIVERS|LAKES|SEAS)/.test(blocksOf(await read(pages)).map(blockText).join("\n")));
+});
+
+test("rows of tables at the same height of several pages stay where a line of the text is above them", async () => {
+  const cell = (text: string, y: number, x: number) => line(text, y, { x });
+  const row = (y: number, ...cells: string[]) => cells.map((text, i) => cell(text, y, 60 + i * 80));
+  const pages = pagesWith(6, (n) => ({ top: n % 2 ? [] : [line(`The ${["old", "large", "last"][n / 2 - 1]} ones`, 38), ...row(50, "Model-5", `${n}.25`, "7.12"), ...row(62, "Model-1", "9.5", "3.1")] }));
+  const texts = blocksOf(await read(pages)).map(blockText).join("\n");
+  assert.equal(texts.match(/Model-5/g)?.length, 3, texts);
+});
+
+test("the number of a page goes where a figure reaches below it", async () => {
+  const pages = pagesWith(6, (n) => ({ bottom: [line(String(n), 560, { x: 200 }), ...(n === 4 ? [line("Figure 1: It is large.", 575, { size: 8 })] : [])] }));
+  assert.ok(!blocksOf(await read(pages)).some((b) => /\b4\b/.test(blockText(b))));
 });
 
 test("a label and a title in the same size are one chapter", async () => {
@@ -150,6 +224,15 @@ test("accents and circles printed over a letter become one character, and others
     line("a ~ b, `quoted` and ^caret", 180), line(full("Two lines that show "), 220), line("the distance.", 234), line("a = `x`", 270, { mono: true }),
   ])];
   assert.deepEqual(blocksOf(await read(pages)).map(blockText), ["René and László", "©2015", "a ~ b, `quoted` and ^caret", `${full("Two lines that show ")} the distance.`, "a = `x`"]);
+});
+
+test("an accent over a tall letter is printed higher, and one without a character of its own becomes a mark", async () => {
+  const raised = (sign: string, letter: string): PdfLine => {
+    const [accent, text] = [line(sign, 98, { x: 51 }), line(letter, 100)];
+    return { box: { ...text.box, y0: accent.box.y0 }, runs: [...accent.runs, ...text.runs] };
+  };
+  const found = blocksOf(await read([page([raised("ˆ", "Hopital is open"), line("and more.", 113)]), page([raised("˜", "Dx is small"), line("and more.", 113)])])).map(blockText).join(" ");
+  assert.ok(found.includes("Ĥopital is open") && found.includes("D\u0303x is small"), found);
 });
 
 test("each footnote stands with its own page, though every chapter counts from one", async () => {
@@ -257,6 +340,19 @@ test("a listing with a background painted line by line is one listing, with its 
   ]);
 });
 
+test("a table that goes on over a page break is one, without the words that say so", async () => {
+  const rule = (y: number): PdfGraphic => ({ kind: "stroke", box: { x0: PAGE.left, x1: PAGE.right, y0: y, y1: y + 1 } });
+  const row = (y: number, name: string, year: string) => [line(name, y, { x: 62 }), line(year, y, { x: 300 })];
+  const part = (caption: string, more: PdfLine[], ...names: string[]) => page(
+    [line(caption, 60, { size: 9 }), ...row(90, "Name", "Year"), ...names.flatMap((name, i) => row(108 + i * 12, name, `184${i}`)), ...more, ...Array.from({ length: 12 }, (_, i) => line(full("Usual text."), 300 + i * 12))],
+    [rule(78), rule(95), rule(150)],
+  );
+  const tables = async (again: string) => blocksOf(await read([part("Table 3. Names and years.", [line("Continued on next page", 144, { x: 180 })], "Ada", "Charles", "Mary"), part(again, [], "Annabella", "Luigi", "Augustus")]))
+    .filter((b) => b.kind !== "paragraph").map((b) => (b.kind === "table" ? b.items.map((i) => i.text).join("/").replace(/[^\p{L}/]+/gu, "") : `${b.label} ${blockText(b)}`));
+  assert.deepEqual(await tables("Table 3. (continued)"), ["Table 3 Names and years.", "NameYear/Ada/Charles/Mary/Annabella/Luigi/Augustus"]);
+  assert.equal((await tables("Table 4. More names and years.")).length, 4);
+});
+
 test("a listing that goes on over a page break keeps its indents, whichever part has the leftmost line", async () => {
   const listing = async (above: PdfLine[], below: PdfLine[]) => {
     const pages = [page([line("Some words before the code.", 80), ...above], strips(500, 2)), page([...below, line("Some words after it.", 240)], strips(50, 2))];
@@ -270,4 +366,70 @@ test("a listing that goes on over a page break keeps its indents, whichever part
     await listing([code("hurry()", 500, 0, 40), code("wait()", 500, 1, 20)], [code("rest()", 50, 0), code("sleep()", 50, 1)]),
     ["        hurry()\n    wait()\nrest()\nsleep()"],
   );
+});
+
+/** As wide as a slide. */
+const slide = (lines: PdfLine[]): PdfPage => ({ ...page(lines), width: 800 });
+
+test("the titles of slides stay where they are only a little larger than the text, and a name on all of them goes", async () => {
+  const titles = ["Aims", "Method", "Method", "Results", "Results", "Results", "Results", "Results"];
+  const body = (i: number) => [line(`What slide ${"ABCDEFGH"[i]} says to us all`, 200, { size: 20 }), line("is that it ends here.", 226, { size: 20 })];
+  for (const make of [page, slide]) {
+    const shown = make === page ? [...titles.slice(0, 6), "Outlook", "Thanks"] : titles;
+    const book = await read(shown.map((title, i) => make([line(title, 50, { size: 24 }), ...body(i)])));
+    const texts = blocksOf(book).map(blockText).join(" ");
+    for (const title of new Set(shown)) assert.equal(texts.split(title).length, shown.filter((other) => other === title).length + 1, title);
+  }
+  const named = await read(titles.map((_, i) => slide([line("The river group", 50, { size: 24 }), ...body(i)])));
+  assert.ok(!/The river group/.test(blocksOf(named).map(blockText).join(" ")));
+});
+
+test("running heads that are larger than the text go, also where they change with the chapter", async () => {
+  const names = ["The Mill", "The River", "The Sea"];
+  for (const left of [[], [line("A Book of Water", 50, { size: 13 })]]) {
+    const pages = Array.from({ length: 12 }, (_, i) => page([...left, line(names[Math.floor(i / 4)]!, 50, { size: 13, x: 250 }), ...[90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEFGHIJKL"[i]} `), y))]));
+    const book = await read(pages);
+    assert.ok(!book.chapters.some((c) => c.title) || book.chapters.length === 1, book.chapters.map((c) => c.title).join(" | "));
+    assert.ok(!/The Mill|Book of Water/.test(blocksOf(book).map(blockText).join(" ")));
+  }
+});
+
+test("large titles with a number at the top of each page or of every third one stay", async () => {
+  const body = (i: number) => [90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEFGHIJKL"[i]} `), y));
+  const lessons = await read(Array.from({ length: 6 }, (_, i) => page([line(`Lesson ${i + 1}`, 50, { size: 20 }), ...body(i)])));
+  assert.deepEqual(lessons.chapters.map((c) => c.title), [1, 2, 3, 4, 5, 6].map((n) => `Lesson ${n}`));
+  const parts = ["Reading", "Grammar", "Words"];
+  const book = await read(Array.from({ length: 9 }, (_, i) => page([line(parts[i % 3]!, 50, { size: 20 }), ...body(i)])));
+  assert.deepEqual(book.chapters.map((c) => c.title), [...parts, ...parts, ...parts]);
+});
+
+test("the first of several large titles stays where the file has a title of its own", async () => {
+  const body = (i: number) => [90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEF"[i]} `), y));
+  const book = await read(Array.from({ length: 6 }, (_, i) => page([line(`Lesson ${i + 1}`, 50, { size: 20 }), ...body(i)])), { title: "Workbook" });
+  assert.deepEqual(book.chapters.map((c) => c.title), [1, 2, 3, 4, 5, 6].map((n) => `Lesson ${n}`));
+});
+
+test("a large line that says it counts the pages goes, and the last lines of a text that end in numbers stay", async () => {
+  const body = (i: number, from: number) => [0, 12, 24].map((down) => line(full(`Words of page ${"ABCDEF"[i]} `), from + down));
+  const counted = await read(Array.from({ length: 6 }, (_, i) => page([line(`Page ${i + 1}`, 50, { size: 14 }), ...body(i, 95)])));
+  assert.ok(!counted.chapters.some((c) => /Page/.test(c.title ?? "")));
+  const ends = ["The wind moved it to setting 1", "For small ones choose setting 2", "Let it cool before setting 3"];
+  const texts = blocksOf(await read(ends.map((end, i) => page([...body(i, 440), line(end, 489)])))).map(blockText).join(" ");
+  for (const end of ends) assert.ok(texts.includes(end), end);
+});
+
+test("a label that is set in keeps the text beside it, alone and where that goes on below", async () => {
+  const body = (y: number) => [0, 12, 24].map((down) => line(full("Words of the page "), y + down));
+  const small = (text: string, y: number, x: number) => line(text, y, { x, size: 9 });
+  const book = await read([page([...body(60), small("Name", 120, 92), small("The model of the mill", 120, 130), small("Year", 131, 92), small("It is from the spring", 131, 130), ...body(170),
+    small("Use", 220, 96), small("It is meant for the wind", 220, 130), small("and for the water.", 231, 130), ...body(270)])]);
+  const texts = blocksOf(book).map(blockText);
+  for (const text of ["Name The model of the mill", "Year It is from the spring", "Use It is meant for the wind and for the water."]) assert.ok(texts.includes(text), texts.join(" | "));
+});
+
+test("the titles of slides stay where they are in bold and make up a good part of the letters", async () => {
+  const titles = ["The mill and the river", "The stones of the mill", "The wheel of the mill", "The people of the mill"];
+  const book = await read(titles.map((title, i) => page([line(title, 60, { size: 11.5, bold: true, x: 75 }), line(`A few words on it, part ${"ABCD"[i]}`, 120), line("and some more of them", 150)])));
+  const found = book.chapters.flatMap((c) => [c.title, ...c.sections.map((s) => s.title)]);
+  for (const title of titles) assert.ok(found.includes(title), found.join(" | "));
 });

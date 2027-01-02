@@ -27,6 +27,8 @@ export interface Element {
   entries: Entry[];
   label?: TextLine[] | undefined;
   language?: string | undefined;
+  /** Headings with a number, or that look like one: 1 is the outermost. */
+  level?: number | undefined;
   headerRows?: number;
   /** Captions and equations: the figure or formula as it is printed. */
   picture?: Picture | undefined;
@@ -42,5 +44,7 @@ export interface Element {
   resumed?: boolean;
   /** Starts with a first-line indent. */
   opens?: boolean;
+  /** The edges of its column. */
+  left: number;
   right: number;
 }

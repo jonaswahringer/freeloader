@@ -1,20 +1,33 @@
 import type { Picture } from "../../format/schema.ts";
-import { captionType, opensCaption } from "../caption.ts";
+import { captionType, isCaptionLabel, opensCaption, opensProgramCaption, opensTableCaption } from "../caption.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Cell, Column, Metrics, Row } from "./layout.ts";
+import { isLanguageTag } from "./code.ts";
+import { findContents } from "./contents.ts";
+import type { Cell } from "./cells.ts";
+import type { Column, Metrics, Row } from "./layout.ts";
+import { isAsLarge, markFigures, markFigureText } from "./figures.ts";
+import { markNotes, markNotesAbove } from "./find-notes.ts";
+import { findPlainTables } from "./plain-tables.ts";
+import { findCounted, findPrograms } from "./programs.ts";
+import { endsCaption, findTables, type Table } from "./tables.ts";
 
 export type Zone =
   | { type: "text" }
   | { type: "note" }
+  /** `level` is 1 for the outermost, and missing when only the type tells headings apart. */
+  | { type: "heading"; id: number; level: number | undefined }
   /** Words in a drawing. They are lost when the drawing isn't found. */
   | { type: "figure"; lost?: true }
-  | { type: "caption"; of: "figure" | "table" | "listing"; picture?: Picture }
+  | { type: "caption"; of: "figure" | "table" | "listing" | "note"; picture?: Picture }
   /** Everything a formula is printed in. `label` is the row with its number, if it has one. */
   | { type: "equation"; id: number; label: Row | undefined; picture: Picture }
   | { type: "code"; id: number }
+  /** A program in words, with signs and indents but no type of its own. */
+  | { type: "program"; id: number }
   | { type: "box"; id: number }
   | { type: "quote"; id: number }
-  | { type: "table"; id: number; band: number };
+  | { type: "contents" }
+  | { type: "table"; table: Table };
 
 const TEXT: Zone = { type: "text" };
 
@@ -29,16 +42,39 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   const claim = (i: number, zone: Zone) => { if (zones[i] === TEXT) zones[i] = zone; };
 
   markNotes(column, metrics, claim);
+  [...findPrograms(rows, graphics, width), ...findCounted(rows, metrics.bodySize)].forEach(({ title, steps }, id) => {
+    const zone: Zone = { type: "caption", of: "listing" };
+    for (const row of title) claim(rows.indexOf(row), zone);
+    for (const row of steps) claim(rows.indexOf(row), { type: "program", id });
+  });
   markFigures(column, metrics, claim);
   markPanels(rows, graphics, width, metrics, claim);
   markCode(rows, zones, metrics, claim);
-  markCaptions(rows, zones, metrics, claim);
-  markFigureText(rows, zones, metrics, claim);
-  markTables(rows, graphics, width, claim);
+  markCaptions(column, zones, metrics, claim);
+  markFigureText(column, zones, metrics, claim);
+  for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
+  // Nobody can read a table as small as the numbers along the axes of a chart.
+  const isFree = (row: Row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45;
+  const claimAll = (found: readonly Table[]) => { for (const table of found) for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table }); };
+  const ruled = findTables(rows, graphics, width, isFree);
+  claimAll(ruled);
+  const isCaption = (row: Row) => { const zone = zones[rows.indexOf(row)]!; return zone.type === "caption" && zone.of === "table"; };
+  const plain = findPlainTables(rows, {
+    isFree,
+    endsCaption: (row) => isCaption(row) || (zones[rows.indexOf(row)] === TEXT && endsCaption(rows, row)),
+    opensCaption: (row) => isCaption(row) || (zones[rows.indexOf(row)] === TEXT && opensTableCaption(row.text)),
+  });
+  claimAll(plain);
+  const tables = [...ruled, ...plain];
+  for (const { printed } of tables) markSmallPrint(rows, zones, rows.indexOf(printed[printed.length - 1]!), metrics, claim);
+  // A drawing that text follows has its caption above it.
+  zones.forEach((zone, i) => { if (zone.type === "figure") markSmallPrint(rows, zones, i, metrics, claim); });
+  markTextCaptions(column, zones, metrics, claim);
+  markNotesAbove(rows, zones, metrics, claim);
   graphics.forEach((g, id) => {
     if (g.kind === "image" || g.box.x1 - g.box.x0 > 4 || g.box.y1 - g.box.y0 < metrics.bodySize * 1.5) return;
     rows.forEach((row, i) => {
-      if (inside(row, g.box) && row.x0 > g.box.x1 && row.x0 < g.box.x1 + metrics.bodySize * 2.5 && row.size > metrics.bodySize * 0.85) claim(i, { type: "quote", id });
+      if (inside(row, g.box) && row.x0 > column.left + metrics.bodySize * 0.5 && row.x0 > g.box.x1 && row.x0 < g.box.x1 + metrics.bodySize * 2.5 && row.size > metrics.bodySize * 0.85) claim(i, { type: "quote", id });
     });
   });
   return zones;
@@ -54,7 +90,7 @@ export function equationLabel(row: Row, column: Column): Cell | undefined {
   return row.cells.length > 1 || last.box.x0 > (column.left + column.right) / 2 ? last : undefined;
 }
 
-type Claim = (index: number, zone: Zone) => void;
+export type Claim = (index: number, zone: Zone) => void;
 
 /** Whether a row's middle is within a shape's vertical extent. */
 function inside(row: Row, box: Box): boolean {
@@ -62,36 +98,9 @@ function inside(row: Row, box: Box): boolean {
   return middle > box.y0 && middle < box.y1;
 }
 
-function markNotes({ rows, graphics, left, right }: Column, { bodySize }: Metrics, claim: Claim): void {
-  const small = (r: Row) => r.size < bodySize * 0.87;
-  // Everything from the first note to the foot of the column is small print.
-  const isFoot = (from: number) => from >= 0 && rows.slice(from).every((r) => small(r) && !r.mono && captionType(r.text) === undefined);
-  const rules = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && Math.abs(g.box.x0 - left) < 4 && g.box.x1 - g.box.x0 < (right - left) * 0.5);
-  let start = -1;
-  for (const rule of rules) {
-    const at = rows.findIndex((r) => r.top > rule.box.y0 - 2 && small(r));
-    if (isFoot(at) && rows[at]!.top - rule.box.y1 < bodySize * 1.5) start = at;
-  }
-  // Without a rule, notes are the small rows at the foot that open with a raised number.
-  if (start < 0) {
-    let i = rows.length;
-    while (i > 0 && isFoot(i - 1)) i--;
-    start = rows.findIndex((r, n) => n >= i && noteMarker(r) !== undefined);
-  }
-  if (start < 0) return;
-  for (let i = start; i < rows.length; i++) claim(i, { type: "note" });
-}
-
-/** The marker a footnote opens with: a number or sign, raised or in a smaller size. */
-export function noteMarker(row: Row): string | undefined {
-  const [first, second] = row.cells.flatMap((c) => c.pieces);
-  const text = first?.text.trim() ?? "";
-  if (!first || !/^(\d{1,3}|[*†‡§¶])$/.test(text)) return undefined;
-  return first.script === "superscript" || first.size < row.size - 0.3 || (second !== undefined && first.size < second.size) ? text : undefined;
-}
-
 function markPanels(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, { bodySize }: Metrics, claim: Claim): void {
-  const panels = findPanels(graphics.map((g) => (g.kind === "fill" && g.box.x1 - g.box.x0 >= width * 0.6 ? g.box : undefined)));
+  const isPanel = ({ kind, box }: PdfGraphic) => kind === "fill" && box.x1 - box.x0 >= width * 0.6 && box.y1 - box.y0 > bodySize * 0.4;
+  const panels = findPanels(graphics.map((g) => (isPanel(g) ? g.box : undefined)));
   graphics.forEach((g, i) => {
     const id = panels[i];
     if (id === undefined) return;
@@ -123,10 +132,6 @@ function findPanels(shapes: readonly (Box | undefined)[]): (number | undefined)[
   return panels;
 }
 
-export function isLanguageTag(row: Row): boolean {
-  return !row.mono && row.cells.length === 1 && /^[a-z][a-z0-9+#]{0,14}$/i.test(row.text.trim());
-}
-
 /** Code without a panel: monospaced rows in a row, or one that stands apart from the text. */
 function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, leading }: Metrics, claim: Claim): void {
   const loose = rows.map((row, i) => zones[i]!.type === "text" && row.mono);
@@ -140,120 +145,73 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
   });
 }
 
-/**
- * A caption under a drawing, in the size of the text, and the words inside the
- * drawing. Text above the drawing stays, however short its last line is. The
- * drawing's white background isn't a panel. A frame with nothing but text in it
- * isn't a drawing, whatever its caption calls it.
- */
-function markFigures({ rows, graphics, left, right }: Column, { bodySize, leading }: Metrics, claim: Claim): void {
-  const isProse = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2 && r.x1 - r.x0 > (right - left) * 0.6;
-  rows.forEach((caption, i) => {
-    const above = rows[i - 1];
-    const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
-    if (!apart || caption.size < bodySize * 0.95 || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
-    const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
-    const shapes = shapesAbove(graphics, floor, caption.top, bodySize);
-    if (shapes.length === 0) return;
-    const top = Math.min(...shapes.map((g) => g.box.y0));
-    let first = i;
-    while (first > 0 && rows[first - 1]!.baseline > floor && rows[first - 1]!.baseline - rows[first - 1]!.size * 0.3 > top - bodySize * 0.5) first--;
-    const isText = isFrame(shapes.filter((g) => g.box.x1 > left && g.box.x0 < right)) && readsAsText(rows.slice(first, i));
-    if (!isText) for (let n = first; n < i; n++) claim(n, { type: "figure" });
-    // Under text, it is a caption like that of a listing.
-    const zone: Zone = { type: "caption", of: isText ? "listing" : "figure" };
-    claim(i, zone);
-    for (let n = i + 1; rows[n] && Math.abs(rows[n]!.size - caption.size) < 0.15 && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2; n++) claim(n, zone);
-  });
-}
-
-/** Goes up from the caption through all shapes that follow each other without a gap for a line of text. */
-function shapesAbove(graphics: readonly PdfGraphic[], floor: number, caption: number, bodySize: number): PdfGraphic[] {
-  const above = graphics.filter(({ box }) => box.y0 > floor && box.y1 < caption + bodySize).sort((a, b) => b.box.y1 - a.box.y1);
-  const shapes: PdfGraphic[] = [];
-  let top = caption - bodySize * 3;
-  for (const shape of above) if (shape.box.y1 > top - bodySize) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
-  return shapes;
-}
-
-/** Whether nothing is drawn but a background, in one piece or in strips, and lines around it. */
-function isFrame(shapes: readonly PdfGraphic[]): boolean {
-  const EDGE = 4;
-  const x0 = Math.min(...shapes.map((g) => g.box.x0)), x1 = Math.max(...shapes.map((g) => g.box.x1));
-  return shapes.length > 0 && shapes.every(({ kind, box }) => {
-    const [atLeft, atRight] = [box.x0 - x0 < EDGE, x1 - box.x1 < EDGE];
-    return kind !== "image" && ((atLeft && atRight) || ((atLeft || atRight) && box.x1 - box.x0 < EDGE));
-  });
-}
-
-/** Code, or lines of words that follow each other. The labels of a drawing are short, or stand here and there. */
-function readsAsText(rows: readonly Row[]): boolean {
-  if (rows.every((r) => r.mono || isLanguageTag(r))) return rows.some((r) => r.mono);
-  const ofWords = rows.filter((r) => (r.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 1).length;
-  return ofWords * 2 >= rows.length && rows.every((r, i) => i === 0 || r.baseline - rows[i - 1]!.baseline < r.size * 3);
-}
-
-function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+function markCaptions({ rows, graphics, left, right }: Column, zones: readonly Zone[], { bodySize, leading }: Metrics, claim: Claim): void {
+  // A table begins with a line, and can be as small as its caption.
+  const rules = graphics.map((g) => g.box).filter((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > (right - left) * 0.3);
+  const goesOn = (a: Row, b: Row) => continuesCaption(a, b, Math.max(1.6, leading * 1.1)) && !rules.some((rule) => rule.y0 > a.baseline && rule.y1 < b.baseline - b.size * 0.5);
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
     if (zones[i]!.type !== "text") continue;
     const labelIsBold = row.cells[0]!.pieces.find((p) => p.text.trim())?.strong ?? false;
-    let of = row.size < bodySize * 0.95 || (labelIsBold && !row.bold) ? captionType(row.text) : undefined;
+    // In the size of the text, "Example 2.3" opens a paragraph, as a theorem does.
+    let of = row.size < bodySize * 0.95 || (labelIsBold && !row.bold && !/^example/i.test(row.text)) ? captionType(row.text) : undefined;
     // A bold line in small type directly above code is its caption, numbered or not.
     if (!of && row.bold && row.size < bodySize * 0.95) {
       let next = i + 1;
-      while (rows[next] && zones[next]!.type === "text" && continuesCaption(rows[next - 1]!, rows[next]!)) next++;
+      while (rows[next] && zones[next]!.type === "text" && goesOn(rows[next - 1]!, rows[next]!)) next++;
       if (zones[next]?.type === "code" && rows[next]!.top - rows[next - 1]!.bottom < bodySize * 2) of = "listing";
     }
     if (!of) continue;
     // One object for all its rows, which tells it from a caption right below it.
     const zone: Zone = { type: "caption", of };
     claim(i, zone);
-    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
+    const isBelowLabel = (next: Row) => isCaptionLabel(row.text) && next.cells.length === 1 && next.size < row.size + 0.15 && next.baseline - row.baseline < row.size * 1.8;
+    if (rows[i + 1] && zones[i + 1]!.type === "text" && isBelowLabel(rows[i + 1]!)) claim(++i, zone);
+    while (rows[i + 1] && zones[i + 1]!.type === "text" && goesOn(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
 }
 
-function continuesCaption(a: Row, b: Row): boolean {
+/** Small print right below a table or a drawing says how to read it, as its caption does. */
+function markSmallPrint(rows: readonly Row[], zones: readonly Zone[], last: number, { bodySize }: Metrics, claim: Claim): void {
+  const zone: Zone = { type: "caption", of: "note" };
+  for (let i = last + 1; zones[i] === TEXT && rows[i]!.size < bodySize * 0.95 && captionType(rows[i]!.text) === undefined; i++) {
+    const [row, above] = [rows[i]!, rows[i - 1]!];
+    if (row.baseline - above.baseline > row.size * (i === last + 1 ? 3 : 1.8) || !(i === last + 1 || isAsLarge(row, above))) return;
+    claim(i, zone);
+  }
+}
+
+/** A caption in the size of the text, apart from the text above it: that of a table, or of a figure whose drawing was not found. */
+function markTextCaptions({ rows, left, right }: Column, zones: readonly Zone[], { leading }: Metrics, claim: Claim): void {
+  const isNext = (i: number) => zones[i]?.type === "text" && isAsLarge(rows[i]!, rows[i - 1]!) && rows[i]!.baseline - rows[i - 1]!.baseline < leading * rows[i]!.size * 1.2;
+  rows.forEach((row, i) => {
+    const of = opensTableCaption(row.text) ? "table" : opensCaption(row.text) ? "figure" : opensProgramCaption(row.text) ? "listing" : undefined;
+    // The one of a program stands right below its last step, in the middle.
+    const isBelowSteps = of === "listing" && row.x0 > left + row.size && Math.abs(row.x0 - left - (right - row.x1)) < row.size;
+    if (!of || zones[i]!.type !== "text" || (i > 0 && isNext(i) && !isBelowSteps)) return;
+    const zone: Zone = { type: "caption", of };
+    claim(i, zone);
+    // A short line is the last one.
+    for (let n = i + 1; isNext(n) && isSentences(rows[n]!) && rows[n]!.x1 < rows[n - 1]!.x1 + row.size * 3; n++) claim(n, zone);
+  });
+}
+
+/** `step` is how far apart two lines can be, as a multiple of their size. */
+function continuesCaption(a: Row, b: Row, step: number): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
-  return Math.abs(a.size - b.size) < 0.15 && b.cells.length === 1 && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+  return (isAsLarge(a, b) || areSmallCapitals(a, b)) && isSentences(b) && b.baseline - a.baseline < a.size * step && !isNext;
 }
 
-/** Rows between horizontal rules of equal length. `band` counts the rules above a row. */
-function markTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, claim: Claim): void {
-  const rules = graphics.filter((g) => g.kind !== "image" && g.box.y1 - g.box.y0 < 4 && g.box.x1 - g.box.x0 > width * 0.4).map((g) => g.box).sort((a, b) => a.y0 - b.y0);
-  let id = 0;
-  while (rules.length > 0) {
-    const group = [rules.shift()!];
-    for (let i = 0; i < rules.length; ) {
-      const last = group[group.length - 1]!;
-      const aligned = Math.abs(rules[i]!.x0 - last.x0) < 3 && Math.abs(rules[i]!.x1 - last.x1) < 3;
-      if (aligned) group.push(...rules.splice(i, 1));
-      else i++;
-    }
-    // The rule under a running head or a chapter title can be as wide as the
-    // table's. It is part of the table only if cells follow it.
-    const bands = group.slice(1).map((rule, n) => rows.map((row, i) => ({ row, i })).filter(({ row }) => row.baseline > group[n]!.y0 && row.baseline < rule.y1));
-    const isTabular = (band: (typeof bands)[number]) => band.filter(({ row }) => row.cells.length > 1).length * 2 >= band.length && band.length > 0;
-    let open = false;
-    bands.forEach((band, n) => {
-      const tabular = isTabular(band);
-      if (tabular && !open) id++;
-      open = tabular;
-      if (tabular) for (const { i } of band) claim(i, { type: "table", id, band: n });
-    });
-  }
+/** A line in small capitals with only a few large ones is measured by the small ones. */
+function areSmallCapitals(a: Row, b: Row): boolean {
+  const isLowerCase = (row: Row) => /\p{Ll}{2}/u.test(row.text);
+  return /\p{Lu}{2}/u.test(a.text) && !isLowerCase(a) && !isLowerCase(b) && Math.min(a.size, b.size) > Math.max(a.size, b.size) * 0.75;
 }
 
-/** Words drawn inside a figure: the small rows directly above its caption. */
-function markFigureText(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
-  rows.forEach((_, i) => {
-    const zone = zones[i]!;
-    const before = zones[i - 1];
-    if (zone.type !== "caption" || zone.of !== "figure" || before === undefined || before.type !== "text") return;
-    let at = i - 1;
-    while (at >= 0 && zones[at] === TEXT && rows[at]!.size < bodySize * 0.8) claim(at--, { type: "figure" });
-    // A chart's title is larger than its labels, and bold.
-    if (at >= 0 && at < i - 1 && zones[at] === TEXT && rows[at]!.bold && rows[at]!.size < bodySize) claim(at, { type: "figure" });
-  });
+/** In a justified line, the space after a sentence can be as wide as that between two cells, and so can any in a line that goes on with one. */
+function isSentences({ cells, text }: Row): boolean {
+  const words = text.match(/\p{L}{2,}/gu) ?? [];
+  const goesOnWithOne = /^\s*\p{Ll}{2}/u.test(text) && words.length > 5 && words.length > cells.length * 2;
+  return goesOnWithOne || cells.slice(0, -1).every((cell) => /\p{L}{2}.*[.:?!]$/u.test(cell.text.trim()));
 }

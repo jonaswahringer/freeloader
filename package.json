@@ -10,6 +10,7 @@
     "test": "bun test",
     "schema": "bun packages/core/scripts/write-schema.ts",
     "score": "bun packages/fidelity/src/cli.ts",
+    "score-structure": "bun packages/fidelity/src/structure/cli.ts",
     "convert": "bun packages/pdf-mupdf/src/convert.ts",
     "relay": "bun packages/relay/src/main.ts"
   },

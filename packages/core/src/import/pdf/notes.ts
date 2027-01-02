@@ -9,13 +9,16 @@ import type { Piece } from "./text.ts";
 export function linkNotes(elements: readonly Element[], notes: readonly Element[]): Element[] {
   const raised: { piece: Piece; score: number }[] = [];
   for (const element of elements) {
-    if (element.kind === "code" || element.kind === "heading") continue;
+    if (element.kind === "code") continue;
     for (const entry of element.entries) for (const line of [...entry.lines, ...(entry.cells ?? []).flat()]) {
       line.forEach((piece, i) => {
-        if (piece.script !== "superscript" || !/^\s*(\d{1,3}|[*†‡§¶])\s*$/.test(piece.text)) return;
+        if (piece.script !== "superscript" || !/^\s*(\d{1,3}|[*∗†‡§¶♯])\s*$/.test(piece.text)) return;
         const before = line[i - 1]?.text.trimEnd() ?? "";
         const after = line[i + 1]?.text ?? "";
         const score = /[.,;:?!)\]”’"]$/.test(before) ? 4 : /\p{L}{3}$/u.test(before) ? 3 : /\p{L}$/u.test(before) ? 2 : /\d$/.test(before) ? 0 : 1;
+        // A title loses the number of its note, which a power must not, as in "The size of R2" or "Where f(x)4 is small".
+        const title = element.kind === "heading" ? line.slice(0, i).map((p) => p.text).join("").trimEnd() : "";
+        if (/(?:^|\P{L})\p{L}\([^()]*\)$/u.test(title) || (/^\s*[23]\s*$/.test(piece.text) && /(?:^|\P{L})\p{L}$/u.test(title))) return;
         raised.push({ piece, score: score + (/^(\s|$|[.,;:)])/.test(after) ? 0.5 : 0) });
       });
     }
