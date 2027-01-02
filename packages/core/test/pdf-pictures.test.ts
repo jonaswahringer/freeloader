@@ -223,3 +223,12 @@ test("labels as large as the text belong to the drawing above a caption in small
   assert.deepEqual(kinds(blocks).map(([kind]) => kind), ["paragraph", "caption", "paragraph"]);
   assert.match(blockText(blocks[0]!), /the end of it\.$/);
 });
+
+test("short lines of text below a drawing whose caption is above it are no labels of it", async () => {
+  const { blocks } = await read([{
+    lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("left", 120, 212), text("right", 250, 212), text("It fell.", PAGE.left, 232), text("Nobody saw it.", PAGE.left, 250), prose(280), prose(292)],
+    shapes: [box(100, 90, 300, 200)],
+  }]);
+  const texts = blocks.map(blockText).join("\n");
+  assert.ok(/It fell\./.test(texts) && /Nobody saw it\./.test(texts) && !/left/.test(texts), texts);
+});
