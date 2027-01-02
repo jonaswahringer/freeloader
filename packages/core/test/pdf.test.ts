@@ -402,3 +402,18 @@ test("large titles with a number at the top of each page or of every third one s
   const book = await read(Array.from({ length: 9 }, (_, i) => page([line(parts[i % 3]!, 50, { size: 20 }), ...body(i)])));
   assert.deepEqual(book.chapters.map((c) => c.title), [...parts, ...parts, ...parts]);
 });
+
+test("the first of several large titles stays where the file has a title of its own", async () => {
+  const body = (i: number) => [90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEF"[i]} `), y));
+  const book = await read(Array.from({ length: 6 }, (_, i) => page([line(`Lesson ${i + 1}`, 50, { size: 20 }), ...body(i)])), { title: "Workbook" });
+  assert.deepEqual(book.chapters.map((c) => c.title), [1, 2, 3, 4, 5, 6].map((n) => `Lesson ${n}`));
+});
+
+test("a large line that says it counts the pages goes, and the last lines of a text that end in numbers stay", async () => {
+  const body = (i: number, from: number) => [0, 12, 24].map((down) => line(full(`Words of page ${"ABCDEF"[i]} `), from + down));
+  const counted = await read(Array.from({ length: 6 }, (_, i) => page([line(`Page ${i + 1}`, 50, { size: 14 }), ...body(i, 95)])));
+  assert.ok(!counted.chapters.some((c) => /Page/.test(c.title ?? "")));
+  const ends = ["The wind moved it to setting 1", "For small ones choose setting 2", "Let it cool before setting 3"];
+  const texts = blocksOf(await read(ends.map((end, i) => page([...body(i, 440), line(end, 489)])))).map(blockText).join(" ");
+  for (const end of ends) assert.ok(texts.includes(end), end);
+});

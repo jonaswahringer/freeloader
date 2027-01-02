@@ -166,7 +166,8 @@ function toBlock(element: Element, text: ToText): DraftBlock {
 
 /**
  * A title page has little text, and its title is much larger than the body. Its
- * lines belong together by style, not by the rules for running text.
+ * lines belong together by style, not by the rules for running text. Where other
+ * pages have a title like it at the same height, as lessons do, it is one of them.
  */
 function takeTitlePage(layout: Layout): { title?: string; blocks: Row[][] } {
   const page = layout.columns[0]?.page;
@@ -174,6 +175,8 @@ function takeTitlePage(layout: Layout): { title?: string; blocks: Row[][] } {
   const rows = own.flatMap((c) => c.rows).sort((a, b) => a.baseline - b.baseline);
   const largest = rows.reduce((a, b) => (b.size > a.size ? b : a), rows[0]!);
   if (page !== 1 || rows.length > 15 || largest.size < layout.metrics.bodySize * 1.8) return { blocks: [] };
+  const isLikeIt = (row: Row) => Math.abs(row.size - largest.size) < 0.3 && Math.abs(row.baseline - largest.baseline) < 2;
+  if (layout.columns.filter((c) => c.page !== page && c.rows.some(isLikeIt)).length > 1) return { blocks: [] };
   layout.columns.splice(0, own.length);
   const groups: Row[][] = [];
   for (const row of rows) {

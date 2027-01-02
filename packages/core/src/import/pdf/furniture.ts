@@ -1,8 +1,14 @@
 import type { PdfLine, PdfPage } from "./engine.ts";
 import { mostCommon } from "./statistics.ts";
 
-/** How far into a page a counted line can stand, where a small sheet is printed on a large one. */
+/** How far into a page a counted line can stand, where a small sheet is printed on a large one. Text can end there as well. */
 const FARTHEST = 0.2;
+
+/** How much of a page is usually left white above and below the text. */
+const MARGIN = 0.1;
+
+/** A line that says it counts the pages. */
+const PAGE_LABEL = /^(?:page|seite)\s+\d+\b/i;
 
 /** Running heads and page numbers: what is printed on a page but isn't part of the text. */
 export function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
@@ -48,8 +54,8 @@ function repeatedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
       const words = textOf(line).replace(/\d+/g, "#").replace(/^[ivxlc]+$/i, "#");
       const isWithin = (margin: number) => y <= page.height * margin || y >= page.height * (1 - margin);
       // A bare page number is sometimes set close to the text, and so is a running head with nothing above it.
-      const isHead = (y === first || y === last) && !isWithin(0.1);
-      if (!isWithin(words === "#" || isHead ? 0.16 : 0.1)) continue;
+      const isHead = (y === first || y === last) && !isWithin(MARGIN);
+      if (!isWithin(words === "#" || isHead ? 0.16 : MARGIN)) continue;
       // A title or a note can stand there as well, and only its number changes.
       const isLarge = words !== "#" && line.runs[0]!.size > bodySize + 0.5;
       const isExact = isLarge || (isHead && words !== "#" && y === last);
@@ -136,9 +142,10 @@ function numberedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
   return [...counted.flatMap(({ page, line }) => page.lines.filter((l) => onOneLine(l, line))), ...passed];
 }
 
-/** By itself, at the end of the line, or beside words that come again. A footnote or a heading is none of these. */
-function isPageNumber({ beside, opensLine }: Numbered, series: readonly Numbered[]): boolean {
-  return beside === "" || !opensLine || series.filter((o) => o.beside === beside).length > 1;
+/** By itself, at the end of a line in the margin, or beside words that come again. A footnote, a heading or the end of a text is none of these. */
+function isPageNumber({ page, line, beside, opensLine }: Numbered, series: readonly Numbered[]): boolean {
+  const isInMargin = Math.min(baselineOf(line), page.height - baselineOf(line)) < page.height * MARGIN;
+  return beside === "" || (!opensLine && isInMargin) || series.filter((o) => o.beside === beside).length > 1;
 }
 
 /** The first and the last printed line of a page, where they hold a number. */
@@ -149,7 +156,7 @@ function numberedEdges(page: PdfPage, index: number, bodySize: number): Numbered
     const y = baselineOf(line);
     const atEdge = (y < first + 1.5 && y < page.height * FARTHEST) || (y > last - 1.5 && y > page.height * (1 - FARTHEST));
     // "Chapter 7" at the top of the seventh page is a title.
-    if (!atEdge || line.runs[0]!.size > bodySize + 0.5) return [];
+    if (!atEdge || (line.runs[0]!.size > bodySize + 0.5 && !PAGE_LABEL.test(textOf(line)))) return [];
     // A heading can stand a little apart from its number. A running head is at the other side of the page.
     const near = page.lines.filter((l) => l !== line && onOneLine(l, line) && Math.max(l.box.x0 - line.box.x1, line.box.x0 - l.box.x1) < bodySize * 3);
     return numbersOf(textOf(line)).map(({ value, roman, beside, opensLine }) => ({
