@@ -62,8 +62,9 @@ test("a note cited in a title stands right below it, and leaves no number in the
   assert.deepEqual(blocksOf(book).map((b) => b.kind), ["footnote", "paragraph"]);
   // A power is none, though nothing else cites the note.
   const size = line("The size of R", 100, { size: 16, bold: true });
-  const power = line("1", 94, { size: 9, x: size.box.x1, bold: true }).runs[0]!;
-  assert.deepEqual((await read([page([{ ...size, runs: [...size.runs, power] }, ...text, note], [rule])])).chapters.map((c) => c.title), ["The size of R1"]);
+  const power = line("2", 94, { size: 9, x: size.box.x1, bold: true }).runs[0]!;
+  const second: PdfLine = { ...note, runs: [line("2", 533, { size: 5 }).runs[0]!, note.runs[1]!] };
+  assert.deepEqual((await read([page([{ ...size, runs: [...size.runs, power] }, ...text, second], [rule])])).chapters.map((c) => c.title), ["The size of R2"]);
 });
 
 test("a paragraph goes on over a page break, past the note it cites", async () => {
@@ -365,4 +366,30 @@ test("a listing that goes on over a page break keeps its indents, whichever part
     await listing([code("hurry()", 500, 0, 40), code("wait()", 500, 1, 20)], [code("rest()", 50, 0), code("sleep()", 50, 1)]),
     ["        hurry()\n    wait()\nrest()\nsleep()"],
   );
+});
+
+/** As wide as a slide. */
+const slide = (lines: PdfLine[]): PdfPage => ({ ...page(lines), width: 800 });
+
+test("the titles of slides stay where they are only a little larger than the text, and a name on all of them goes", async () => {
+  const titles = ["Aims", "Method", "Method", "Results", "Results", "Results", "Results", "Results"];
+  const body = (i: number) => [line(`What slide ${"ABCDEFGH"[i]} says to us all`, 200, { size: 20 }), line("is that it ends here.", 226, { size: 20 })];
+  for (const make of [page, slide]) {
+    const shown = make === page ? [...titles.slice(0, 6), "Outlook", "Thanks"] : titles;
+    const book = await read(shown.map((title, i) => make([line(title, 50, { size: 24 }), ...body(i)])));
+    const texts = blocksOf(book).map(blockText).join(" ");
+    for (const title of new Set(shown)) assert.equal(texts.split(title).length, shown.filter((other) => other === title).length + 1, title);
+  }
+  const named = await read(titles.map((_, i) => slide([line("The river group", 50, { size: 24 }), ...body(i)])));
+  assert.ok(!/The river group/.test(blocksOf(named).map(blockText).join(" ")));
+});
+
+test("running heads that are larger than the text go, also where they change with the chapter", async () => {
+  const names = ["The Mill", "The River", "The Sea"];
+  for (const left of [[], [line("A Book of Water", 50, { size: 13 })]]) {
+    const pages = Array.from({ length: 12 }, (_, i) => page([...left, line(names[Math.floor(i / 4)]!, 50, { size: 13, x: 250 }), ...[90, 102, 114].map((y) => line(full(`Words of page ${"ABCDEFGHIJKL"[i]} `), y))]));
+    const book = await read(pages);
+    assert.ok(!book.chapters.some((c) => c.title) || book.chapters.length === 1, book.chapters.map((c) => c.title).join(" | "));
+    assert.ok(!/The Mill|Book of Water/.test(blocksOf(book).map(blockText).join(" ")));
+  }
 });
