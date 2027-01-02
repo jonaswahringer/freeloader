@@ -85,3 +85,11 @@ test("regions: formulas between two marked lines go across, and a frame that fil
   const sides = [stroke(30, 216, 30.5, 222.5), stroke(469.5, 270, 470, 276)];
   assert.deepEqual(read(lines, [...before, ...after, ...sides]), ["left 16", "right 16"]);
 });
+
+test("regions: a table between lines set in from both edges goes across, though its words end like those of a column", () => {
+  const rule = (x0: number, x1: number, y0: number): PdfGraphic => ({ kind: "stroke", box: { x0, x1, y0, y1: y0 + 1 } });
+  const table = [0, 1, 2, 3].flatMap((i) => [line("Names with dots after them . . . .", 104 + i * 12, { x: 60 }), line("1984", 104 + i * 12, { x: 300 })]);
+  assert.deepEqual(read([...table, ...columns(180, 10)], [rule(58, 430, 90), rule(58, 430, 145)]), ["full 8", "left 10", "right 10"]);
+  // Between two lines over the whole page, such as those at its head and foot, there can be columns.
+  assert.deepEqual(read(columns(180, 10), [rule(30, 465, 90), rule(30, 465, 320)]), ["left 10", "right 10"]);
+});

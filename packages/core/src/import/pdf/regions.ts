@@ -211,12 +211,14 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   const shapes = graphics.filter((g) => crosses(g.box));
   // The box of a stroke with corners can be far larger than what is printed, see `fitStroke`.
   across.push(...shapes.filter(({ kind, box }) => kind !== "stroke" && box.y1 - box.y0 > 4 && isClear(box)).map((g) => g.box));
+  // Columns begin and end at the edges of the page, so what stands between lines set in from both is no part of them.
+  const isSetIn = (rule: Box, span: Span) => rule.x0 > gutter.left + bodySize && rule.x1 < gutter.right - bodySize && proseIn(span).every(({ box }) => box.x0 > rule.x0 - 1 && box.x1 < rule.x1 + 1);
   // A table goes from the first to the last of its ruled lines.
   const rules = shapes.map((g) => g.box).filter((box) => box.y1 - box.y0 <= 4).sort((a, b) => a.y0 - b.y0);
   rules.forEach((rule, i) => {
     const next = rules.slice(i + 1).find((r) => Math.abs(r.x0 - rule.x0) < 3 && Math.abs(r.x1 - rule.x1) < 3);
     const between = next && { y0: rule.y0, y1: next.y1 };
-    if (between && isClear(between) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
+    if (between && (isClear(between) || isSetIn(rule, between)) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
   });
 
   across.push(...markedSpans(lines, graphics, gutter));
