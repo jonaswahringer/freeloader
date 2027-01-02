@@ -89,7 +89,8 @@ export function layOut(pages: readonly PdfPage[]): Layout {
 }
 
 function largestText(runs: readonly PdfRun[], bodySize: number): number {
-  const lettersAt = (size: number) => runs.reduce((n, r) => (Math.abs(r.size - size) < 0.25 ? n + r.text.trim().length : n), 0);
+  // What is in bold are titles, which can be a good part of all that is on a slide.
+  const lettersAt = (size: number) => runs.filter((r) => !r.bold).reduce((n, r) => (Math.abs(r.size - size) < 0.25 ? n + r.text.trim().length : n), 0);
   const all = runs.reduce((n, r) => n + r.text.trim().length, 0);
   const sizes = [...new Set(runs.map((r) => r.size))].filter((size) => size > bodySize && size < bodySize * 1.3);
   return Math.max(bodySize, ...sizes.filter((size) => lettersAt(size) > all * 0.1));

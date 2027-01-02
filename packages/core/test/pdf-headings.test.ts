@@ -217,3 +217,8 @@ test("headings: steps in bold right below each other are none", async () => {
   const found = await titles([full("Some text", 60), full("goes on", 72), bold("1. Open the cover", 110), bold("2. Lift the lever", 129), bold("3. Close the cover", 148), full("More text", 190), full("goes on", 202)]);
   assert.ok(!found.some((title) => /cover|lever/.test(title)), found.join(" | "));
 });
+
+test("headings: the name of a table without a mark after its number is none", async () => {
+  const found = await titles(paper(names, [full("All of them", 154), full("were new", 166), bold("Table 1.1 Warmth by the time of day", 200), full("They are", 224), full("round", 236)]));
+  assert.ok(!found.some((title) => /Table/.test(title)), found.join(" | "));
+});

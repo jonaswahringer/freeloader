@@ -564,3 +564,11 @@ test("tables: one without lines can stand as close to its caption as its rows do
   const cells = [["Name", "Count", "Class"], ["Alpha", "10", "Low"], ["Bravo", "20", "Mid"], ["Gamma", "30", "High"]].flatMap(([a, b, c], i) => row(89 + i * 13, [a!, 65], [b!, 160], [c!, 250]));
   assert.equal((await tablesIn([line("Table 1. Results by name.", 76, { x: 65, size: 8 }), ...cells], [])).length, 1);
 });
+
+test("tables: what says how to use the next one, between the lines of two in smaller type, is in neither", async () => {
+  const small = (y: number, ...cells: [string, number][]) => cells.map(([text, x]) => line(text, y, { x, size: 7 }));
+  const part = (y: number, names: [string, string], value: string) => [...small(y, [names[0], 64], [names[1], 200]), ...small(y + 15, ["one of them", 64], [value, 200]), ...small(y + 30, ["two of them", 64], [`${value}5`, 200])];
+  const lines = [...part(60, ["Income", "Tax to pay"], "11"), line("Use this one if you are married or live with others.", 116, { x: 60 }), ...part(140, ["Income", "Tax for both"], "22")];
+  const tables = await tablesIn(lines, [rule(48), rule(65), rule(98), rule(124), rule(145), rule(178)]);
+  assert.deepEqual(tables, [["Income|Tax to pay", "one of them|11", "two of them|115"], ["Income|Tax for both", "one of them|22", "two of them|225"]]);
+});

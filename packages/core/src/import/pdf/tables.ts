@@ -2,6 +2,7 @@ import { opensTableCaption } from "../caption.ts";
 import type { Cell } from "./cells.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { splitRow, type Row } from "./layout.ts";
+import { mostCommon } from "./statistics.ts";
 import { readGrid, type Parted, type Divider, type Grid } from "./table-grid.ts";
 
 export interface Table extends Grid {
@@ -274,13 +275,16 @@ function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly
   const width = rules[0]!.x1 - rules[0]!.x0;
   const rows = bands.flat();
   const isText = (row: Row) => row.cells.length === 1 && row.x1 - row.x0 > width * 0.8;
+  // What says how to use the table below it is larger than both.
+  const usual = mostCommon(rows, (row) => row.size) ?? 0;
+  const isSentence = (band: readonly Row[]) => band.every((row) => row.cells.length === 1 && row.size > usual * 1.15) && /\p{L}{2}[.:]$/u.test(band.at(-1)!.text.trim());
   const isLoose = (row: Row, before: number, size: number) => row.baseline - before > size * FARTHEST;
   // Lines between the columns say as much as cells do, below a header in words. In a chart there are numbers.
   const isParted = (part: readonly Row[][]) => part.length > 1 && part[0]!.some((row) => row.cells.length > 1 && /\p{L}{3}/u.test(row.text)) && dividersOf(shapes, rules[0]!, part.flat()).length > 0;
   bands.forEach((band, i) => {
     // Two lines with only a little white between them part the halves of one table.
     if (band.length === 0 && rules[i + 1]!.y0 - rules[i]!.y1 < (rows[0]?.size ?? 0) * 1.5) return;
-    const isPart = band.length > 0 && band.filter(isText).length < 2 && !band.some((row) => opensTableCaption(row.text))
+    const isPart = band.length > 0 && band.filter(isText).length < 2 && !isSentence(band) && !band.some((row) => opensTableCaption(row.text))
       && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1, Math.max(...band.map((r) => r.size))))
       && rules[i + 1]!.y0 - band[band.length - 1]!.baseline < band[0]!.size * 2;
     if (isPart) parts[parts.length - 1]!.push(band);

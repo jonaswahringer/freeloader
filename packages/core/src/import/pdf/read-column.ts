@@ -306,8 +306,10 @@ class Reader {
       this.#at = this.#column.rows.indexOf(last);
       rows.pop();
     }
-    if (Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
-      this.#push("verse", rows, rows.map((r) => ({ lines: [r.cells[0]!.pieces] })));
+    // A label with its text beside it, which goes on below, is no line of verse.
+    const isLabelled = rows.length > 1 && rows[0]!.cells.length > 1;
+    if (!isLabelled && Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
+      this.#push("verse", rows, rows.map((r) => ({ lines: [linesOf(r)] })));
       return;
     }
     const edge = Math.min(...rows.map((r) => r.x0));

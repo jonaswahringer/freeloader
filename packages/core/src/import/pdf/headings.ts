@@ -25,6 +25,9 @@ export interface Candidate {
   isOpening?: boolean;
 }
 
+/** What names a figure or a table, with or without a mark after its number. */
+const CAPTION = /^\s*(?:fig|tab|abb|algorithm)\w*\.? \d/i;
+
 /** How a title is printed, apart from its number, which is sometimes set in another style. */
 export interface Look { size: number; bold: boolean; italic: boolean; capitals: boolean; centred: boolean }
 
@@ -90,7 +93,7 @@ function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
   const { column, zones } = zoned;
   const line = metrics.leading * metrics.bodySize;
   return column.rows.flatMap((row, index) => {
-    if (zones[index]!.type !== "text" || row.mono || !/\p{L}/u.test(row.text) || isEntry(row, column)) return [];
+    if (zones[index]!.type !== "text" || row.mono || CAPTION.test(row.text) || !/\p{L}/u.test(row.text) || isEntry(row, column)) return [];
     const before = column.rows[index - 1];
     const above = before && (row.baseline - before.baseline) / line;
     // What hangs below makes it a point or a definition in a list.
@@ -290,7 +293,7 @@ const isParted = ({ above, below }: Candidate) => (above === undefined || above 
 /** A few words in bold on a line of their own, which are no sentence and no label of a figure. */
 function standsAlone(candidate: Candidate): boolean {
   const text = candidate.rows.map((r) => r.text).join(" ").trim();
-  return candidate.look.bold && isParted(candidate) && /^(?=\p{Lu}).*\p{L}{3}(?!\p{N}).*(?<![.:;,?!])$/u.test(text) && !/^(?:fig|tab|abb|algorithm)\w*\.? \d/i.test(text);
+  return candidate.look.bold && isParted(candidate) && /^(?=\p{Lu}).*\p{L}{3}(?!\p{N}).*(?<![.:;,?!])$/u.test(text);
 }
 
 /** As deep as titles of its size, or else one further down than all that are larger. */

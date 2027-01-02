@@ -417,3 +417,19 @@ test("a large line that says it counts the pages goes, and the last lines of a t
   const texts = blocksOf(await read(ends.map((end, i) => page([...body(i, 440), line(end, 489)])))).map(blockText).join(" ");
   for (const end of ends) assert.ok(texts.includes(end), end);
 });
+
+test("a label that is set in keeps the text beside it, alone and where that goes on below", async () => {
+  const body = (y: number) => [0, 12, 24].map((down) => line(full("Words of the page "), y + down));
+  const small = (text: string, y: number, x: number) => line(text, y, { x, size: 9 });
+  const book = await read([page([...body(60), small("Name", 120, 92), small("The model of the mill", 120, 130), small("Year", 131, 92), small("It is from the spring", 131, 130), ...body(170),
+    small("Use", 220, 96), small("It is meant for the wind", 220, 130), small("and for the water.", 231, 130), ...body(270)])]);
+  const texts = blocksOf(book).map(blockText);
+  for (const text of ["Name The model of the mill", "Year It is from the spring", "Use It is meant for the wind and for the water."]) assert.ok(texts.includes(text), texts.join(" | "));
+});
+
+test("the titles of slides stay where they are in bold and make up a good part of the letters", async () => {
+  const titles = ["The mill and the river", "The stones of the mill", "The wheel of the mill", "The people of the mill"];
+  const book = await read(titles.map((title, i) => page([line(title, 60, { size: 11.5, bold: true, x: 75 }), line(`A few words on it, part ${"ABCD"[i]}`, 120), line("and some more of them", 150)])));
+  const found = book.chapters.flatMap((c) => [c.title, ...c.sections.map((s) => s.title)]);
+  for (const title of titles) assert.ok(found.includes(title), found.join(" | "));
+});
