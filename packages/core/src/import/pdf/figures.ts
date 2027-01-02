@@ -18,7 +18,8 @@ export function markFigures({ rows, graphics, left, right }: Column, { bodySize,
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && r.x0 < left + bodySize * 2;
   // Text beside a figure is narrow, and the last line of a paragraph is short.
   const names = new Set(rows.filter((r, i) => namesParts(r) || (r.cells.length > 1 && rows[i - 1] && namesParts(rows[i - 1]!) && r.baseline - rows[i - 1]!.baseline < r.size * 1.5)));
-  const isLong = (r: Row) => isBody(r) && !names.has(r) && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
+  // Words in a justified line can stand as far apart as cells do, but not many of them.
+  const isLong = (r: Row) => isBody(r) && !names.has(r) && r.cells.length < 5 && r.x1 - r.x0 > (right - left) * 0.5 && countWords(r) > 3;
   const isEnd = (r: Row, above: Row | undefined) => above !== undefined && isLong(above) && isBody(r) && countWords(r) > 0 && Math.abs(r.x0 - left) < 1 && r.baseline - above.baseline < leading * bodySize * 1.2;
   const prose = new Set(rows.filter((r, i) => isLong(r) || isEnd(r, rows[i - 1])));
   const isProse = (r: Row) => prose.has(r);
@@ -35,7 +36,7 @@ export function markFigures({ rows, graphics, left, right }: Column, { bodySize,
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
     if (!apart || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
-    const shapes = shapesAbove(graphics, rows, { x0: left, x1: right, y0: floor, y1: caption.top }, bodySize);
+    const shapes = drawnAbove(i, floor);
     if (shapes.length === 0) {
       const last = lastBelow(i);
       if (last === undefined) return;
@@ -52,6 +53,16 @@ export function markFigures({ rows, graphics, left, right }: Column, { bodySize,
     // Under text, it is a caption like that of a listing.
     claimCaption(i, isText ? "listing" : "figure");
   });
+
+  /** The shapes of the drawing above a caption. Some charts have their numbers between the two, in rows of cells. */
+  function drawnAbove(caption: number, floor: number): PdfGraphic[] {
+    const shapesOver = (row: Row) => shapesAbove(graphics, rows, { x0: left, x1: right, y0: floor, y1: row.top }, bodySize);
+    const shapes = shapesOver(rows[caption]!);
+    let at = caption;
+    let over = shapes;
+    while (over.length === 0 && at > 0 && rows[at - 1]!.baseline > floor && rows[at - 1]!.cells.length > 2) over = shapesOver(rows[--at]!);
+    return at < caption && isFrame(over) ? shapes : over;
+  }
 
   /** The last row of the drawing below a caption. One with a caption below it belongs to that. */
   function lastBelow(caption: number): number | undefined {

@@ -321,3 +321,11 @@ test("tables: the caption between two tables as wide as each other belongs to th
   const blocks = await read(lines, [rule(38), rule(54), rule(82), rule(113), rule(129), rule(157)]);
   assert.deepEqual(blocks.slice(0, 3).map((b) => [b.kind, b.items.length]), [["table", 3], ["caption", 1], ["table", 3]]);
 });
+
+test("tables: a double line drawn in short pieces is one line as well", async () => {
+  const lines = [...row(100, ["Name", 70], ["Value", 260]), ...row(120, ["alpha", 70], ["1.5", 260]), ...row(133, ["beta", 70], ["2.5", 260])];
+  const inPieces = (y: number) => Array.from({ length: 70 }, (_, i) => rule(y, "stroke", 60 + i * 4, 64 + i * 4));
+  // A short line beside a row, as in a box, keeps the pieces from being dashes alone.
+  const side = { kind: "stroke", box: { x0: 60, x1: 60.5, y0: 110, y1: 114 } } as const;
+  assert.deepEqual(await tablesIn(lines, [rule(88), ...inPieces(105), ...inPieces(107.5), rule(138), side]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
+});

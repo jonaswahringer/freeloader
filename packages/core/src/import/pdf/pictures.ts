@@ -381,7 +381,7 @@ function figureFrom({ start, end, least, widest }: Place, ink: ColumnInk, bodySi
   const between = [...ink.free].filter((m) => far(m) < Math.abs(end - start) && near(m) > -bodySize * (m.kind === "glyph" ? 0.1 : 0.5));
   const marks = new Set<Mark>();
   let reached = Math.max(bodySize * 3, Math.abs(least - start));
-  for (const mark of between.filter((m) => !isFrameLine(m, between, widest)).sort((a, b) => near(a) - near(b))) {
+  for (const mark of between.filter((m) => !isFrameLine(m, between, widest, bodySize)).sort((a, b) => near(a) - near(b))) {
     if (near(mark) > reached + bodySize * 1.5) break;
     marks.add(mark);
     reached = Math.max(reached, far(mark));
@@ -391,10 +391,13 @@ function figureFrom({ start, end, least, widest }: Place, ink: ColumnInk, bodySi
   return y1 - y0 > bodySize * 1.5 ? marks : undefined;
 }
 
-/** A line as wide as the column that nothing touches is the frame or the rule around a figure. */
-function isFrameLine(line: Mark, marks: readonly Mark[], widest: number): boolean {
+/** A line as wide as the column that nothing touches, and that doesn't part what stands close above and below it, is the frame or the rule around a figure. */
+function isFrameLine(line: Mark, marks: readonly Mark[], widest: number, bodySize: number): boolean {
   if (!isFractionLine(line) || line.box.x1 - line.box.x0 < widest * 0.95) return false;
-  return !marks.some((m) => m !== line && !isFractionLine(m) && m.box.y0 < line.box.y1 + 1 && m.box.y1 > line.box.y0 - 1);
+  const { y0, y1 } = line.box;
+  const others = marks.filter((m) => !isFractionLine(m)).map((m) => m.box);
+  const isParting = others.some((b) => b.y1 < y0 && b.y1 > y0 - bodySize * 2) && others.some((b) => b.y0 > y1 && b.y0 < y1 + bodySize * 2);
+  return !isParting && !others.some((b) => b.y0 < y1 + 1 && b.y1 > y0 - 1);
 }
 
 function extent(marks: Iterable<Mark>): Box {

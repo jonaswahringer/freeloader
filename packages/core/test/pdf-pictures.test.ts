@@ -127,6 +127,16 @@ test("the numbers and names of axes are part of the charts they stand under, and
   assert.ok(table.blocks.some((b) => b.kind === "table" && b.items.length === 3), table.blocks.map((b) => `${b.kind}: ${blockText(b)}`).join(" | "));
 });
 
+test("the numbers of a chart, in rows of cells between it and its caption, are part of the picture", async () => {
+  const cells = (y: number, ...words: string[]) => words.map((w, i) => text(w, PAGE.left + i * 50, y));
+  const { book, blocks } = await read([{
+    lines: [prose(40), prose(52), prose(64), ...cells(222, "Errors", "one", "two", "three", "four", "five", "six"), ...cells(245, "Mean", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"), ...cells(257, "Most", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6"), text("Figure 1: A chart with its numbers.", PAGE.left, 290), prose(330), prose(342), prose(354)],
+    shapes: [box(70, 90, 100, 205), box(150, 130, 180, 205), { ...rule(PAGE.left, PAGE.right, 230), graphic: { kind: "stroke", box: { x0: PAGE.left, x1: PAGE.right, y0: 229.7, y1: 230.2 } } }],
+  }]);
+  assert.deepEqual(kinds(blocks), [["paragraph", undefined, false], ["caption", "Figure 1", true]]);
+  assert.equal(contents(book, blocks[1]!)[1], 3);
+});
+
 test("a drawing can stand below its caption, with small print under it, and one with a caption of its own is left to that", async () => {
   const chart = (y: number) => [box(100, y + 40, 180, y + 100), box(190, y, 300, y + 100)];
   const labels = (y: number) => [text("left", 120, y + 60, { size: 9 }), text("0", 110, y + 112), text("20", 280, y + 112)];

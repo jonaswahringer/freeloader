@@ -6,6 +6,7 @@ import { joinOffcuts } from "./offcuts.ts";
 import { drawnUnderscores } from "./underscores.ts";
 import { findGutters, splitPage, type Region } from "./regions.ts";
 import { mostCommon, mostCommonNear } from "./statistics.ts";
+import { joinPieces } from "./strokes.ts";
 import { splitAtFigures } from "./wraps.ts";
 
 /** Everything printed on one baseline of one column. */
@@ -71,7 +72,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   const columns: Column[] = [];
   pages.forEach((page, p) => {
     const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
-    const graphics = page.graphics.filter((g) => !isPaper(g, page)).map(asLine);
+    const graphics = joinPieces(page.graphics.filter((g) => !isPaper(g, page)).map(asLine));
     const gutter = gutters[p];
     const regions = gutter ? splitPage(content[p]!, graphics, gutter, p === 0) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
     regions.forEach(({ lines, ...region }, index) => {
