@@ -144,3 +144,13 @@ test("paragraphs: a title in bold or italics at the start of a line opens a new 
   for (const style of ["bold", "italic"] as const) assert.equal((await read(end, titled("Search of regions.", "The others do that as well.", style))).length, 2);
   assert.equal((await read(end, titled("Nature", "is where it stands.", "italic"))).length, 1);
 });
+
+test("paragraphs: what hangs from a line that is set in itself belongs to it", async () => {
+  const places = [line("1 Department of Books, Ghent", 88, { x: 62 }), line("2 Department of Words, University of the East Country", 100, { x: 62 }), line("Literature, Oxford", 112, { x: 74 }), line("3 Centre of Signs, Basel", 124, { x: 62 })];
+  assert.deepEqual(await read(...places), ["paragraph 1 Department of Books, Ghent", "paragraph 2 Department of Words, University of the East Country Literature, Oxford", "paragraph 3 Centre of Signs, Basel"]);
+});
+
+test("paragraphs: two or three lines set in that reach to the edge are one paragraph", async () => {
+  const x = 75;
+  assert.deepEqual(await read(line(fill("It begins with a word", x), 100, { x }), line(`${fill("Annabella has said", x).slice(0, -1)}.`, 112, { x }), line("Then it ends.", 124, { x })), ["paragraph It begins with a word… Annabella has said…. Then it ends."]);
+});

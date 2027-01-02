@@ -63,3 +63,10 @@ test("lists: a sentence that goes on with the number one is no list, and below t
   assert.deepEqual(await read(above(fill("Others lie between 0 and")), page), ["paragraph Others lie between 0 and… 1. Only the first of them… is meant."]);
   assert.deepEqual(await read(above("These are the rules."), page), ["paragraph These are the rules.", "numberedList Only the first of them… is meant."]);
 });
+
+test("lists: an open entry goes on at the top of the next page, past a note at the foot of this one", async () => {
+  const entry = [line(fill("• One stone is larger than", 56), 500, { x: 56 }), line(fill("the others, as is known from", 66), 512, { x: 66 })];
+  const note = line("1 The stones are in the north.", 560, { size: 7 });
+  const rest = [line(fill("Ada and from others who saw", 66), 40, { x: 66 }), line(fill("Annabella at the sea and in", 66), 52, { x: 66 }), line("the north.", 64, { x: 66 })];
+  assert.equal((await read([...usual(330), ...entry, note], [...rest, ...usual(100)])).find((t) => t.startsWith("bulletList")), "bulletList One stone is larger than… the others, as is known from… Ada and from others who saw… Annabella at the sea and in… the north.");
+});

@@ -188,6 +188,15 @@ function usualEnd(rows: readonly Row[], bodySize: number): number | undefined {
   return ends.filter((x) => Math.abs(x - edge) < 1).length > Math.max(4, ends.length * 0.25) ? edge : reach;
 }
 
+/** Where lines start: at the most common place, or to the left of it where a good part of them do, as around a long list. */
+function usualStart(rows: readonly Row[]): number | undefined {
+  const edge = mostCommon(rows, (r) => Math.round(r.x0));
+  if (edge === undefined) return undefined;
+  const countAt = (x: number) => rows.filter((r) => Math.round(r.x0) === x).length;
+  const least = Math.max(3, countAt(edge) * 0.3);
+  return Math.min(edge, ...rows.map((r) => Math.round(r.x0)).filter((x) => x < edge && countAt(x) >= least));
+}
+
 /** Text edges per column, apart for left and right pages, whose margins may differ. What stands at a figure has its own. */
 function setEdges(columns: Column[], bodySize: number): void {
   const isBody = (r: Row) => Math.abs(r.size - bodySize) < 0.3 && !r.bold && countWords(r) > 2 && !r.besideDropCap;
@@ -200,7 +209,7 @@ function setEdges(columns: Column[], bodySize: number): void {
     if (group.length === 0) continue;
     const all = group.some((c) => c.rows.some(isBody)) ? group : alike;
     const rows = all.flatMap((c) => c.rows.filter(isBody));
-    const left = mostCommon(rows, (r) => Math.round(r.x0)) ?? Math.min(...all.flatMap((c) => c.rows.map((r) => r.x0)));
+    const left = usualStart(rows) ?? Math.min(...all.flatMap((c) => c.rows.map((r) => r.x0)));
     const right = usualEnd(rows, bodySize) ?? Math.max(...all.flatMap((c) => c.rows.map((r) => r.x1)));
     for (const c of group) { c.left = left; c.right = right; }
   }

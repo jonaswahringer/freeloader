@@ -3,7 +3,7 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry, isLanguageTag, programEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
-import { isBetweenLines, isDivided, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
+import { hangsFrom, isBetweenLines, isDivided, justifiedEdges, runsOn, splitParagraphs, startsSmall, type Edges } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
@@ -277,7 +277,7 @@ class Reader {
     const start = this.#at;
     const block = this.#take((r, z, last) => z.type === "text" && r.x0 > left
       && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || (Math.abs(r.size - last.size) < 0.4 && r.baseline - last.baseline < r.size * 2.2)));
-    const edges = justifiedEdges(block);
+    const edges = justifiedEdges(block) ?? this.#edgesOfRest(block);
     if (edges) return this.#split(block, edges);
     this.#at = start;
     const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1
@@ -307,6 +307,13 @@ class Reader {
     close();
   }
 
+  /** The edges of a few lines below each other that reach to the edge of the column, such as the rest of an entry from the column before. */
+  #edgesOfRest(rows: readonly Row[]): { left: number; right: number } | undefined {
+    const { right } = this.#column;
+    const left = rows[0]!.x0;
+    return rows.length > 1 && rows.every((r, i) => Math.abs(r.x0 - left) < 1 && (i === rows.length - 1 || Math.abs(r.x1 - right) < 2)) ? { left, right } : undefined;
+  }
+
   #paragraphs(): void {
     const first = this.#row()!;
     const next = this.#row(1);
@@ -315,14 +322,14 @@ class Reader {
     const isBlock = !first.besideDropCap && next !== undefined && this.#isNear(first, next) && next.x0 - this.#column.left > first.size * 0.5
       && (Math.abs(first.x0 - next.x0) < 1 || (first.x0 > next.x0 && first.x0 - next.x0 < first.size * 2 && !LIST_MARKER.test(next.text)));
     const left = isBlock ? next.x0 : this.#column.left;
-    const edges = { left, right: this.#column.right };
-    const goesOn = (last: Row, r: Row) => (Math.abs(r.size - first.size) < 0.4 || isSameSize(last, r)) && (!isBlock || Math.abs(r.x0 - left) < 1)
-      && (!this.#startsOther(r) || ((startsSmall(r) || isDivided(last.text)) && runsOn(last, r, edges, this.#m.leading)));
+    const edges = { left, right: this.#column.right, isBlock };
+    const goesOn = (last: Row, r: Row) => (Math.abs(r.size - first.size) < 0.4 || isSameSize(last, r)) && (isBlock && hangsFrom(last, r)
+      || ((!isBlock || Math.abs(r.x0 - left) < 1) && (!this.#startsOther(r) || ((startsSmall(r) || isDivided(last.text)) && runsOn(last, r, edges, this.#m.leading)))));
     const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || goesOn(last, r)));
     this.#split(rows, isBlock ? justifiedEdges(rows) ?? edges : edges);
   }
 
-  #split(rows: readonly Row[], edges: { left: number; right: number }): void {
+  #split(rows: readonly Row[], edges: Edges): void {
     for (const p of splitParagraphs(rows, edges, this.#m)) this.#push("paragraph", p.rows, [{ lines: p.rows.map(linesOf) }], { opens: p.indented });
   }
 

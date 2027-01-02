@@ -4,11 +4,14 @@ import { pieceText, type Piece } from "./text.ts";
 
 export interface Paragraph { rows: Row[]; indented: boolean }
 
+/** The edges of running text. A block is set in as a whole, and ragged lines end where they will. */
+export interface Edges { left: number; right: number; ragged?: boolean; isBlock?: boolean }
+
 /**
  * Splits running text where a new paragraph starts: at a first-line indent, at
  * a larger gap, or after a line that ends although the next word had room.
  */
-export function splitParagraphs(rows: readonly Row[], edges: { left: number; right: number; ragged?: boolean }, metrics: Metrics): Paragraph[] {
+export function splitParagraphs(rows: readonly Row[], edges: Edges, metrics: Metrics): Paragraph[] {
   const out: Paragraph[] = [];
   let hangsAt: number | undefined;
   let above: Row | undefined;
@@ -31,11 +34,13 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
     const leading = metrics.leading * (isPushed && !endsSentence(above) ? 1.6 : 1);
     isPushed = false;
     const gap = row.baseline - above.baseline > leading * row.size * 1.25;
-    const ragged = !metrics.justified || opensWithTerm(current.rows[0]!) || edges.ragged === true;
+    // Further than a line that is set in itself goes no indent, only what hangs from that line.
+    const isDeeper = current.rows.length === 1 && (current.indented || edges.isBlock === true) && hangsFrom(above, row);
+    const ragged = !metrics.justified || opensWithTerm(current.rows[0]!) || edges.ragged === true || isDeeper;
     const ended = endsParagraph(above, row, edges.right, ragged);
     // A term in bold or a marker whose further lines are set in: a definition or a point, not an indent.
     const opener = current.rows[0]!;
-    const isHanging = (!current.indented && opensWithTerm(opener)) || (opensWithMarker(opener) && row.x0 > opener.x0 + row.size * 0.5);
+    const isHanging = isDeeper || (!current.indented && opensWithTerm(opener)) || (opensWithMarker(opener) && row.x0 > opener.x0 + row.size * 0.5);
     if (current.rows.length === 1 && indented && !gap && !ended && isHanging) hangsAt = row.x0;
     const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
     // Right below a line of the same paragraph that is set in just as far.
@@ -49,6 +54,9 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
   }
   return out;
 }
+
+/** Set in further than the line above, which ends no sentence. */
+export const hangsFrom = (above: Row, row: Row) => row.x0 > above.x0 + row.size * 0.5 && row.x0 < above.x0 + row.size * 4 && !endsSentence(above);
 
 /** The edges of a block that is set in from both sides, when its lines fill it from one to the other. */
 export function justifiedEdges(rows: readonly Row[]): { left: number; right: number } | undefined {

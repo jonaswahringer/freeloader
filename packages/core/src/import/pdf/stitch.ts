@@ -35,7 +35,7 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
 
 /** New paragraphs of the running text are set in. One below a title need not be, nor an entry of the references. */
 function marksParagraphs(elements: readonly Element[], { bodySize }: Metrics): boolean {
-  const next = elements.filter((e, i) => e.kind === "paragraph" && elements[i - 1]?.kind === "paragraph" && Math.abs(e.first.size - bodySize) < 0.4 && !isNewColumn(elements[i - 1]!, e));
+  const next = elements.filter((e, i) => e.kind === "paragraph" && elements[i - 1]?.kind === "paragraph" && Math.abs(e.first.size - bodySize) < 0.4 && e.textIndent - e.indent < bodySize * 0.5 && !isNewColumn(elements[i - 1]!, e));
   return next.filter((e) => e.opens).length > next.length * 0.2;
 }
 
@@ -76,7 +76,7 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     if (TEXTS.has(a.kind) && ((!finished && goesOnInSmall(a, b)) || (isDivided(a.last.text) && Math.abs(a.last.size - b.first.size) < 0.4))) return true;
     // A paragraph whose further lines go back to the edge is no rest of an entry.
     const isNew = finished && b.opens && b.entries[0]!.lines.length > 1;
-    if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && !isNew && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
+    if (a.kind === "bulletList" || a.kind === "numberedList") return (!overFloat || !finished) && !isNew && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;
     if (a.kind !== "paragraph") return false;
     if (b.continues) return true;
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
