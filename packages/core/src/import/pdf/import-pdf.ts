@@ -105,10 +105,10 @@ async function structure(pages: readonly PdfPage[], document: PdfDocument, sourc
   }));
   for (const element of stitch(elements, layout.metrics)) {
     if (element.kind === "heading") {
-      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(element.entries[0]!.lines).text.replace(/\s*[–—]$/, "") }, page: element.page });
-      continue;
-    }
-    flow.push({ block: toBlock(element, text) });
+      // A title has no styles, so the number of a note would be read as a part of its last word.
+      const words = element.entries[0]!.lines.map((line) => line.filter((piece) => !piece.note));
+      flow.push({ heading: { size: tierOf(element), level: element.level, text: text(words).text.replace(/\s*[–—]$/, "") }, page: element.page });
+    } else flow.push({ block: toBlock(element, text) });
     const cited = takeCited(element, notes);
     if (cited.length > 0) {
       const items = cited.map((n): DraftItem => ({ marker: n.entries[0]!.marker, content: text(n.entries[0]!.lines) }));

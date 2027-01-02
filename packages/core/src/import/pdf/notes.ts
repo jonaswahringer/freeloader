@@ -9,7 +9,7 @@ import type { Piece } from "./text.ts";
 export function linkNotes(elements: readonly Element[], notes: readonly Element[]): Element[] {
   const raised: { piece: Piece; score: number }[] = [];
   for (const element of elements) {
-    if (element.kind === "code" || element.kind === "heading") continue;
+    if (element.kind === "code") continue;
     for (const entry of element.entries) for (const line of [...entry.lines, ...(entry.cells ?? []).flat()]) {
       line.forEach((piece, i) => {
         if (piece.script !== "superscript" || !/^\s*(\d{1,3}|[*∗†‡§¶♯])\s*$/.test(piece.text)) return;

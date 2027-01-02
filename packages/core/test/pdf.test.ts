@@ -51,6 +51,17 @@ test("P-09: a hyphen at a line end is judged by the words of the book itself", a
   assert.match(await text("water\u00AD-", "colour", "The water-colour hangs."), / watercolour and/);
 });
 
+test("a note cited in a title stands right below it, and leaves no number in the title", async () => {
+  const title = line("The Support", 100, { size: 16, bold: true });
+  const raised = line("1", 94, { size: 9, x: title.box.x1, bold: true }).runs[0]!;
+  const rule: PdfGraphic = { kind: "stroke", box: { x0: PAGE.left, x1: 120, y0: 520, y1: 521 } };
+  const note: PdfLine = { ...line("The thanks.", 535, { size: 7, x: 58 }), runs: [line("1", 533, { size: 5 }).runs[0]!, line("The thanks.", 535, { size: 7, x: 58 }).runs[0]!] };
+  const text = Array.from({ length: 12 }, (_, i) => line(full("Many words of text come here "), 130 + i * 12));
+  const book = await read([page([{ ...title, runs: [...title.runs, raised] }, ...text, note], [rule])]);
+  assert.deepEqual(book.chapters.map((c) => c.title), ["The Support"]);
+  assert.deepEqual(blocksOf(book).map((b) => b.kind), ["footnote", "paragraph"]);
+});
+
 test("a paragraph goes on over a page break, past the note it cites", async () => {
   const cite = line(full("A claim that needs support").slice(0, 58), 500);
   const raised = { ...line("1", 497, { size: 6, x: 340 }).runs[0]! };
