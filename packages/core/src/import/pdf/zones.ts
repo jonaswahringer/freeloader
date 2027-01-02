@@ -221,7 +221,7 @@ function markTextCaptions(rows: readonly Row[], zones: readonly Zone[], { leadin
     const zone: Zone = { type: "caption", of };
     claim(i, zone);
     // A short line is the last one.
-    for (let n = i + 1; isNext(n) && rows[n]!.x1 < rows[n - 1]!.x1 + row.size * 3; n++) claim(n, zone);
+    for (let n = i + 1; isNext(n) && isSentences(rows[n]!) && rows[n]!.x1 < rows[n - 1]!.x1 + row.size * 3; n++) claim(n, zone);
   });
 }
 

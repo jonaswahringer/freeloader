@@ -10,7 +10,7 @@ export interface Table extends Grid {
   beside?: readonly Grid[];
 }
 
-interface Rule { x0: number; x1: number; y0: number; y1: number }
+interface Rule { x0: number; x1: number; y0: number; y1: number; isDouble?: boolean }
 
 /** Rows that may be a table: in bands between ruled lines, with the first of these lines. */
 interface Part {
@@ -85,7 +85,11 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
   const rules = rulesOf(shapes, width);
   const framed = alignedRules(rules, width).flatMap((group) => {
     const bands = group.slice(1).map((rule, n) => rows.filter((row) => isFree(row) && row.baseline > group[n]!.y0 && row.baseline < rule.y1));
-    return split(bands, group, shapes).map((part): Part => ({ bands: part, top: group[0]!, mostTight: group.length === 2 ? 0.35 : isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1, isLined: group.length > 2 }));
+    const mostTight = (part: readonly Row[][]) => {
+      if (group.length === 2 || isDouble(group)) return 0.35;
+      return isNarrow(group[0]!, width) && dividersOf(shapes, group[0]!, part.flat()).length === 0 ? 0 : 1;
+    };
+    return split(bands, group, shapes).map((part): Part => ({ bands: part, top: group[0]!, mostTight: mostTight(part), isLined: group.length > 2 }));
   });
   const read = framed.map((part) => ({ part, table: readPart(part, shapes) }));
   const between = new Set(read.flatMap(({ table }) => table?.printed ?? []));
@@ -174,6 +178,11 @@ function isWrapped(row: Row, before: readonly Row[]): boolean {
   return last !== undefined && row.baseline - before[before.length - 1]!.baseline < row.size * 1.3 && last.cells.slice(1).some((cell) => Math.abs(cell.box.x0 - row.x0) < 1);
 }
 
+const isDouble = (group: readonly Rule[]) => group.every((rule) => rule.isDouble);
+
+/** How far below the one above, as a multiple of its size, a row can be that belongs to it, with a line between them. */
+const FARTHEST = 3.2;
+
 const isNarrow = ({ x0, x1 }: Rule, width: number) => x1 - x0 < width * 0.4;
 
 /** The lines of fractions are ruled as well. Above and below them, more signs than a share stand closer than lines of text do. */
@@ -202,7 +211,7 @@ const rulesOf = (shapes: readonly Box[], width: number): Rule[] => shapes.filter
 
 /**
  * Groups of horizontal lines with the same ends. A double line counts once. Two short lines
- * can be anything, such as fractions in two formulas; three are a narrow table.
+ * can be anything, such as fractions in two formulas; three, or two double ones, are a narrow table.
  */
 function alignedRules(rules: readonly Rule[], width: number): Rule[][] {
   const groups: Rule[][] = [];
@@ -210,16 +219,16 @@ function alignedRules(rules: readonly Rule[], width: number): Rule[][] {
     const group = groups.find((g) => Math.abs(g[0]!.x0 - rule.x0) < 3 && Math.abs(g[0]!.x1 - rule.x1) < 3);
     const last = group?.[group.length - 1];
     if (!group) groups.push([{ ...rule }]);
-    else if (rule.y0 - last!.y1 < 4) last!.y1 = rule.y1;
+    else if (rule.y0 - last!.y1 < 4) Object.assign(last!, { y1: rule.y1, isDouble: true });
     else group.push({ ...rule });
   }
-  return groups.filter((g) => g.length > (isNarrow(g[0]!, width) ? 2 : 1) && !groups.some((other) => isUnder(g, other)));
+  return groups.filter((g) => g.length > (isNarrow(g[0]!, width) && !isDouble(g) ? 2 : 1) && !groups.some((other) => isUnder(g, other)));
 }
 
-/** Lines under some columns of a table, such as in the headers of several ones, with lines of its full width between them. */
+/** Single lines under some columns of a table, such as in the headers of several ones, with lines of its full width between them. */
 function isUnder(part: readonly Rule[], whole: readonly Rule[]): boolean {
   const [{ x0, x1, y0 }, { y1 }] = [part[0]!, part[part.length - 1]!];
-  return part !== whole && whole[0]!.x0 < x0 + 3 && whole[0]!.x1 > x1 - 3 && whole.filter((rule) => rule.y0 > y0 && rule.y1 < y1).length > 1;
+  return part !== whole && !isDouble(part) && whole[0]!.x0 < x0 + 3 && whole[0]!.x1 > x1 - 3 && whole.filter((rule) => rule.y0 > y0 && rule.y1 < y1).length > 1;
 }
 
 /** Many rows have cells side by side, or the header has and most rows stand beside one another, as a cell in the middle of two lines does. */
@@ -240,14 +249,14 @@ function split(bands: readonly Row[][], rules: readonly Rule[], shapes: readonly
   const width = rules[0]!.x1 - rules[0]!.x0;
   const rows = bands.flat();
   const isText = (row: Row) => row.cells.length === 1 && row.x1 - row.x0 > width * 0.8;
-  const isLoose = (row: Row, before: number) => row.baseline - before > row.size * 3.2;
+  const isLoose = (row: Row, before: number, size: number) => row.baseline - before > size * FARTHEST;
   // Lines between the columns say as much as cells do, below a header in words. In a chart there are numbers.
   const isParted = (part: readonly Row[][]) => part.length > 1 && part[0]!.some((row) => row.cells.length > 1 && /\p{L}{3}/u.test(row.text)) && dividersOf(shapes, rules[0]!, part.flat()).length > 0;
   bands.forEach((band, i) => {
     // Two lines with only a little white between them part the halves of one table.
     if (band.length === 0 && rules[i + 1]!.y0 - rules[i]!.y1 < (rows[0]?.size ?? 0) * 1.5) return;
     const isPart = band.length > 0 && band.filter(isText).length < 2 && !band.some((row) => opensTableCaption(row.text))
-      && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1))
+      && !band.some((row, n) => isLoose(row, band[n - 1]?.baseline ?? rules[i]!.y1, Math.max(...band.map((r) => r.size))))
       && rules[i + 1]!.y0 - band[band.length - 1]!.baseline < band[0]!.size * 2;
     if (isPart) parts[parts.length - 1]!.push(band);
     else parts.push([]);
@@ -297,13 +306,24 @@ function headerAbove(rows: readonly Row[], { printed, columns }: Table, { x0, x1
   const header: Row[] = [];
   let next = printed[0]!;
   let row = rows[rows.indexOf(next) - 1];
-  while (row && isFree(row) && next.baseline - row.baseline < row.size * (header.length > 0 ? 1.5 : 3) && row.x0 > x0 - 4 && row.x1 < x1 + 4) {
+  while (row && isFree(row) && !endsCaption(rows, row) && next.baseline - row.baseline < row.size * (header.length > 0 ? 1.5 : FARTHEST) && row.x0 > x0 - 4 && row.x1 < x1 + 4) {
     header.unshift(row);
     next = row;
     row = rows[rows.indexOf(next) - 1];
   }
   const isHeader = (own: Row) => (own.bold ? own.cells.length === columns : own.cells.length >= columns - 1 && (own.cells.length > 2 || (own.cells.length === columns && isAligned(own, printed))));
-  return header.length < 4 && header.some(isHeader) && !(row && next.baseline - row.baseline < next.size * 1.5) ? header : undefined;
+  return header.length < 4 && header.some(isHeader) && !(row && isFree(row) && next.baseline - row.baseline < next.size * 1.5 && !endsCaption(rows, row)) ? header : undefined;
+}
+
+/** Whether a row is the last one of a table's caption, which can be as large as the text. */
+function endsCaption(rows: readonly Row[], last: Row): boolean {
+  let row: Row | undefined = last;
+  for (let lines = 0; row && lines < 5; lines++) {
+    if (opensTableCaption(row.text)) return true;
+    const above: Row | undefined = rows[rows.indexOf(row) - 1];
+    row = above && row.cells.length === 1 && row.baseline - above.baseline < row.size * 1.5 ? above : undefined;
+  }
+  return false;
 }
 
 /** Rows below the last line, where none is drawn at the foot of the table. */

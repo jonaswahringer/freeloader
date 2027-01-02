@@ -409,3 +409,28 @@ test("tables: a header between two lines is one right below a caption as small, 
   ];
   assert.equal((await tablesIn(lines, [rule(82), rule(94)]))[0]?.length, 4);
 });
+
+test("tables: two short double lines are a narrow table, with rows set apart and its header above them", async () => {
+  const double = (y: number) => [rule(y, "stroke", 100, 205), rule(y + 2, "stroke", 100, 205)];
+  const lines = [...row(80, ["No", 105], ["Size", 140], ["Left", 180]), ...row(108, ["1", 105], ["999", 140], ["7", 180]), ...row(130, ["2", 105], ["886", 140], ["8", 180]), ...row(152, ["3", 105], ["8864", 150]), ...row(174, ["4", 105], ["885", 140], ["9", 180])];
+  const [table] = await tablesIn(lines, [...double(92), ...double(182)]);
+  assert.deepEqual(table?.map((r) => r.split("|")[0]), ["No", "1", "2", "3", "4"]);
+  const single = [rule(92, "stroke", 100, 205), rule(182, "stroke", 100, 205)];
+  assert.ok(!(await tablesIn(lines, single)).some((t) => t.length === 5));
+});
+
+test("tables: a header above the first line can stand right below a caption in the size of the text", async () => {
+  const lines = [
+    line("Table 1: The sizes of all that were found in the", 76, { x: 60 }), line("two years.", 88, { x: 60 }),
+    ...row(100, ["Name", 70], ["(1,0)", 180], ["(0,1)", 260]),
+    ...row(118, ["alpha", 70], ["1.5", 180], ["2.5", 260]), ...row(130, ["beta", 70], ["3.5", 180], ["4.5", 260]),
+  ];
+  const kinds = await tablesIn(lines, [rule(105), rule(135)]);
+  assert.deepEqual(kinds, [["Name|(1,0)|(0,1)", "alpha|1.5|2.5", "beta|3.5|4.5"]]);
+});
+
+test("tables: rows in small type stand no further apart than those around them", async () => {
+  const small = (y: number, ...cells: [string, number][]) => cells.map(([text, x]) => line(text, y, { x, size: 7 }));
+  const lines = [...row(100, ["Name", 70], ["Left", 180], ["Right", 260]), ...small(128, ["a + b", 70], ["c", 180], ["d", 260]), ...small(156, ["a - b", 70], ["e", 180], ["f", 260]), ...row(180, ["alpha", 70], ["1.5", 180], ["2.5", 260])];
+  assert.deepEqual(await tablesIn(lines, [rule(88), rule(190)]), [["Name|Left|Right", "a + b|c|d", "a - b|e|f", "alpha|1.5|2.5"]]);
+});
