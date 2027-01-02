@@ -97,7 +97,9 @@ export function runsOn(above: Row, row: Row, { left, right }: { left: number; ri
   const isPushed = TALL_SIGN.test(above.text) || TALL_SIGN.test(row.text);
   if (step <= 0 || step >= leading * row.size * (isPushed ? 2.3 : 1.7) || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || endsSentence(above)) return false;
   const room = right - above.x1;
-  if (startsSmall(row)) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
+  // No paragraph ends with a comma.
+  const isOpen = /,$/.test(above.text.trim()) && Math.abs(row.x0 - left) < 2;
+  if (startsSmall(row) || isOpen) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
   return room < above.size * 1.5 && step < leading * row.size * (isPushed ? 2.1 : 1.5);
 }
 

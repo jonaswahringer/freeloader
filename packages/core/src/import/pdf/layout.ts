@@ -73,7 +73,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     const furnitureHere = page.lines.filter((line) => furniture.has(line)).map((line) => line.box);
     const graphics = page.graphics.filter((g) => !isPaper(g, page)).map(asLine);
     const gutter = gutters[p];
-    const regions = gutter ? splitPage(content[p]!, graphics, gutter) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
+    const regions = gutter ? splitPage(content[p]!, graphics, gutter, p === 0) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
     regions.forEach(({ lines, ...region }, index) => {
       const rows = toRows(lines, p + 1, index);
       if (rows.length > 0) columns.push({ ...region, page: p + 1, index, left: 0, right: 0, rows, furniture: furnitureHere });
@@ -89,6 +89,9 @@ function asLine(graphic: PdfGraphic): PdfGraphic {
   return kind === "image" && Math.min(box.x1 - box.x0, box.y1 - box.y0) < 1.5 ? { box, kind: "fill" } : graphic;
 }
 
+/** Drawn apart from the letter it stands over, and a little higher. */
+const ACCENT = /^\s*[ˆ˜¯˙¨´`ˇ˘]\s*$/;
+
 function toRows(source: readonly PdfLine[], page: number, column: number): Row[] {
   const { lines, caps } = splitDropCaps(source);
   const cells = lines.flatMap((line) => toCells(line)).sort((a, b) => a.main.baseline - b.main.baseline || a.cell.box.x0 - b.cell.box.x0);
@@ -96,7 +99,7 @@ function toRows(source: readonly PdfLine[], page: number, column: number): Row[]
   for (const entry of cells) {
     const group = groups[groups.length - 1];
     const fits = group && entry.main.baseline - group[0]!.main.baseline < 2.6
-      && group.every((o) => Math.abs(entry.main.baseline - o.main.baseline) < 0.3 || entry.cell.box.x0 > o.cell.box.x1 - 3 || entry.cell.box.x1 < o.cell.box.x0 + 3);
+      && group.every((o) => ACCENT.test(o.cell.text) || Math.abs(entry.main.baseline - o.main.baseline) < 0.3 || entry.cell.box.x0 > o.cell.box.x1 - 3 || entry.cell.box.x1 < o.cell.box.x0 + 3);
     if (fits) group.push(entry);
     else groups.push([entry]);
   }

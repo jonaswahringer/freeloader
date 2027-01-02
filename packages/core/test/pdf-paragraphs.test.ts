@@ -82,3 +82,24 @@ test("paragraphs: tall brackets push the next line down and cut nothing", async 
   assert.equal((await after("It is enough to look at the \uFFFD 0 1 \uFFFD and"))?.length, 1);
   assert.equal((await after("It is enough to look at the numbers and"))?.length, 2);
 });
+
+test("paragraphs: no paragraph ends with a comma near the edge", async () => {
+  const first = (end: string) => line(`${"x".repeat(48)}${end}`, 100);
+  assert.equal((await read(first(" the sun,"), line("Ada, and the moon.", 112))).length, 1);
+  assert.equal((await read(first(" the sun."), line("Ada has the moon.", 112))).length, 2);
+});
+
+test("paragraphs: words in italics that are a little smaller go on in the next line", async () => {
+  const join = (...parts: PdfLine[]): PdfLine => ({ box: { ...parts[0]!.box, x1: parts.at(-1)!.box.x1 }, runs: parts.flatMap((p) => p.runs) });
+  const start = line("When they walk there, they often wonder ", 100);
+  const words = line("if there are stones on", 100, { size: 9, italic: true, x: start.box.x1 });
+  const rest = line("the shore and who has put all of them there", 112, { size: 9, italic: true });
+  assert.equal((await read(join(start, words), join(rest, line(" [1].", 112, { x: rest.box.x1 })))).length, 1);
+});
+
+test("paragraphs: an accent drawn apart from its letter does not cut the line it stands in", async () => {
+  const [start, end] = [line("The first of them is the large", 112), line("W which is one of the numbers.", 112, { x: 215 })];
+  const texts = await read(line(fill("There are two of these, as we have seen."), 100), line("ˆ", 109.5, { x: 216 }), start, end);
+  assert.equal(texts.length, 1);
+  assert.match(texts[0]!, /is the large .*W which is one/);
+});

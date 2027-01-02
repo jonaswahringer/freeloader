@@ -83,9 +83,10 @@ export function findGutter(pages: readonly Printed[], bodySize: number): Gutter 
 
 /**
  * Cuts a page into what goes across both columns, such as the title, and the columns
- * above and below it. What goes across is read where it stands.
+ * above and below it. What goes across is read where it stands. The first page of a
+ * document has its authors as well.
  */
-export function splitPage(source: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Region[] {
+export function splitPage(source: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter, isFirst = false): Region[] {
   const lines = source.flatMap((line) => splitAtGutter(line, gutter));
   const spans = wideSpans(lines, graphics, gutter);
   const regions: Region[] = [];
@@ -99,7 +100,11 @@ export function splitPage(source: readonly PdfLine[], graphics: readonly PdfGrap
     regions.push(regionOf("full", start, end, () => true));
     top = end;
   });
-  if (top < Infinity) regions.push(...columnsIn(top, Infinity));
+  if (top < Infinity) {
+    const end = isFirst ? endOfAuthors(lines.filter((l) => middle(l) > top), gutter) : undefined;
+    if (end !== undefined) regions.push(...columnsIn(top, end));
+    regions.push(...columnsIn(end ?? top, Infinity));
+  }
   return regions.filter((r) => r.lines.length > 0);
 
   function columnsIn(from: number, to: number): Region[] {
@@ -115,6 +120,26 @@ export function splitPage(source: readonly PdfLine[], graphics: readonly PdfGrap
       graphics: graphics.filter((g) => within(g.box) && isMine(g.box)),
     };
   }
+}
+
+/**
+ * Names stand side by side below the title, each with a place of work. They are read before
+ * the columns, which begin below some white. No line of them fills a column.
+ */
+function endOfAuthors(lines: readonly PdfLine[], { left, right, x0, x1, bodySize }: Gutter): number | undefined {
+  const down = [...lines].sort((a, b) => middle(a) - middle(b));
+  const isFull = ({ box }: PdfLine) => (Math.abs(box.x0 - left) < 2 && Math.abs(box.x1 - x0) < 2) || (Math.abs(box.x0 - x1) < 2 && Math.abs(box.x1 - right) < 2);
+  let end = -Infinity;
+  for (const [i, line] of down.entries()) {
+    if (i > 0 && line.box.y0 - end > bodySize * 2) {
+      const above = down.slice(0, i);
+      const isLeft = ({ box }: PdfLine) => box.x0 + box.x1 < x0 + x1;
+      return above.some(isLeft) && !above.every(isLeft) ? (end + line.box.y0) / 2 : undefined;
+    }
+    if (isFull(line)) return undefined;
+    end = Math.max(end, line.box.y1);
+  }
+  return undefined;
 }
 
 const middle = (line: PdfLine) => (line.box.y0 + line.box.y1) / 2;

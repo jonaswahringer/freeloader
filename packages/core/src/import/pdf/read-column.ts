@@ -308,7 +308,7 @@ class Reader {
     const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
     const left = isBlock ? first.x0 : this.#column.left;
     const edges = { left, right: this.#column.right };
-    const goesOn = (last: Row, r: Row) => Math.abs(r.size - first.size) < 0.4 && (!isBlock || Math.abs(r.x0 - left) < 1)
+    const goesOn = (last: Row, r: Row) => (Math.abs(r.size - first.size) < 0.4 || isSameSize(last, r)) && (!isBlock || Math.abs(r.x0 - left) < 1)
       && (!this.#startsOther(r) || (startsSmall(r) && runsOn(last, r, edges, this.#m.leading)));
     const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || goesOn(last, r)));
     this.#split(rows, edges);

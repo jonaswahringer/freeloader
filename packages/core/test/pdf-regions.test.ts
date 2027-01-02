@@ -10,9 +10,9 @@ const width = 500;
 const columns = (from: number, count: number): PdfLine[] =>
   Array.from({ length: count }, (_, i) => [line(TEXT, from + i * 12, { x: 30 }), line(TEXT, from + i * 12, { x: 265 })]).flat();
 
-function read(lines: PdfLine[], graphics: PdfGraphic[] = []): string[] {
+function read(lines: PdfLine[], graphics: PdfGraphic[] = [], isFirst = false): string[] {
   const gutter = findGutter([{ width, lines: [...lines, ...columns(0, 30)] }], 10)!;
-  return splitPage(lines, graphics, gutter).map((r) => `${r.side} ${r.lines.length}`);
+  return splitPage(lines, graphics, gutter, isFirst).map((r) => `${r.side} ${r.lines.length}`);
 }
 
 test("regions: a title goes across, and the columns follow below it", () => {
@@ -61,4 +61,13 @@ test("regions: the box of a curve that reaches into the other column parts no co
 test("regions: a caption from the edge of the page to the middle of the right column goes across", () => {
   const caption = line("Figure 1: a caption that ends in the second one.", 200, { x: 30, size: 11.5 });
   assert.deepEqual(read([caption, ...columns(230, 10)]), ["full 1", "left 10", "right 10"]);
+});
+
+test("regions: authors side by side below the title are read before the columns, on the first page only", () => {
+  const author = (name: string, x: number) => [line(name, 90, { x }), line("University of the North", 102, { x })];
+  const page = [line("A title across both of the columns", 50, { x: 110, size: 16 }), ...author("Ada Lovelace", 60), ...author("Mary Somerville", 300), ...columns(150, 10)];
+  assert.deepEqual(read(page, [], true), ["full 1", "left 2", "right 2", "left 10", "right 10"]);
+  assert.deepEqual(read(page), ["full 1", "left 12", "right 12"]);
+  const noAuthors = [line("A title across both of the columns", 50, { x: 110, size: 16 }), ...columns(90, 2), ...columns(150, 10)];
+  assert.deepEqual(read(noAuthors, [], true), ["full 1", "left 12", "right 12"]);
 });
