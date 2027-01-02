@@ -496,3 +496,13 @@ test("tables: the words of a header can stand wide apart where each column begin
   const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 360), rule(105, "stroke", 55, 360), rule(148, "stroke", 55, 360)]);
   assert.equal(table?.[0], "Name|Invested costs|Invested costs");
 });
+
+test("tables: rows of cells with no line around them are a table right below their caption", async () => {
+  const cells = (y: number) => [...row(y, ["a", 120], ["0.01", 180], ["1.0", 240]), ...row(y + 12, ["b", 120], ["0.36", 180], ["0.5", 240]), ...row(y + 24, ["c", 120], ["0.25", 180], ["0.7", 240])];
+  const rows = ["a|0.01|1.0", "b|0.36|0.5", "c|0.25|0.7"];
+  assert.deepEqual(await tablesIn([line(PROSE, 100), line("Table 1: Shares of each", 140, { x: 120 }), ...cells(160), line(PROSE, 220)], []), [rows]);
+  assert.deepEqual(await tablesIn([line(PROSE, 100), ...cells(140), line("Table 1: Shares of each", 190, { x: 120 }), line(PROSE, 220)], []), [rows]);
+  // Without a caption it can be anything, and as close to other lines it is a piece of something larger.
+  assert.deepEqual(await tablesIn([line(PROSE, 100), ...cells(140), line(PROSE, 220)], []), []);
+  assert.deepEqual(await tablesIn([line(PROSE, 100), line("Table 1: Shares of each", 140, { x: 120 }), ...cells(160), line(PROSE, 196), line(PROSE, 208)], []), []);
+});

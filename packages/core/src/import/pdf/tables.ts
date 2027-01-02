@@ -320,7 +320,7 @@ function headerAbove(rows: readonly Row[], { printed, columns }: Table, { x0, x1
 }
 
 /** Whether a row is the last one of a table's caption, which can be as large as the text. */
-function endsCaption(rows: readonly Row[], last: Row): boolean {
+export function endsCaption(rows: readonly Row[], last: Row): boolean {
   let row: Row | undefined = last;
   for (let lines = 0; row && lines < 5; lines++) {
     if (opensTableCaption(row.text)) return true;

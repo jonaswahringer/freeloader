@@ -7,8 +7,9 @@ import type { Cell } from "./cells.ts";
 import type { Column, Metrics, Row } from "./layout.ts";
 import { isAsLarge, markFigures, markFigureText } from "./figures.ts";
 import { markNotes, markNotesAbove } from "./find-notes.ts";
+import { findPlainTables } from "./plain-tables.ts";
 import { findCounted, findPrograms } from "./programs.ts";
-import { findTables, type Table } from "./tables.ts";
+import { endsCaption, findTables, type Table } from "./tables.ts";
 
 export type Zone =
   | { type: "text" }
@@ -53,8 +54,18 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markFigureText(column, zones, metrics, claim);
   for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
   // Nobody can read a table as small as the numbers along the axes of a chart.
-  const tables = findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45);
-  for (const table of tables) for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table });
+  const isFree = (row: Row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45;
+  const claimAll = (found: readonly Table[]) => { for (const table of found) for (const row of table.printed) claim(rows.indexOf(row), { type: "table", table }); };
+  const ruled = findTables(rows, graphics, width, isFree);
+  claimAll(ruled);
+  const isCaption = (row: Row) => { const zone = zones[rows.indexOf(row)]!; return zone.type === "caption" && zone.of === "table"; };
+  const plain = findPlainTables(rows, {
+    isFree,
+    endsCaption: (row) => isCaption(row) || (zones[rows.indexOf(row)] === TEXT && endsCaption(rows, row)),
+    opensCaption: (row) => isCaption(row) || (zones[rows.indexOf(row)] === TEXT && opensTableCaption(row.text)),
+  });
+  claimAll(plain);
+  const tables = [...ruled, ...plain];
   for (const { printed } of tables) markSmallPrint(rows, zones, rows.indexOf(printed[printed.length - 1]!), metrics, claim);
   // A drawing that text follows has its caption above it.
   zones.forEach((zone, i) => { if (zone.type === "figure") markSmallPrint(rows, zones, i, metrics, claim); });
