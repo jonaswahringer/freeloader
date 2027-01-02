@@ -1,5 +1,6 @@
 import type { Metrics, Row } from "./layout.ts";
 import { mostCommon } from "./statistics.ts";
+import { pieceText, type Piece } from "./text.ts";
 
 export interface Paragraph { rows: Row[]; indented: boolean }
 
@@ -39,7 +40,7 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
     const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
     // Right below a line of the same paragraph that is set in just as far.
     const isLevel = current.rows.length > 1 && Math.abs(row.x0 - above.x0) < 1;
-    const back = (hangsAt !== undefined && !hangs) || isNextPoint(current.rows, row);
+    const back = (hangsAt !== undefined && !hangs) || isNextPoint(current.rows, row) || (Math.abs(row.x0 - edges.left) < 2 && opensWithTitle(row) && endsSentence(above));
     if (back || (!runsOn(above, row, edges, leading) && (gap || (ended && !row.besideDropCap) || (indented && !hangs && !isLevel)))) {
       hangsAt = undefined;
       out.push({ rows: [row], indented });
@@ -62,6 +63,16 @@ export function justifiedEdges(rows: readonly Row[]): { left: number; right: num
 export function opensWithTerm(row: Row): boolean {
   const pieces = row.cells[0]!.pieces.filter((p) => p.text.trim());
   return pieces.length > 1 && pieces[0]!.strong && !pieces[1]!.strong;
+}
+
+/** Opens with a title in bold or italics, as in "Motion simulation. The data". What goes on in the same style after a formula is a sentence. */
+function opensWithTitle(row: Row): boolean {
+  const pieces = row.cells[0]!.pieces.filter((p) => p.text.trim());
+  const isOther = (p: Piece) => p.strong !== pieces[0]!.strong || p.emphasis !== pieces[0]!.emphasis;
+  const end = pieces.findIndex(isOther);
+  const text = pieces.slice(Math.max(0, end)).find((p) => /\p{L}{2}/u.test(p.text));
+  return end > 0 && (pieces[0]!.strong || pieces[0]!.emphasis) && text !== undefined && isOther(text)
+    && /^\p{Lu}.*\p{L}{3}.*[.:]$/u.test(pieceText(pieces.slice(0, end)).trim());
 }
 
 /** "(1) The first", "(a) The first", "(ii) The second". */

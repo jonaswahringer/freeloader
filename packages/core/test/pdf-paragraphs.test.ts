@@ -134,3 +134,13 @@ test("paragraphs: the next marker below a full line that ends a sentence opens a
   assert.equal((await read(line(end("The first is (a) and so"), 100), line("(b) is the second of them.", 112))).length, 1);
   assert.equal((await read(line(fill("(a) This is so because of"), 100), line("(b) which is the second.", 112))).length, 1);
 });
+
+test("paragraphs: a title in bold or italics at the start of a line opens a new paragraph below a full line", async () => {
+  const end = line(`${fill("This is the last sentence").slice(0, -1)}.`, 100);
+  const titled = (title: string, text: string, style: "bold" | "italic") => {
+    const [first, rest] = [line(title, 112, { [style]: true }), line(text, 112, { x: 60 + (title.length + 1) * 5 })];
+    return { ...first, box: { ...first.box, x1: rest.box.x1 }, runs: [...first.runs, ...rest.runs] };
+  };
+  for (const style of ["bold", "italic"] as const) assert.equal((await read(end, titled("Search of regions.", "The others do that as well.", style))).length, 2);
+  assert.equal((await read(end, titled("Nature", "is where it stands.", "italic"))).length, 1);
+});
