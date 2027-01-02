@@ -29,6 +29,12 @@ export function isCaptionLabel(text: string): boolean {
   return CAPTION.exec(text)?.[0].trim() === text.trim();
 }
 
+/** Whether a caption only says that a table or a figure goes on: "Table 3. Continued from the previous page." */
+export function isContinuation(text: string): boolean {
+  const label = CAPTION.exec(text)?.[0];
+  return label !== undefined && /^[\s(–—-]*(?:continued|cont[.’']?d?)(?:\s+from\s+(?:the\s+)?previous\s+page)?[\s).]*$/i.test(text.slice(label.length));
+}
+
 /** Splits "Figure 2.1. A map" into its label "Figure 2.1" and the text "A map". */
 export function splitCaptionLabel(content: RichText): { label?: string; content: RichText } {
   const match = CAPTION.exec(content.text);

@@ -295,6 +295,19 @@ test("a listing with a background painted line by line is one listing, with its 
   ]);
 });
 
+test("a table that goes on over a page break is one, without the words that say so", async () => {
+  const rule = (y: number): PdfGraphic => ({ kind: "stroke", box: { x0: PAGE.left, x1: PAGE.right, y0: y, y1: y + 1 } });
+  const row = (y: number, name: string, year: string) => [line(name, y, { x: 62 }), line(year, y, { x: 300 })];
+  const part = (caption: string, more: PdfLine[], ...names: string[]) => page(
+    [line(caption, 60, { size: 9 }), ...row(90, "Name", "Year"), ...names.flatMap((name, i) => row(108 + i * 12, name, `184${i}`)), ...more, ...Array.from({ length: 12 }, (_, i) => line(full("Usual text."), 300 + i * 12))],
+    [rule(78), rule(95), rule(150)],
+  );
+  const tables = async (again: string) => blocksOf(await read([part("Table 3. Names and years.", [line("Continued on next page", 144, { x: 180 })], "Ada", "Charles", "Mary"), part(again, [], "Annabella", "Luigi", "Augustus")]))
+    .filter((b) => b.kind !== "paragraph").map((b) => (b.kind === "table" ? b.items.map((i) => i.text).join("/").replace(/[^\p{L}/]+/gu, "") : `${b.label} ${blockText(b)}`));
+  assert.deepEqual(await tables("Table 3. (continued)"), ["Table 3 Names and years.", "NameYear/Ada/Charles/Mary/Annabella/Luigi/Augustus"]);
+  assert.equal((await tables("Table 4. More names and years.")).length, 4);
+});
+
 test("a listing that goes on over a page break keeps its indents, whichever part has the leftmost line", async () => {
   const listing = async (above: PdfLine[], below: PdfLine[]) => {
     const pages = [page([line("Some words before the code.", 80), ...above], strips(500, 2)), page([...below, line("Some words after it.", 240)], strips(50, 2))];

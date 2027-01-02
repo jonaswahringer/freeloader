@@ -1,3 +1,4 @@
+import { isContinuation } from "../caption.ts";
 import type { Element, Entry } from "./elements.ts";
 import type { Metrics } from "./layout.ts";
 import { endsParagraph, isDivided, opensWithTerm, runsOn, startsSmall } from "./paragraphs.ts";
@@ -14,6 +15,12 @@ export function stitch(elements: readonly Element[], metrics: Metrics): Element[
   const indents = marksParagraphs(elements, metrics);
   const out: Element[] = [];
   for (const source of elements) {
+    const whole = beforeContinuation(out, source);
+    if (whole) {
+      out.pop();
+      merge(whole, source);
+      continue;
+    }
     let at = out.length - 1;
     // Figures, tables and listings float: look for the text before them.
     if (source.kind === "paragraph" || isOneNumber(source)) while (at >= 0 && FLOATS.has(out[at]!.kind)) at--;
@@ -92,6 +99,14 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
   }
 }
 
+/** The table before, when nothing but "Table 3. Continued." stands over `b`. */
+function beforeContinuation(out: readonly Element[], b: Element): Element | undefined {
+  const caption = out[out.length - 1];
+  if (b.kind !== "table" || caption?.kind !== "caption" || !isContinuation(pieceText(caption.entries.flatMap((e) => e.lines.flat())))) return undefined;
+  const a = out.filter((e) => e.kind === "table").at(-1);
+  return a && isNewColumn(a, b) && sameRow(a.entries[0], b.entries[0]) ? a : undefined;
+}
+
 /** A full line, and small letters at the top of the next column, whatever the indents say. */
 function goesOnInSmall(a: Element, b: Element): boolean {
   return a.right - a.last.x1 < a.last.size * 1.5 && Math.abs(a.last.size - b.first.size) < 0.4 && startsSmall(b.first) && !opensWithTerm(b.first);
@@ -101,6 +116,7 @@ function merge(a: Element, b: Element): void {
   const entries = b.entries.map((e) => ({ ...e, lines: [...e.lines] }));
   const last = a.entries[a.entries.length - 1]!;
   if (b.kind === "table") {
+    if (/^\W*continued on (?:the )?next page\W*$/i.test(cellTexts(last).join(" "))) a.entries.pop();
     // The header is printed again at the top of the next page.
     if (sameRow(a.entries[0], entries[0])) entries.splice(0, b.headerRows || 1);
   } else if (b.kind === "paragraph" || ((b.kind === "quote" || b.kind === "box") && !/[.!?]["”’)]?$/.test(textOf(a)))) {
@@ -120,7 +136,8 @@ function textOf(e: Element): string {
   return line ? pieceText(line).trimEnd() : "";
 }
 
+const cellTexts = (e: Entry) => e.cells!.map((c) => c.map(pieceText).join(" ").trim());
+
 function sameRow(a: Entry | undefined, b: Entry | undefined): boolean {
-  const text = (e: Entry | undefined) => e?.cells?.map((c) => c.map(pieceText).join(" ").trim()).join("\t");
-  return text(a) !== undefined && text(a) === text(b);
+  return a?.cells !== undefined && b?.cells !== undefined && cellTexts(a).join("\t") === cellTexts(b).join("\t");
 }
