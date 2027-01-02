@@ -46,8 +46,10 @@ interface Line {
 /** What one printed line adds to each column. */
 type Filled = (Word[] | undefined)[];
 
+interface Filling { line: Line; filled: Filled }
+
 /** One row of the table with the printed lines it is made of. */
-interface Group { lines: { line: Line; filled: Filled }[] }
+interface Group { lines: Filling[] }
 
 /**
  * Reads rows of text as a table. Its columns are the spans of white that go through all
@@ -67,8 +69,11 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
   const isRuled = lines.length > 3;
   const isSpanned = lines[0]!.some((line, i) => i > 0 && parted.inHeader(lines[0]![i - 1]!.row, line.row)) || lines[0]!.some((line) => phrasesOf(line).some(({ x0, x1 }) => gaps.some((gap) => x0 < gap.x0 && x1 > gap.x1)));
   const groups = filled.map((band, i) => {
-    const isWhole = isRuled && !(i === 0 && isSpanned) && !band.some(({ line }) => parted.inBody(band[0]!.line.row, line.row)) && isOneRow(band);
-    return isWhole ? [{ lines: band }] : joinWrapped(band, widths, parted, i === 0);
+    const pieces = piecesOf(band, parted.inBody);
+    return pieces.flatMap((lines) => {
+      const isBetweenRules = pieces.length > 1 ? isFull(lines, widths) : isRuled;
+      return isBetweenRules && !(i === 0 && isSpanned) && isOneRow(lines) ? [{ lines }] : joinWrapped(lines, widths, parted, i === 0);
+    });
   });
   return {
     columns: widths.length,
@@ -160,8 +165,9 @@ function withoutSpanned(gaps: readonly Gap[], lines: readonly Line[]): Gap[] {
 /** Where nothing at all is printed beside labels that stand in the middle of their rows. A label with a line to itself is the title of a group. */
 function besideLabels(bands: readonly (readonly Line[])[]): Gap[] {
   const isNear = (line: Line, other: Line | undefined) => other !== undefined && Math.abs(other.row.baseline - line.row.baseline) < line.row.size * 0.8;
-  const words = bands.flatMap((band) => band.filter((line, i) => line.isRegular || isNear(line, band[i - 1]) || isNear(line, band[i + 1]))).flatMap((l) => l.words);
-  return whiteIn(bands.flat(), 0).filter((gap) => words.some((w) => w.x1 <= gap.x0) && words.some((w) => w.x0 >= gap.x1));
+  const beside = bands.flatMap((band) => band.filter((line, i) => line.isRegular || isNear(line, band[i - 1]) || isNear(line, band[i + 1])));
+  const words = beside.flatMap((l) => l.words);
+  return onlyColumns(whiteIn(bands.flat(), 0).filter((gap) => words.some((w) => w.x1 <= gap.x0) && words.some((w) => w.x0 >= gap.x1)), beside);
 }
 
 /** Where no more than `most` lines have something printed. In a long table, a few cells can be too wide for their column. */
@@ -247,6 +253,8 @@ function fill({ row, words: printed }: Line, gaps: readonly Gap[], dividers: rea
   const opens = (w: Word) => (/\d/.test(w.text) && isFigure(w.text) ? gaps : tight).some((gap) => startsAt(w, gap));
   const startsCell = whites.map((white, i) => isWide(white, row.size) || isParted[i]! || opens(words[i]!));
   const phrases = startsCell.filter(Boolean).length;
+  // As many cells as columns: each has its own, wherever it stands. Words set far apart in one column are none.
+  const isEach = phrases === filled.length && new Set(words.map((word) => columnAt(middle(word), gaps))).size * 2 > phrases;
   const space = Math.min(row.size * 0.33, ...whites.filter((white) => white > row.size * 0.15)) * 1.3;
   // Where each column starts in this line: after the widest white that touches the gap.
   const starts = gaps.map((gap) => {
@@ -260,8 +268,7 @@ function fill({ row, words: printed }: Line, gaps: readonly Gap[], dividers: rea
   let phrase = -1;
   words.forEach((word, i) => {
     if (startsCell[i]) phrase++;
-    // As many cells as columns: each has its own, wherever it stands.
-    if (phrases === filled.length) column = phrase;
+    if (isEach) column = phrase;
     else if (word.isCut || isParted[i] || opens(word) || whites[i]! > space) column = Math.max(column, starts.filter((x) => word.x0 >= x).length);
     (filled[column] ??= []).push(word);
   });
@@ -290,6 +297,17 @@ function cutAt(word: Word, gaps: readonly Gap[]): Word[] {
 
 // MARK: Rows
 
+/** The parts of a band between lines under some columns. A label in the middle can stand beside such a line. */
+function piecesOf(band: readonly Filling[], isParted: IsParted): Filling[][] {
+  const pieces: Filling[][] = [];
+  for (const next of band) {
+    const last = pieces.at(-1);
+    if (last && !last.some(({ line }) => isParted(line.row, next.line.row))) last.push(next);
+    else pieces.push([next]);
+  }
+  return pieces;
+}
+
 /** In a row of wrapped cells most columns have fewer lines than the longest, in several rows they have about the same. */
 function isOneRow(band: readonly { filled: Filled }[]): boolean {
   const cells = band[0]!.filled.map((_, column) => band.flatMap((l) => (l.filled[column] ? [textIn(l.filled[column])] : [])));
@@ -300,8 +318,19 @@ function isOneRow(band: readonly { filled: Filled }[]): boolean {
   return counts.filter((n) => n === Math.max(...counts)).length * 2 <= counts.length;
 }
 
+/** In no column would two lines fit into one. */
+function isFull(band: readonly Filling[], widths: readonly number[]): boolean {
+  return widths.every((width, column) => {
+    const lines = band.flatMap(({ line, filled }) => (filled[column] ? [{ words: filled[column], space: line.row.size * 0.25 }] : []));
+    return lines.slice(1).every(({ words, space }, i) => !hasRoom(lines[i]!.words, { x0: words[0]!.x0, x1: words.at(-1)!.x1 }, space, width));
+  });
+}
+
+/** Whether more words would fit on the line of the ones above. */
+const hasRoom = (above: readonly Word[], { x0, x1 }: Span, space: number, width: number) => above.at(-1)!.x1 - above[0]!.x0 + space + x1 - x0 <= width;
+
 /** A raised or lowered sign belongs to the word it touches, also where that one reaches into the next column. */
-function attached({ line, filled }: { line: Line; filled: Filled }, last: { line: Line; filled: Filled }): { line: Line; filled: Filled } {
+function attached({ line, filled }: Filling, last: Filling): Filling {
   if (Math.abs(line.row.baseline - last.line.row.baseline) >= last.line.row.size * 0.5) return { line, filled };
   const moved: Filled = filled.map(() => undefined);
   filled.forEach((words, column) => words?.forEach((word) => {
@@ -315,11 +344,11 @@ function attached({ line, filled }: { line: Line; filled: Filled }, last: { line
 const isHyphenated = (above: string, below: string) => /\p{L}{2}-$/u.test(above) && /^\p{L}\p{Ll}/u.test(below);
 
 /** A cell with more text than fits in its column goes on in the next printed line. */
-function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: readonly number[], { inHeader, inBody }: Parted, isHeader: boolean): Group[] {
+function joinWrapped(lines: readonly Filling[], widths: readonly number[], { inHeader }: Parted, isHeader: boolean): Group[] {
   const groups: Group[] = [];
   for (const [i, next] of lines.entries()) {
     const group = groups[groups.length - 1];
-    const isParted = group?.lines.some(({ line }, n) => inBody(line.row, next.line.row) || (isHeader && n === group.lines.length - 1 && inHeader(line.row, next.line.row)));
+    const isParted = isHeader && group !== undefined && inHeader(group.lines.at(-1)!.line.row, next.line.row);
     if (group && !isTitle(next, lines[i + 1]) && !isParted && goesOn(group, next, widths, isHeader)) group.lines.push(attached(next, group.lines[group.lines.length - 1]!));
     else groups.push({ lines: [next] });
   }
@@ -327,12 +356,12 @@ function joinWrapped(lines: readonly { line: Line; filled: Filled }[], widths: r
 }
 
 /** A label alone is the title of the rows below it, when theirs are indented. */
-function isTitle({ line, filled }: { line: Line; filled: Filled }, below: { line: Line; filled: Filled } | undefined): boolean {
+function isTitle({ line, filled }: Filling, below: Filling | undefined): boolean {
   const indent = (below?.filled[0]?.[0]?.x0 ?? 0) - (filled[0]?.[0]?.x0 ?? Infinity);
   return indent > line.row.size * 0.5 && filled.slice(1).every((words) => words === undefined) && below!.filled.filter(Boolean).length > 1;
 }
 
-function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, widths: readonly number[], isHeader: boolean): boolean {
+function goesOn(group: Group, { line, filled }: Filling, widths: readonly number[], isHeader: boolean): boolean {
   const last = group.lines[group.lines.length - 1]!;
   const step = line.row.baseline - last.line.row.baseline;
   const size = Math.max(line.row.size, last.line.row.size);
@@ -354,10 +383,9 @@ function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, 
   const all = group.lines.reduce((n, l) => Math.max(n, l.filled.filter(Boolean).length), 0);
   return step < size * 1.5 && own.length < all && own.every(({ words, above, width, isLabel }) => {
     const text = textIn(words);
-    const room = above ? width - (above[above.length - 1]!.x1 - above[0]!.x0) : 0;
     // A sentence or a list beside its label is not over yet.
     const isOpen = above !== undefined && (/\p{L}{3}\)?,$/u.test(textIn(above)) || /^[(\[]?\p{Ll}{2,}(?![\p{L}\p{N}_(])/u.test(text) || (!isLabel && widths.length === 2 && above.length > 3));
-    return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && (isOpen || words[0]!.x1 - words[0]!.x0 + size * 0.25 > room);
+    return above !== undefined && /\p{L}{2}|^[(\[]/u.test(text) && (isOpen || !hasRoom(above, words[0]!, size * 0.25, width));
   });
 }
 

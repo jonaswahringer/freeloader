@@ -367,3 +367,26 @@ test("tables: names of two lines in a header are one row beside a name of one li
   const units = [...row(100, ["Name", 70], ["Starting", 180], ["Finishing", 260]), ...row(112, ["s", 180], ["ms", 260])];
   assert.deepEqual((await tablesIn([...units, ...body], rules))[0]!.slice(0, 2), ["Name|Starting|Finishing", "|s|ms"]);
 });
+
+test("tables: words set far apart in a cell of several lines stay in it, however many there are", async () => {
+  const lines = [
+    ...row(100, ["No", 70], ["What it finds", 110], ["Time", 240], ["Rows", 300]),
+    ...row(120, ["1", 70], ["Find all the records", 110], ["25.35", 240], ["3600", 300]), ...row(132, ["on", 110], ["the", 130], ["30th", 155], ["of", 190]), ...row(144, ["June there.", 110]),
+    ...row(164, ["2", 70], ["Find some of records", 110], ["28.01", 240], ["1200", 300]),
+  ];
+  const rules = [88, 106, 150, 170].map((y) => rule(y));
+  assert.deepEqual(await tablesIn(lines, rules), [["No|What it finds|Time|Rows", "1|Find all the records on the 30th of June there.|25.35|3600", "2|Find some of records|28.01|1200"]]);
+});
+
+test("tables: between lines under some columns, lines that would not fit into one are one row", async () => {
+  const entry = (y: number, name: string, from: [string, string], to: [string, string]) => [
+    ...row(y, [from[0], 180], [to[0], 270]), ...row(y + 5, [name, 70], ["weekly", 130]), ...row(y + 10, [from[1], 180], [to[1], 270]),
+  ];
+  const lines = [
+    ...row(100, ["Samples", 70], ["Step", 130], ["Training set", 180], ["Testing set", 270]),
+    ...entry(120, "No. 1", ["First", "40 weeks (83%)"], ["Last 8", "weeks (17%)"]), ...entry(144, "No. 2", ["First", "44 weeks (92%)"], ["Last 4", "weeks (8%)"]),
+  ];
+  const upright = [120, 170, 260].map((x): PdfGraphic => ({ kind: "stroke", box: { x0: x, x1: x + 0.5, y0: 88, y1: 160 } }));
+  const below = rule(133.5, "stroke", 170, 340);
+  assert.deepEqual(await tablesIn(lines, [rule(88), rule(106), below, rule(160), ...upright]), [["Samples|Step|Training set|Testing set", "No. 1|weekly|First 40 weeks (83%)|Last 8 weeks (17%)", "No. 2|weekly|First 44 weeks (92%)|Last 4 weeks (8%)"]]);
+});
