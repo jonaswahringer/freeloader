@@ -56,3 +56,10 @@ test("lists: the rest of an entry at the top of the next page belongs to it, als
   const rest = [line(fill("onto the next one where it", 74), 40, { x: 74 }), line("ends.", 52, { x: 74 })];
   assert.deepEqual(await read([...usual(30), ...entries], [...rest.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, italic: true })) })), ...usual(80)]), ["numberedList The first is short… as this one. / The second goes on… to the end of the page and… onto the next one where it… ends."]);
 });
+
+test("lists: a sentence that goes on with the number one is no list, and below the end of a sentence it is", async () => {
+  const page = [line(fill("1. Only the first of them"), 40), line("is meant.", 52), ...usual(80)];
+  const above = (text: string) => [...usual(30), line("Here it ends.", 178), line(text, 202)];
+  assert.deepEqual(await read(above(fill("Others lie between 0 and")), page), ["paragraph Others lie between 0 and… 1. Only the first of them… is meant."]);
+  assert.deepEqual(await read(above("These are the rules."), page), ["paragraph These are the rules.", "numberedList Only the first of them… is meant."]);
+});

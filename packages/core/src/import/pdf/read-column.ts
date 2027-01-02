@@ -3,7 +3,7 @@ import type { Column, Metrics, Row } from "./layout.ts";
 import { codeEntry, isLanguageTag, programEntry } from "./code.ts";
 import { LEADER } from "./contents.ts";
 import type { Element, Entry, TextLine } from "./elements.ts";
-import { isBetweenLines, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
+import { isBetweenLines, isDivided, justifiedEdges, runsOn, splitParagraphs, startsSmall } from "./paragraphs.ts";
 import { pieceText, trimPieces, type Piece } from "./text.ts";
 import { equationLabel, LIST_MARKER, noteMarker, type Zone } from "./zones.ts";
 
@@ -317,7 +317,7 @@ class Reader {
     const left = isBlock ? next.x0 : this.#column.left;
     const edges = { left, right: this.#column.right };
     const goesOn = (last: Row, r: Row) => (Math.abs(r.size - first.size) < 0.4 || isSameSize(last, r)) && (!isBlock || Math.abs(r.x0 - left) < 1)
-      && (!this.#startsOther(r) || (startsSmall(r) && runsOn(last, r, edges, this.#m.leading)));
+      && (!this.#startsOther(r) || ((startsSmall(r) || isDivided(last.text)) && runsOn(last, r, edges, this.#m.leading)));
     const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || goesOn(last, r)));
     this.#split(rows, isBlock ? justifiedEdges(rows) ?? edges : edges);
   }

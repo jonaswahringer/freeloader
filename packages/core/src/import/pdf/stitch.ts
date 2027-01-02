@@ -1,6 +1,6 @@
 import type { Element, Entry } from "./elements.ts";
 import type { Metrics } from "./layout.ts";
-import { endsParagraph, opensWithTerm, runsOn, startsSmall } from "./paragraphs.ts";
+import { endsParagraph, isDivided, opensWithTerm, runsOn, startsSmall } from "./paragraphs.ts";
 import { pieceText } from "./text.ts";
 
 /** Printed where there was room or at the foot of a page, so text can run on past them. */
@@ -13,16 +13,28 @@ const TEXTS = new Set<Element["kind"]>(["paragraph", "bulletList", "numberedList
 export function stitch(elements: readonly Element[], metrics: Metrics): Element[] {
   const indents = elements.filter((e) => e.kind === "paragraph" && e.opens).length > elements.filter((e) => e.kind === "paragraph").length * 0.2;
   const out: Element[] = [];
-  for (const element of elements) {
+  for (const source of elements) {
     let at = out.length - 1;
     // Figures, tables and listings float: look for the text before them.
-    if (element.kind === "paragraph") while (at >= 0 && FLOATS.has(out[at]!.kind)) at--;
+    if (source.kind === "paragraph" || isOneNumber(source)) while (at >= 0 && FLOATS.has(out[at]!.kind)) at--;
     const before = out[at];
+    const element = before && isOneNumber(source) && endsOpen(before) && (at < out.length - 1 || isNewColumn(before, source) || source.indent < source.first.size * 0.4) ? asText(source) : source;
     const partner = before && joins(before, element, at < out.length - 1, metrics, indents) ? before : beyondAsides(out, element);
     if (partner) merge(partner, element);
     else out.push(element);
   }
   return out;
+}
+
+/** A list of one entry with the number one can be the end of a sentence, as in "between 0 and / 1. Only then". */
+const isOneNumber = (e: Element) => e.kind === "numberedList" && e.entries.length === 1 && /^1\D?$/.test(e.entries[0]!.marker ?? "");
+
+/** Stops at the edge within a sentence. */
+const endsOpen = (a: Element) => a.kind === "paragraph" && /[\p{L}\p{N}]$/u.test(textOf(a)) && a.right - a.last.x1 < a.last.size * 1.5;
+
+function asText(list: Element): Element {
+  const { marker, lines: [first = [], ...more] } = list.entries[0]!;
+  return { ...list, kind: "paragraph", continues: true, entries: [{ lines: [[{ ...first[0]!, text: `${marker} ` }, ...first], ...more] }] };
 }
 
 /** The sentence that goes on in `b`, past the notes at the foot of a column and the words in a figure at the top of the next one. */
@@ -48,7 +60,7 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
   if (b.kind === "paragraph") {
     if (!newColumn && !overFloat) return TEXTS.has(a.kind) && runsOn(a.last, b.first, a, metrics.leading);
     const finished = isFinished(a);
-    if (TEXTS.has(a.kind) && !finished && goesOnInSmall(a, b)) return true;
+    if (TEXTS.has(a.kind) && ((!finished && goesOnInSmall(a, b)) || (isDivided(a.last.text) && Math.abs(a.last.size - b.first.size) < 0.4))) return true;
     // A paragraph whose further lines go back to the edge is no rest of an entry.
     const isNew = finished && b.opens && b.entries[0]!.lines.length > 1;
     if (a.kind === "bulletList" || a.kind === "numberedList") return !overFloat && !isNew && b.indent > metrics.bodySize * 0.5 && Math.abs(b.indent - a.textIndent) < 4;

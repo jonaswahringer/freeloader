@@ -96,13 +96,18 @@ const TALL_SIGN = /[\uFFFD\uE000-\uF8FF∑∏]/u;
 export function runsOn(above: Row, row: Row, { left, right }: { left: number; right: number }, leading: number): boolean {
   const step = row.baseline - above.baseline;
   const isPushed = TALL_SIGN.test(above.text) || TALL_SIGN.test(row.text);
-  if (step <= 0 || step >= leading * row.size * (isPushed ? 2.3 : 1.7) || Math.abs(row.size - above.size) >= 0.4 || opensWithTerm(row) || endsSentence(above)) return false;
+  if (step <= 0 || step >= leading * row.size * (isPushed ? 2.3 : 1.7) || Math.abs(row.size - above.size) >= 0.4) return false;
+  if (isDivided(above.text)) return true;
+  if (opensWithTerm(row) || endsSentence(above)) return false;
   const room = right - above.x1;
   // No paragraph ends with a comma.
   const isOpen = /,$/.test(above.text.trim()) && Math.abs(row.x0 - left) < 2;
   if (startsSmall(row) || isOpen) return room < (right - left) * 0.25 || Math.abs(above.x1 - row.x1) < 1.5;
   return room < above.size * 1.5 && step < leading * row.size * (isPushed ? 2.1 : 1.5);
 }
+
+/** Ends within a word, as in "Benjamin-" before "Bona". */
+export const isDivided = (text: string) => /\p{L}{2}[-\u2010\u00AD]$/u.test(text.trimEnd());
 
 const ABBREVIATION = /(?:\bet al|\bi\.e|\be\.g|\bcf|\bvs|\b(?:Fig|Eq|Ref|Sec|Tab)s?|\bresp)\.$/;
 

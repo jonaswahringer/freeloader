@@ -111,3 +111,7 @@ test("paragraphs: an abstract below the places of work is whole, and its lines e
   const abstract = text.map(([words, from], i) => line(i === 4 ? "of them." : i === 1 ? words.padStart((right - from) / 5, "x") : fill(words, from, right), 114 + i * 12, { x: from }));
   assert.deepEqual((await read(...places, ...abstract)).slice(1), ["paragraph We show that words… …of any kind can be joined as in T51. CAE-T5 does so as well and… has the same meaning in… of them."]);
 });
+
+test("paragraphs: a divided word goes on in the next line, also with a capital and far from the edge", async () => {
+  assert.deepEqual(await read(line("This was first shown by Benjamin-", 100), line(fill("Bona and by others in the same"), 112), line("way.", 124)), ["paragraph This was first shown by Benjamin-Bona and by others in the same… way."]);
+});
