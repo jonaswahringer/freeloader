@@ -71,3 +71,17 @@ test("regions: authors side by side below the title are read before the columns,
   const noAuthors = [line("A title across both of the columns", 50, { x: 110, size: 16 }), ...columns(90, 2), ...columns(150, 10)];
   assert.deepEqual(read(noAuthors, [], true), ["full 1", "left 12", "right 12"]);
 });
+
+test("regions: formulas between two marked lines go across, and a frame that fills a column does not", () => {
+  const stroke = (x0: number, y0: number, x1: number, y1: number): PdfGraphic => ({ kind: "stroke", box: { x0, y0, x1, y1 } });
+  const formula = [line("a = b + c + d + e + f + g", 250, { x: 100 }), line("+ h + i + j + k", 250, { x: 270 })];
+  const before = [stroke(30, 222, 235, 222.5), stroke(234.5, 216, 235, 222.5)];
+  const after = [stroke(265, 270, 470, 270.5), stroke(265, 270, 265.5, 276)];
+  const lines = [...columns(100, 10), ...formula, ...columns(290, 5)];
+  assert.deepEqual(read(lines, [...before, ...after]), ["left 10", "right 10", "full 2", "left 5", "right 5"]);
+  // They go on to the next page, and come from the page before.
+  assert.deepEqual(read([...columns(100, 10), ...formula], before), ["left 10", "right 10", "full 2"]);
+  assert.deepEqual(read([...formula, ...columns(290, 5)], after), ["full 2", "left 5", "right 5"]);
+  const sides = [stroke(30, 216, 30.5, 222.5), stroke(469.5, 270, 470, 276)];
+  assert.deepEqual(read(lines, [...before, ...after, ...sides]), ["left 16", "right 16"]);
+});

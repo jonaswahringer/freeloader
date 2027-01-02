@@ -170,6 +170,28 @@ function isInBlock(line: PdfLine, lines: readonly PdfLine[], { left, right, x0, 
   return fills(line) && lines.filter((other) => isNear(other) && fills(other)).length > 4;
 }
 
+/**
+ * Long formulas in two columns are set across both, with a line over the left column before
+ * them, whose end turns up, and one over the right column after them, whose start turns down.
+ * They can begin on the page before, or go on to the next one.
+ */
+function markedSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], { left, right, x0, x1 }: Gutter): Span[] {
+  const boxes = graphics.map((g) => g.box);
+  const isNear = (a: number, b: number) => Math.abs(a - b) < 2;
+  const over = (from: number, to: number) => boxes.filter((b) => b.y1 - b.y0 < 2 && isNear(b.x0, from) && isNear(b.x1, to));
+  const uprights = boxes.filter((b) => b.x1 - b.x0 < 2 && b.y1 - b.y0 > 3);
+  const uprightsAt = (x: number, rule: Box) => uprights.filter((b) => isNear((b.x0 + b.x1) / 2, x) && b.y0 < rule.y1 + 2 && b.y1 > rule.y0 - 2);
+  // A frame around a table or a program has an upright line at both ends.
+  const turnsOnce = (rule: Box, free: number, end: number, edge: "y0" | "y1") =>
+    uprightsAt(free, rule).length === 0 && uprightsAt(end, rule).some((b) => b.y1 - b.y0 < 12 && isNear(b[edge], rule[edge]));
+  const opening = over(left, x0).filter((rule) => turnsOnce(rule, rule.x0, rule.x1, "y1")).map((rule) => rule.y1);
+  const closing = over(x1, right).filter((rule) => turnsOnce(rule, rule.x1, rule.x0, "y0")).map((rule) => rule.y0);
+  const ends = [...lines.map((l) => l.box.y0), ...lines.map((l) => l.box.y1)];
+  const spans = opening.map((y0) => ({ y0, y1: Math.min(...closing.filter((y) => y > y0), Math.max(...ends)) }));
+  const first = Math.min(...closing);
+  return first < Math.min(...opening) ? [{ y0: Math.min(...ends), y1: first }, ...spans] : spans;
+}
+
 /** From where to where something goes across both columns, from the top. */
 function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Span[] {
   const { x0, x1, bodySize } = gutter;
@@ -196,6 +218,8 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
     const between = next && { y0: rule.y0, y1: next.y1 };
     if (between && isClear(between) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
   });
+
+  across.push(...markedSpans(lines, graphics, gutter));
 
   const spans: Span[] = [];
   for (const span of across.sort((a, b) => a.y0 - b.y0)) {
