@@ -1,4 +1,5 @@
 import { opensTableCaption } from "../caption.ts";
+import type { Cell } from "./cells.ts";
 import type { Box, PdfGraphic } from "./engine.ts";
 import { splitRow, type Row } from "./layout.ts";
 import { readGrid, type Parted, type Divider, type Grid } from "./table-grid.ts";
@@ -315,8 +316,16 @@ function headerAbove(rows: readonly Row[], { printed, columns }: Table, { x0, x1
     next = row;
     row = rows[rows.indexOf(next) - 1];
   }
-  const isHeader = (own: Row) => (own.bold ? own.cells.length === columns : own.cells.length >= columns - 1 && (own.cells.length > 2 || (own.cells.length === columns && isAligned(own, printed))));
+  const isFull = (own: Row) => (own.bold ? own.cells.length === columns : own.cells.length >= columns - 1 && (own.cells.length > 2 || (own.cells.length === columns && isAligned(own, printed))));
+  const isHeader = (own: Row) => isFull(own) || namesColumns(own, printed);
   return header.length < 4 && header.some(isHeader) && !(row && isFree(row) && next.baseline - row.baseline < next.size * 1.5 && !endsCaption(rows, row)) ? header : undefined;
+}
+
+/** The names of more than half of the columns, each over one of its own in most rows. The columns at the left can have none. */
+function namesColumns({ cells: names }: Row, printed: readonly Row[]): boolean {
+  const over = (one: Cell, others: readonly Cell[]) => others.filter((other) => one.box.x0 < other.box.x1 && one.box.x1 > other.box.x0).length;
+  const isNamed = ({ cells }: Row) => names.length * 2 > cells.length && names.every((name) => over(name, cells) === 1) && cells.every((cell) => over(cell, names) < 2);
+  return names.length > 2 && printed.filter(isNamed).length * 2 > printed.length;
 }
 
 /** Whether a row is the last one of a table's caption, which can be as large as the text. */

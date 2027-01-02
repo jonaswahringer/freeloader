@@ -524,3 +524,10 @@ test("tables: two rows between the same lines stay two where the words of the se
   const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 370), rule(105, "stroke", 55, 370), rule(137, "stroke", 55, 370), rule(180, "stroke", 55, 370)]);
   assert.deepEqual(table, ["Kind|Sentence", "Input|a short one", `Output|${wide}`, `Input|${wide} of this table`, "Output|a short one"]);
 });
+
+test("tables: a header above the first line can name only the columns it stands over, beside two without a name", async () => {
+  const entry = (y: number, group: string, name: string) => row(y, [group, 60], [name, 120], ["1.39", 180], ["2.54", 240], ["2.87", 300]);
+  const lines = [...row(100, ["Tree", 180], ["Forest", 240], ["Graph", 300]), ...entry(120, "all", "flat"), ...entry(132, "some", "round"), ...entry(144, "none", "open")];
+  const [table] = await tablesIn(lines, [rule(108), rule(150)]);
+  assert.equal(table?.[0], "||Tree|Forest|Graph");
+});
