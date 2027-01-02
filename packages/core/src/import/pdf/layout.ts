@@ -205,7 +205,7 @@ function usualStart(rows: readonly Row[]): number | undefined {
   if (edge === undefined) return undefined;
   const countAt = (x: number) => rows.filter((r) => Math.round(r.x0) === x).length;
   const least = Math.max(3, countAt(edge) * 0.3);
-  return Math.min(edge, ...rows.map((r) => Math.round(r.x0)).filter((x) => x < edge && countAt(x) >= least));
+  return Math.min(edge, ...[...new Set(rows.map((r) => Math.round(r.x0)))].filter((x) => x < edge && countAt(x) >= least));
 }
 
 /** Text edges per column, apart for left and right pages, whose margins may differ. What stands at a figure has its own. */

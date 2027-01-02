@@ -219,6 +219,22 @@ function markedSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[],
   return first < Math.min(...opening) ? [{ y0: Math.min(...ends), y1: first }, ...spans] : spans;
 }
 
+/**
+ * Tables whose two columns of text stand where those of the page do: below a header between two
+ * lines, each line has one beside it. Those of a page seldom do, or they fill their columns.
+ */
+function pairedSpans(lines: readonly PdfLine[], rules: readonly Box[], gutter: Gutter): Span[] {
+  const isLeft = ({ box }: PdfLine) => box.x0 + box.x1 < gutter.x0 + gutter.x1;
+  const isBeside = (a: PdfLine, b: PdfLine) => isLeft(a) !== isLeft(b) && Math.abs(a.runs[0]!.baseline - b.runs[0]!.baseline) < 1;
+  const groups = rules.map((rule) => rules.filter((r) => Math.abs(r.x0 - rule.x0) < 3 && Math.abs(r.x1 - rule.x1) < 3)).filter((group) => group.length > 2);
+  return groups.flatMap((group) => {
+    const within = (from: Box, to: Box) => lines.filter((l) => middle(l) > from.y0 && middle(l) < to.y1);
+    const [header, all] = [within(group[0]!, group[1]!), within(group[0]!, group.at(-1)!)];
+    const isTable = header.length === 2 && all.length > 4 && all.every((line) => all.some((other) => isBeside(line, other)) && !isInBlock(line, lines, gutter));
+    return isTable ? [{ y0: group[0]!.y0, y1: group.at(-1)!.y1 }] : [];
+  });
+}
+
 /** From where to where something goes across both columns, from the top. */
 function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Span[] {
   const { x0, x1, bodySize } = gutter;
@@ -250,7 +266,7 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
     if (between && (isOverGutter(between) || isSetIn(rule, between)) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
   });
 
-  across.push(...markedSpans(lines, graphics, gutter));
+  across.push(...pairedSpans(lines, rules, gutter), ...markedSpans(lines, graphics, gutter));
 
   const spans: Span[] = [];
   for (const span of across.sort((a, b) => a.y0 - b.y0)) {

@@ -13,13 +13,22 @@ export function lineNumber({ cells, size, baseline }: Row): Counted | undefined 
   return number.size < next.size * 0.8 && textAt - end > size * 0.3 ? { value: Number(number.text), textAt } : undefined;
 }
 
+/** Whether counted rows are those of a table: the row above them has a name over the numbers, and one over what stands beside them. */
+export function isBelowNames(rows: readonly Row[], first: Row): boolean {
+  const above = rows[rows.indexOf(first) - 1];
+  const [number, text] = first.cells;
+  const [overNumber, overText] = above?.cells ?? [];
+  if (!number || !text || !overNumber || !overText || !/[\p{L}#]/u.test(overNumber.text) || !/\p{L}/u.test(overText.text)) return false;
+  return overNumber.box.x0 < number.box.x1 && overNumber.box.x1 > number.box.x0 && Math.abs(overText.box.x0 - text.box.x0) < 1;
+}
+
 /** Most lines of a manuscript or a record are counted for its readers. The numbers are no part of the text that runs on beside them. */
 export function withoutLineNumbers(rows: readonly Row[], cut: (row: Row, x: number) => Row): Row[] {
   const numbers = new Map(rows.map((row) => [row, lineNumber(row)]));
   const taken = new Map<Row, Counted>();
   let run: Row[] = [];
   const close = () => {
-    if (run.length >= FEWEST && isRunningText(run)) for (const row of run) taken.set(row, numbers.get(row)!);
+    if (run.length >= FEWEST && isRunningText(run) && !isBelowNames(rows, run[0]!)) for (const row of run) taken.set(row, numbers.get(row)!);
     run = [];
   };
   for (const row of rows) {

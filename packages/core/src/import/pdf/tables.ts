@@ -28,7 +28,11 @@ interface Part {
 /** The tables of a column, found by the ruled lines above, in and below them. `isFree` says which rows may be in one. */
 export function findTables(rows: readonly Row[], graphics: readonly PdfGraphic[], width: number, isFree: (row: Row) => boolean): Table[] {
   const shapes = graphics.filter((g) => g.kind !== "image").map((g) => g.box);
-  const beside = sideBySide(alignedRules(rulesOf(shapes, width), width)).flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width));
+  const rules = rulesOf(shapes, width);
+  const groups = alignedRules(rules, width);
+  const sets = sideBySide(groups);
+  const alone = groups.filter((group) => !sets.flat().includes(group) && hasTextBeside(group, rows.filter(isFree), rules)).map((group) => [group]);
+  const beside = [...sets, ...alone].flatMap((sides) => readSides(sides, rows.filter(isFree), shapes, width));
   const taken = new Set(beside.flatMap((table) => table.printed));
   return apart([...beside, ...stackedTables(rows, shapes, width, (row) => isFree(row) && !taken.has(row))]);
 }
@@ -41,6 +45,17 @@ function apart(tables: readonly Table[]): Table[] {
     if (isFree) for (const row of printed) taken.add(row);
     return isFree;
   });
+}
+
+/** The cells that begin after the end of a table's lines. */
+const cellsAfter = ({ x1 }: Rule, row: Row) => row.cells.filter(({ box }) => box.x0 > x1 + row.size);
+
+/** Whether text goes on beside a table, in the same rows and after the end of all lines. */
+function hasTextBeside(group: readonly Rule[], rows: readonly Row[], rules: readonly Rule[]): boolean {
+  const [top, bottom] = [group[0]!, group[group.length - 1]!];
+  const printed = rows.filter((row) => row.baseline > top.y0 && row.baseline < bottom.y1);
+  const isText = (row: Row) => cellsAfter(top, row).length === 1 && (cellsAfter(top, row)[0]!.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 2;
+  return printed.filter(isText).length * 2 > printed.length && !rules.some((rule) => rule.x1 > top.x1 + 3 && rule.y1 > top.y0 - 1 && rule.y0 < bottom.y1 + 1);
 }
 
 /** Groups of lines that stand next to each other, from the left, with no line across them. */
@@ -63,13 +78,13 @@ function sideBySide(groups: readonly Rule[][]): Rule[][][] {
   })));
 }
 
-/** The tables between lines that stand next to each other, as the ones at the left with the others beside them. */
+/** The tables between lines that stand next to each other, as the ones at the left with the others beside them, or one with text beside it. */
 function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: readonly Box[], width: number): Table[] {
   const [top, bottom] = [Math.min(...sides.map((s) => s[0]!.y0)), Math.max(...sides.map((s) => s[s.length - 1]!.y1))];
   const printed = rows.filter((row) => row.baseline > top && row.baseline < bottom);
   let rest: readonly Row[] = printed;
   const stacks = sides.map(([line], i) => {
-    const end = sides[i + 1] ? (line!.x1 + sides[i + 1]![0]!.x0) / 2 : Infinity;
+    const end = sides[i + 1] ? (line!.x1 + sides[i + 1]![0]!.x0) / 2 : Math.min(...rest.flatMap((row) => cellsAfter(line!, row)).map(({ box }) => box.x0));
     const parts = rest.map((row) => splitRow(row, end) ?? (row.x0 < end ? [row, undefined] : [undefined, row]));
     rest = parts.flatMap(([, right]) => right ?? []);
     const own = parts.flatMap(([left]) => left ?? []);
@@ -82,7 +97,7 @@ function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: reado
     const lines = [first, ...beside].flatMap((table) => table.printed.map((row) => row.baseline));
     const isAmong = (row: Row) => row.baseline >= Math.min(...lines) - 1 && row.baseline <= Math.max(...lines) + 1;
     const texts = stacks.map(({ own, tables }) => own.filter((row) => isAmong(row) && !tables.some((table) => table.printed.includes(row))));
-    return { ...first, beside, texts: texts.filter((text) => text.length > 0), printed: printed.filter(isAmong) };
+    return { ...first, beside, texts: [...texts, rest.filter(isAmong)].filter((text) => text.length > 0), printed: printed.filter(isAmong) };
   });
 }
 

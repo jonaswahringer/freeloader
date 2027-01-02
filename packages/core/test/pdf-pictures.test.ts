@@ -236,3 +236,9 @@ test("short lines of text below a drawing whose caption is above it are no label
   const choices = await read([{ lines: [prose(40), prose(52), text("Figure 1: The old bridge.", 100, 76), text("a) 12 m", PAGE.left, 212), text("b) 15 m", 150, 212), text("c) 20 m", 250, 212), prose(280), prose(292)], shapes: [box(100, 90, 300, 200)] }]);
   assert.match(choices.blocks.map(blockText).join(" "), /12 m\s+b\) 15 m\s+c\) 20 m/);
 });
+
+test("small print above a caption stays where the drawing is below it", async () => {
+  const lines = [prose(40), prose(52), text("The terms apply to all who live in the house.", PAGE.left, 78, { size: 7 }), text("Figure 1. A chart below.", 100, 135), text("a label", 155, 260, { size: 8 }), prose(340), prose(352)];
+  const { blocks } = await read([{ lines, shapes: [box(100, 150, 300, 270)] }]);
+  assert.match(blocks.map(blockText).join(" "), /The terms apply to all/);
+});

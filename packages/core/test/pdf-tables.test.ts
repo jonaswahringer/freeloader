@@ -552,3 +552,15 @@ test("tables: text below the shorter one of two tables that stand side by side s
   assert.deepEqual(blocks.filter((b) => b.kind === "table").map((b) => b.items.length), [6, 4]);
   assert.ok(blocks.some((b) => b.items[0]!.text === "Both were made in the same year by the same people."), JSON.stringify(blocks.map((b) => b.items[0]!.text)));
 });
+
+test("tables: text beside a narrow one is none of its cells", async () => {
+  const lines = [98, 115, 145].map((y) => rule(y, "stroke", 50, 175));
+  const cells = [...row(110, ["Name", 55], ["Value", 135], ["Notes about the whole house", 210]), ...row(125, ["alpha", 55], ["10", 135], ["are set to the right of it", 210]), ...row(140, ["beta", 55], ["20", 135], ["and go on for a third line", 210])];
+  assert.deepEqual(await tablesIn(cells, lines), [["Name|Value", "alpha|10", "beta|20"]]);
+  assert.match((await read(cells, lines)).filter((b) => b.kind === "paragraph").map((b) => b.items[0]!.text).join(" "), /Notes about the whole house are set to the right of it and go on/);
+});
+
+test("tables: one without lines can stand as close to its caption as its rows do to each other", async () => {
+  const cells = [["Name", "Count", "Class"], ["Alpha", "10", "Low"], ["Bravo", "20", "Mid"], ["Gamma", "30", "High"]].flatMap(([a, b, c], i) => row(89 + i * 13, [a!, 65], [b!, 160], [c!, 250]));
+  assert.equal((await tablesIn([line("Table 1. Results by name.", 76, { x: 65, size: 8 }), ...cells], [])).length, 1);
+});

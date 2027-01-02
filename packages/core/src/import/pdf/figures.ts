@@ -161,6 +161,14 @@ function readsAsText(rows: readonly Row[]): boolean {
   return ofWords * 2 >= rows.length && rows.every((r, i) => i === 0 || r.baseline - rows[i - 1]!.baseline < r.size * 3);
 }
 
+/** Whether something is drawn right below a caption, from its first to its last row, and nothing right above it. */
+function isAboveDrawing(first: Row, last: Row, graphics: readonly PdfGraphic[], bodySize: number): boolean {
+  const isNear = (gap: number) => gap > -bodySize && gap < bodySize * 4;
+  // A chart can be drawn in many small pieces.
+  const isAbove = ({ box }: PdfGraphic) => box.y0 < first.top && box.y1 > first.top - bodySize * 4;
+  return graphics.some(({ box }) => box.y1 - box.y0 > bodySize * 1.5 && isNear(box.y0 - last.bottom)) && !graphics.some(isAbove);
+}
+
 /** Words drawn inside a figure: the small rows directly above its caption, or above what is drawn there. */
 export function markFigureText({ rows, graphics }: Column, zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
   const tables = tablesAbovePictures(graphics, bodySize);
@@ -169,6 +177,7 @@ export function markFigureText({ rows, graphics }: Column, zones: readonly Zone[
     const zone = zones[i]!;
     const before = zones[i - 1];
     if (zone.type !== "caption" || zone.of !== "figure" || before === undefined || before.type === "caption") return;
+    if (before.type !== "figure" && isAboveDrawing(rows[i]!, rows[zones.lastIndexOf(zone)]!, graphics, bodySize)) return;
     let at = i - 1;
     while (zones[at]?.type === "figure") at--;
     while (at >= 0 && zones[at]?.type === "text" && rows[at]!.size < bodySize * 0.8 && !isInTable(rows[at]!)) claim(at--, { type: "figure" });

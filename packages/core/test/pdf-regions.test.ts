@@ -106,3 +106,11 @@ test("regions: a table with long cells that go over the gutter goes across, also
   const table = [0, 1, 2].flatMap((i) => [line("Name", 104 + i * 12, { x: 40 }), line("what this name says about all of them", 104 + i * 12, { x: 205 })]);
   assert.deepEqual(read([...table, ...columns(180, 10)], [rule(90), rule(135)]), ["full 6", "left 10", "right 10"]);
 });
+
+test("regions: a table of two columns of text goes across, where each line has one beside it below a header between lines", () => {
+  const cells = (y: number, left: string, right: string) => [line(left, y, { x: 30 }), line(right, y, { x: 265 })];
+  const table = [...cells(100, "What is done at the office", "What is done from a distance"), ...cells(120, "All of them have to sign the log", "Send the form to the office first"), ...cells(135, "Keep a copy in the building", "Copies can be kept anywhere else")];
+  const rules = [85, 105, 142].map((y): PdfGraphic => ({ kind: "stroke", box: { x0: 30, x1: 470, y0: y, y1: y + 0.5 } }));
+  assert.deepEqual(read([...table, ...columns(180, 10)], rules), ["full 6", "left 10", "right 10"]);
+  assert.deepEqual(read(columns(100, 20), [90, 105, 340].map((y): PdfGraphic => ({ kind: "stroke", box: { x0: 30, x1: 470, y0: y, y1: y + 0.5 } }))), ["left 20", "right 20"]);
+});

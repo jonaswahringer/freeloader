@@ -107,3 +107,22 @@ test("programs: counted code in words is one, in capitals as well", async () => 
   const steps = ["Pick the first node of the whole graph", "Mark all of the nodes that are near it", "Stop when there are no more nodes left"];
   assert.equal(code(await read(counted(steps), [])).length, 1);
 });
+
+test("counted rows below the names of their columns are those of a table, also where their text reads like prose", async () => {
+  const lines = [rule(88), rule(105), rule(220)];
+  const names = [line("No", 100, { size: 6 }), line("What", 100, { x: 70 })];
+  const isWhole = (blocks: Awaited<ReturnType<typeof read>>) => [1, 4, 8].every((n) => blocks.some((b) => b.kind !== "code" && b.items.some((i) => new RegExp(`\\b${n}\\b`).test(i.text))));
+  const short = ["a piano", "a guitar", "a double bass", "a horn", "a trombone", "a flute", "a steel drum", "a saxophone"];
+  for (const cells of [short, RIVER.map((text) => text.slice(0, 50))]) {
+    const rows = cells.flatMap((text, i) => [line(`${i + 1}`, 118 + i * 12, { size: 6 }), line(text, 118 + i * 12, { x: 70 })]);
+    const blocks = await read([...names, ...rows], lines);
+    assert.deepEqual(code(blocks), []);
+    assert.ok(isWhole(blocks));
+  }
+});
+
+test("programs: comments below each other do not make one a table", async () => {
+  const steps = ["Begin with the first node", "Load all the children", "Take the next node", "Return the last one"];
+  const lines = steps.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: 40 }), line(text, 100 + i * 12), line("▷ A comment", 100 + i * 12, { x: 250 })]);
+  assert.deepEqual(code(await read(lines, [])).map((b) => b.items.length), [4]);
+});

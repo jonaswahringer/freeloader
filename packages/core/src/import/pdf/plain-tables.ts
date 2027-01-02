@@ -16,8 +16,10 @@ export interface Neighbours {
 export function findPlainTables(rows: readonly Row[], { isFree, endsCaption, opensCaption }: Neighbours): Table[] {
   return runsOf(rows, isFree).flatMap((run) => {
     const [above, below] = [rows[rows.indexOf(run[0]!) - 1], rows[rows.indexOf(run[run.length - 1]!) + 1]];
-    const isCaptioned = (above && endsCaption(above) && isNear(above, run[0]!)) || (below && opensCaption(below) && isNear(run[run.length - 1]!, below));
-    return isCaptioned && isWhole(run, above, below) ? readRows(run) ?? [] : [];
+    const isBelowCaption = above !== undefined && endsCaption(above) && isNear(above, run[0]!);
+    const isAboveCaption = below !== undefined && opensCaption(below) && isNear(run[run.length - 1]!, below);
+    // A caption can stand as close as the next row.
+    return (isBelowCaption || isAboveCaption) && isWhole(run, isBelowCaption ? undefined : above, isAboveCaption ? undefined : below) ? readRows(run) ?? [] : [];
   });
 }
 
