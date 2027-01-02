@@ -299,12 +299,14 @@ function lookOf(row: Row, { left, right }: Column): Look {
     const letters = (list: typeof pieces) => list.reduce((n, p) => n + p.text.trim().length, 0);
     return letters(pieces.filter(test)) > letters(pieces) * 0.7;
   };
+  // A name within a bold title can be in type of its own.
+  const isFramed = pieces.length > 2 && pieces[0]!.strong && pieces[pieces.length - 1]!.strong;
   const inSmall = row.cells.flatMap((cell) => cell.runs).filter((run) => run.smallCapitals).reduce((n, run) => n + run.text.trim().length, 0);
   // Greek letters are signs, which stay as they are.
   const capitals = isCapitals(pieces.map((p) => p.text).join(" ").replace(/(?<!\S)\p{Script=Greek}(?=[-\s])/gu, "")) || inSmall > row.text.trim().length * 0.6;
   return {
     // Small capitals are capitals of two sizes, and at times only the number has the larger one.
-    size: capitals ? Math.max(...row.cells.flatMap((c) => c.pieces).filter((p) => /[\p{L}\p{N}]/u.test(p.text)).map((p) => p.size)) : row.size, bold: share((p) => p.strong), italic: share((p) => p.emphasis),
+    size: capitals ? Math.max(...row.cells.flatMap((c) => c.pieces).filter((p) => /[\p{L}\p{N}]/u.test(p.text)).map((p) => p.size)) : row.size, bold: isFramed || share((p) => p.strong), italic: share((p) => p.emphasis),
     capitals,
     centred: isCentred(row, left, right),
   };

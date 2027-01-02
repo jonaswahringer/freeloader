@@ -37,6 +37,13 @@ test("headings: below titles in capitals, the same type in small letters is a ti
   assert.ok(!(await small(13)).includes("  Samples of water"));
 });
 
+test("headings: a name within a bold title can be in type of its own", async () => {
+  const runs = [bold("2. Our ", 130), line("Click and Move", 130, { x: 85, size: 9 }), bold(" case", 130)].flatMap((l) => l.runs);
+  const title: PdfLine = { ...line("2. Our Click and Move case", 130), runs };
+  const found = await titles(paper(names, []).map((l) => (l.box.y1 === title.box.y1 ? title : l)));
+  assert.deepEqual(found.map((t) => t.trim()), ["1. Introduction", "2. Our Click and Move case", "3. Results"]);
+});
+
 test("headings: a usual title in the middle of an empty stretch needs no type of its own", async () => {
   const middle = (y: number) => line("Acknowledgement", y, { x: 162.5 });
   const end = (y: number) => [full("We thank all", y), full("of them", y + 12)];

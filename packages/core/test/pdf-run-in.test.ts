@@ -82,5 +82,7 @@ test("run-in titles: a point whose further lines hang below its text is none", a
 test("run-in titles: words in bold that open paragraphs can hold digits, and labels are none", async () => {
   const open = (...titles: string[]) => outline(...titles.flatMap((title, i) => [runIn(title, "We use the following", 130 + i * 40), line("and go on.", 142 + i * 40)]));
   assert.equal((await open("Model-20 Details", "Model-50 Details", "Training")).length, 6);
+  assert.equal((await open("Direct Method (DM)", "Inverse Weights (IW)", "Both (DR)")).length, 6);
   assert.equal((await open("Step", "Case", "Equation")).length, 3);
+  assert.equal((await open("Program 2", "Program 4", "Algorithm 1")).length, 3);
 });
