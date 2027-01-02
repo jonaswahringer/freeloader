@@ -8,7 +8,17 @@ const FARTHEST = 0.2;
 export function findFurniture(pages: readonly PdfPage[]): Set<PdfLine> {
   if (pages.length < 3) return new Set();
   const bodySize = mostCommon(pages.flatMap((p) => p.lines).flatMap((l) => l.runs), (r) => r.size, (r) => r.text.trim().length) ?? 10;
-  return new Set([...repeatedLines(pages, bodySize), ...numberedLines(pages, bodySize)]);
+  const numbered = numberedLines(pages, bodySize);
+  const found = new Set([...repeatedLines(pages, bodySize), ...numbered]);
+  const inside = new Set(pages.flatMap((page) => linesInside(page, found)));
+  return new Set([...found].filter((line) => !inside.has(line) || numbered.includes(line)));
+}
+
+/** The lines between the middle of a page and the first one on either side that is text: below it is no running head. */
+function linesInside({ lines, height }: PdfPage, furniture: ReadonlySet<PdfLine>): PdfLine[] {
+  const text = lines.filter((l) => !furniture.has(l)).map(baselineOf);
+  const [first, last] = [Math.min(...text), Math.max(...text)];
+  return lines.filter((l) => (baselineOf(l) < height / 2 ? baselineOf(l) > first + 2 : baselineOf(l) < last - 2));
 }
 
 const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").replace(/\s+/g, " ").trim();
@@ -95,7 +105,11 @@ function numberedLines(pages: readonly PdfPage[], bodySize: number): PdfLine[] {
     const heads = all.filter((n) => numbers.some((o) => Math.abs(baselineOf(o.line) - baselineOf(n.line)) < 2));
     for (const n of [...numbers.filter((o) => o.beside === ""), ...heads]) if (!pageNumbers.has(n.page)) pageNumbers.set(n.page, n);
   }
-  return [...pageNumbers.values()].flatMap(({ page, line }) => page.lines.filter((l) => onOneLine(l, line)));
+  const counted = [...pageNumbers.values()];
+  // A figure can reach below the number of its page. Then it stands where the others do.
+  const isNumberOf = (p: number, line: PdfLine) => counted.some((n) => n.series === `arabic ${p - Number(textOf(line))}` && Math.abs(baselineOf(n.line) - baselineOf(line)) < 2);
+  const passed = pages.flatMap((page, p) => (pageNumbers.has(page) ? [] : page.lines.filter((line) => isNumberOf(p, line))));
+  return [...counted.flatMap(({ page, line }) => page.lines.filter((l) => onOneLine(l, line))), ...passed];
 }
 
 /** By itself, at the end of the line, or beside words that come again. A footnote or a heading is none of these. */

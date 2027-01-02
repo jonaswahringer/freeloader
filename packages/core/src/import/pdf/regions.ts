@@ -181,9 +181,9 @@ function markedSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[],
   const over = (from: number, to: number) => boxes.filter((b) => b.y1 - b.y0 < 2 && isNear(b.x0, from) && isNear(b.x1, to));
   const uprights = boxes.filter((b) => b.x1 - b.x0 < 2 && b.y1 - b.y0 > 3);
   const uprightsAt = (x: number, rule: Box) => uprights.filter((b) => isNear((b.x0 + b.x1) / 2, x) && b.y0 < rule.y1 + 2 && b.y1 > rule.y0 - 2);
-  // A frame around a table or a program has an upright line at both ends.
+  // A frame around a table or a program has an upright line at both ends, or one that goes on past the rule.
   const turnsOnce = (rule: Box, free: number, end: number, edge: "y0" | "y1") =>
-    uprightsAt(free, rule).length === 0 && uprightsAt(end, rule).some((b) => b.y1 - b.y0 < 12 && isNear(b[edge], rule[edge]));
+    uprightsAt(free, rule).length === 0 && uprightsAt(end, rule).length > 0 && uprightsAt(end, rule).every((b) => b.y1 - b.y0 < 12 && isNear(b[edge], rule[edge]));
   const opening = over(left, x0).filter((rule) => turnsOnce(rule, rule.x0, rule.x1, "y1")).map((rule) => rule.y1);
   const closing = over(x1, right).filter((rule) => turnsOnce(rule, rule.x1, rule.x0, "y0")).map((rule) => rule.y0);
   const ends = [...lines.map((l) => l.box.y0), ...lines.map((l) => l.box.y1)];

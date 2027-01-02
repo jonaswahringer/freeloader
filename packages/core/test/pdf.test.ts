@@ -162,6 +162,19 @@ test("a running head that is on one page only goes when it stands where the othe
   assert.ok(!/ON (?:RIVERS|LAKES|SEAS)/.test(blocksOf(await read(pages)).map(blockText).join("\n")));
 });
 
+test("rows of tables at the same height of several pages stay where a line of the text is above them", async () => {
+  const cell = (text: string, y: number, x: number) => line(text, y, { x });
+  const row = (y: number, ...cells: string[]) => cells.map((text, i) => cell(text, y, 60 + i * 80));
+  const pages = pagesWith(6, (n) => ({ top: n % 2 ? [] : [line(`The ${["old", "large", "last"][n / 2 - 1]} ones`, 38), ...row(50, "Model-5", `${n}.25`, "7.12"), ...row(62, "Model-1", "9.5", "3.1")] }));
+  const texts = blocksOf(await read(pages)).map(blockText).join("\n");
+  assert.equal(texts.match(/Model-5/g)?.length, 3, texts);
+});
+
+test("the number of a page goes where a figure reaches below it", async () => {
+  const pages = pagesWith(6, (n) => ({ bottom: [line(String(n), 560, { x: 200 }), ...(n === 4 ? [line("Figure 1: It is large.", 575, { size: 8 })] : [])] }));
+  assert.ok(!blocksOf(await read(pages)).some((b) => /\b4\b/.test(blockText(b))));
+});
+
 test("a label and a title in the same size are one chapter", async () => {
   const chapter = (n: number, title: string) => page([line(`Chapter ${n}`, 80, { size: 16, bold: true }), line(title, 130, { size: 16, bold: true }), line(full("Some text "), 200), line("ends.", 214)]);
   const book = await read([chapter(1, "Introduction"), chapter(2, "Models")]);

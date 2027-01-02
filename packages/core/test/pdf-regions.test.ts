@@ -82,6 +82,9 @@ test("regions: formulas between two marked lines go across, and a frame that fil
   // They go on to the next page, and come from the page before.
   assert.deepEqual(read([...columns(100, 10), ...formula], before), ["left 10", "right 10", "full 2"]);
   assert.deepEqual(read([...formula, ...columns(290, 5)], after), ["full 2", "left 5", "right 5"]);
+  // The side of a table beside it goes on past the line.
+  const beside = [stroke(265, 259, 265.5, 270), stroke(265, 270, 265.5, 281)];
+  assert.deepEqual(read([...formula, ...columns(290, 5)], [after[0]!, ...beside]), ["left 6", "right 6"]);
   const sides = [stroke(30, 216, 30.5, 222.5), stroke(469.5, 270, 470, 276)];
   assert.deepEqual(read(lines, [...before, ...after, ...sides]), ["left 16", "right 16"]);
 });
