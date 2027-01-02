@@ -63,3 +63,13 @@ test("run-in titles: a title that ends in its own type after a colon and a formu
   const found = await outline({ box: { ...title.box, x1: title.box.x1 + 50 }, runs: formula(title.box.x1) }, line("We take all of them at the same time,", 155), line("one of them after the other in a row,", 167), line("until the end.", 179), line("1.2 Outline", 210, { bold: true }), line("The rest is short.", 235));
   assert.match(found[1]!, /^1\.1 Proof of the bound: d = 1 case: We take all of them/);
 });
+
+test("run-in titles: one that fills its line, or whose text ends with a letter in its type, is a title too", async () => {
+  const italic = (text: string, y: number) => line(text, y, { italic: true });
+  const first = italic("1) Of the stars:", 130);
+  const text = line(" We have set up a few of them as", 130, { x: first.box.x1 });
+  const letter = line(" n", 130, { x: text.box.x1, italic: true });
+  const mixed: PdfLine = { box: { ...first.box, x1: letter.box.x1 }, runs: [...first.runs, ...text.runs, ...letter.runs] };
+  const found = await sections(["I.", "II.", "III."], [mixed, line("and they are all we need here.".padEnd(60, "x"), 142), line("The last one is not there.", 154), italic("2) Of the moons:", 166), line("They are as many as the stars.".padEnd(60, "x"), 178), line("None is missing.", 190)]);
+  assert.deepEqual(found.map((s) => s.split(":")[0]!), ["I. Introduction", "1) Of the stars", "2) Of the moons", "II. Methods", "III. Results"]);
+});

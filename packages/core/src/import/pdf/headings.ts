@@ -174,13 +174,25 @@ function readsAsTitle(candidate: Candidate, number: SectionNumber, metrics: Metr
 }
 
 /** A title stands apart from the text above it, and one in the style of the text also from the text below. */
-function isApart({ above, below, look, row, rows, index, zoned, runIn }: Candidate, number: SectionNumber, metrics: Metrics): boolean {
+function isApart(candidate: Candidate, number: SectionNumber, metrics: Metrics): boolean {
+  const { above, below, look, row, rows, index, zoned, runIn } = candidate;
   const before = zoned.column.rows[index - 1];
-  if (isDistinct(look, metrics)) return before === undefined || above! > 1.15 || isBelowNumber(before, row) || (runIn !== undefined && !hangs(runIn.printed, zoned.column));
+  const last = rows[rows.length - 1]!;
+  // "1) Of the stars:" stands right below the text, and its own follows in the same line or the next one.
+  const opensText = runIn !== undefined || (number.isPunctuated && last.text.trim().endsWith(":"));
+  const isMiddle = before !== undefined && look.capitals && look.centred && !lookOf(before, zoned.column).centred;
+  if (isDistinct(look, metrics)) return before === undefined || above! > 1.15 || isMiddle || isBelowNumber(before, row) || (opensText && !hangs(runIn?.printed ?? last, zoned.column));
+  if (isOnlyNumberBold(row, number)) return false;
   // "2.1" can't open a line of text that ends early, unless it is a title.
-  const endsEarly = zoned.column.right - rows[rows.length - 1]!.x1 > metrics.bodySize * 4;
+  const endsEarly = zoned.column.right - last.x1 > metrics.bodySize * 4;
   if (number.parts.length > 1 && number.isPunctuated && endsEarly && (above === undefined || above > 1.2)) return true;
   return (above === undefined || above > 1.2) && below !== undefined && below > 1.12;
+}
+
+/** As that of an entry in a list can be. */
+function isOnlyNumberBold(row: Row, number: SectionNumber): boolean {
+  const [first, ...rest] = row.cells.flatMap((cell) => cell.pieces).filter((p) => p.text.trim());
+  return first!.strong && first!.text.trim().length <= number.length && !rest.some((p) => p.strong);
 }
 
 /** The further lines of a point in a list are set in below its text. Those of a paragraph start at the edge. */

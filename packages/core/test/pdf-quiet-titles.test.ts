@@ -59,3 +59,8 @@ test("quiet titles: one in italics is a title where the numbered ones of a level
   ];
   assert.deepEqual(await outline(...pages), ["1 1. STARS", "2 1.1. The large ones", "2 1.2. The small ones", "1 2. MOONS", "2 What we can see of them", "1 3. PLANETS"]);
 });
+
+test("quiet titles: those in bold can stand right above their text", async () => {
+  const pages = ["The data set", "The names of them", "How they are counted"].map((title) => [...text(60), line(title, 110, { bold: true }), ...text(122)]);
+  assert.deepEqual(await outline(...pages), ["1 The data set", "1 The names of them", "1 How they are counted"]);
+});

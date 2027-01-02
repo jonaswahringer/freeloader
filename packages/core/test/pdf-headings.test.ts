@@ -143,3 +143,20 @@ test("headings: a title in small capitals stays one where only its number is lar
   ]);
   assert.deepEqual(found.filter((t) => /^[IV]+\./.test(t)), ["I. FIRST ONE", "II. SECOND ONE", "III. RESULTS", "IV. OF τ-DECAYS"]);
 });
+
+test("headings: an entry with only its number in bold is no title", async () => {
+  const entry = (number: string, text: string, y: number): PdfLine => {
+    const [start, rest] = [bold(number, y), line(text, y, { x: PAGE.left + number.length * 5 })];
+    return { box: { ...start.box, x1: rest.box.x1 }, runs: [...start.runs, ...rest.runs] };
+  };
+  const entries = ["1.", "2.", "3.", "4."].map((number, i) => entry(number, ` Stone, A. The order of the stars ${number}`, 200 + i * 28));
+  const text = Array.from({ length: 8 }, (_, i) => full("Some text", 60 + i * 12));
+  assert.deepEqual(await titles([...text, line("References", 176, { bold: true, size: 12 }), ...entries]), ["book", "References"]);
+});
+
+test("headings: a title in capitals in the middle needs no white between it and smaller print", async () => {
+  const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
+  const words = (title: string, y: number) => line(title, y, { size: 8, x: 200 - title.length * 2 });
+  const found = await titles([line("Words: stars, moons", 60, { size: 9 }), words("I. INTRODUCTION", 72), ...text(88), words("II. METHODS", 130), ...text(146), words("III. RESULTS", 190), ...text(206)]);
+  assert.deepEqual(found.filter((t) => /^I+\./.test(t)), ["I. INTRODUCTION", "II. METHODS", "III. RESULTS"]);
+});

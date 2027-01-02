@@ -35,9 +35,9 @@ function splitAfterTitle(row: Row, from: number): [title: Row, rest: Row] | unde
     return /[.:]/.test(text) && words.filter((l) => isStyled(l.run)).length > words.length * 0.7 ? [i] : [];
   });
   const opensText = (i: number) => { const next = letters.slice(i + 1).find((l) => isLetter(l.text)); return next !== undefined && !isStyled(next.run); };
-  // A title can end with a formula after a colon.
+  // A title can end with a formula after a colon, and so can a line of text that holds other words.
   const last = letters.filter((l) => isLetter(l.text)).at(-1);
-  if (last && isStyled(last.run)) return undefined;
+  if (last && isStyled(last.run) && !letters.some(({ run }) => !isStyled(run) && /\p{L}{3}/u.test(run.text))) return undefined;
   const upright = letters.findIndex(({ text, run }) => isLetter(text) && !isStyled(run));
   const stop = stops.find(opensText) ?? stops.filter((i) => i < upright).at(-1) ?? -1;
   return stop > 2 ? splitRow(row, letters[stop + 1]!.x) : undefined;
