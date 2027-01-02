@@ -72,7 +72,7 @@ export function readGrid(bands: readonly (readonly Row[])[], dividers: readonly 
     const pieces = piecesOf(band, parted.inBody);
     return pieces.flatMap((lines) => {
       const isBetweenRules = pieces.length > 1 ? isFull(lines, widths) : isRuled;
-      return isBetweenRules && !(i === 0 && isSpanned) && isOneRow(lines) ? [{ lines }] : joinWrapped(lines, widths, parted, i === 0);
+      return isBetweenRules && !(i === 0 && isSpanned) && isOneRow(lines, widths) ? [{ lines }] : joinWrapped(lines, widths, parted, i === 0);
     });
   });
   return {
@@ -318,13 +318,25 @@ function piecesOf(band: readonly Filling[], isParted: IsParted): Filling[][] {
 }
 
 /** In a row of wrapped cells most columns have fewer lines than the longest, in several rows they have about the same. */
-function isOneRow(band: readonly { filled: Filled }[]): boolean {
+function isOneRow(band: readonly Filling[], widths: readonly number[]): boolean {
   const cells = band[0]!.filled.map((_, column) => band.flatMap((l) => (l.filled[column] ? [textIn(l.filled[column])] : [])));
   const counts = cells.map((c) => c.length);
   if (cells.some((c) => c.some((text, i) => i > 0 && isHyphenated(c[i - 1]!, text)))) return true;
+  if (band.some((line, i) => i > 0 && startsAnew(line, band.slice(0, i), widths))) return false;
   // A number is short enough for one line, unless nearly all others have only that one.
   if (counts.filter((n) => n > 1).length * 4 > counts.length && cells.some((c) => c.length > 1 && c.filter(hasLetters).length * 4 < c.length)) return false;
   return counts.filter((n) => n === Math.max(...counts)).length * 2 <= counts.length;
+}
+
+/** Has something in each column, after a line that its words would have fit into, or after a label that has ended. */
+function startsAnew({ filled }: Filling, before: readonly Filling[], widths: readonly number[]): boolean {
+  const above = before[before.length - 1]!;
+  if (filled.some((words) => !words)) return false;
+  if (!above.filled[0]) return before.some((line) => line.filled[0]);
+  return above.filled.every((words) => words) && widths.some((width, column) => {
+    const [words, last] = [filled[column]!, above.filled[column]!];
+    return last.length > 2 && Math.abs(last[0]!.x0 - words[0]!.x0) < 1 && hasRoom(last, words[0]!, above.line.row.size * 0.25, width);
+  });
 }
 
 /** Those of "1.5E-07" and "5% to 7%" are parts of numbers. */

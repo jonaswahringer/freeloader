@@ -513,3 +513,14 @@ test("tables: a caption in small capitals goes on in a line with few large ones"
   assert.equal(blocks.find((b) => b.kind === "caption")?.items[0]!.text, "RESULTS FOR THE SEQUENCES OF A CYCLIC CODE IN THE INTERVAL [0, 12].");
   assert.equal(blocks.filter((b) => b.kind === "table").length, 1);
 });
+
+test("tables: two rows between the same lines stay two where the words of the second had room in the first, or a label has ended", async () => {
+  const wide = "the words of a line that is as wide as its column";
+  const lines = [
+    ...row(100, ["Kind", 60], ["Sentence", 120]),
+    ...row(120, ["Input", 60], ["a short one", 120]), ...row(132, ["Output", 60], [wide, 120]),
+    ...row(150, ["Input", 60], [wide, 120]), ...row(162, ["of this table", 120]), ...row(174, ["Output", 60], ["a short one", 120]),
+  ];
+  const [table] = await tablesIn(lines, [rule(88, "stroke", 55, 370), rule(105, "stroke", 55, 370), rule(137, "stroke", 55, 370), rule(180, "stroke", 55, 370)]);
+  assert.deepEqual(table, ["Kind|Sentence", "Input|a short one", `Output|${wide}`, `Input|${wide} of this table`, "Output|a short one"]);
+});
