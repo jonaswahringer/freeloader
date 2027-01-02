@@ -33,14 +33,18 @@ test("regions: pages of a document in one column are not cut", () => {
   assert.equal(findGutter([{ width, lines: Array.from({ length: 30 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) }], 10), undefined);
 });
 
-test("regions: pages in two columns before an appendix in one column are cut, and a single page that looks so is not", () => {
-  const two = { width, lines: columns(50, 30) };
-  const one = { width, lines: Array.from({ length: 40 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) };
+test("regions: pages in two columns before an appendix in one column are cut, and so is a single page, unless it is a wide table", () => {
+  const two = { width, lines: columns(50, 30), graphics: [] as PdfGraphic[] };
+  const one = { width, graphics: [], lines: Array.from({ length: 40 }, (_, i) => line(TEXT + TEXT, 50 + i * 12, { x: 40 })) };
   const cut = (...pages: (typeof two)[]) => findGutters(pages, 10).map((gutter) => (gutter ? 2 : 1));
   assert.deepEqual(cut(two, two, two, one, one, one, one), [2, 2, 2, 1, 1, 1, 1]);
-  assert.deepEqual(cut(one, two, one, one), [1, 1, 1, 1]);
+  assert.deepEqual(cut(one, two, one, one), [1, 2, 1, 1]);
+  const rule: PdfGraphic = { kind: "stroke", box: { x0: 30, x1: 465, y0: 100, y1: 100.5 } };
+  assert.deepEqual(cut(one, { ...two, graphics: [rule] }, one, one), [1, 1, 1, 1]);
+  // References can begin at the foot of the page before.
+  assert.deepEqual(cut(one, { ...one, lines: [...one.lines.slice(0, 30), ...columns(450, 5)] }, two, one), [1, 2, 2, 1]);
   assert.deepEqual(cut(two, two, two, two, two, two, one), [2, 2, 2, 2, 2, 2, 1]);
-  const small = { width, lines: columns(50, 30).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) })) };
+  const small = { width, graphics: [], lines: columns(50, 30).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, size: 9 })) })) };
   assert.deepEqual(cut(two, two, two, small, one, one, one, one), [2, 2, 2, 2, 1, 1, 1, 1]);
 });
 

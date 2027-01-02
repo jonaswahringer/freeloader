@@ -29,13 +29,19 @@ interface Span { y0: number; y1: number }
 const textOf = (line: PdfLine) => line.runs.map((r) => r.text).join("").trim();
 const lengthOf = (line: PdfLine) => line.runs.reduce((n, r) => n + r.text.trim().length, 0);
 
-interface Printed { width: number; lines: readonly PdfLine[] }
+interface Printed { width: number; lines: readonly PdfLine[]; graphics: readonly PdfGraphic[] }
 
 /** A single page can have two columns by chance, such as in a wide table. */
 const FEWEST_PAGES = 3;
 
-/** The gutter of each page. Most of a document has two columns, or a part of it does, such as all before the appendix. */
+/** The gutter of each page. Most of a document has two columns, or a part of it does, such as all before the appendix, or only its references. */
 export function findGutters(pages: readonly Printed[], bodySize: number): (Gutter | undefined)[] {
+  const gutters = guttersOfParts(pages, bodySize).map((gutter, i) => gutter ?? findOwnGutter(pages[i]!));
+  // They can begin at the foot of the page before, and end at the head of the one after.
+  return gutters.map((gutter, i) => gutter ?? [gutters[i - 1], gutters[i + 1]].find((other) => other && standsBeside(pages[i]!, other)));
+}
+
+function guttersOfParts(pages: readonly Printed[], bodySize: number): (Gutter | undefined)[] {
   const gutter = findGutter(pages, bodySize);
   if (gutter) return pages.map((page) => (isAcross(page, gutter) ? undefined : gutter));
   const gutters: (Gutter | undefined)[] = pages.map(() => undefined);
@@ -57,9 +63,9 @@ export function findGutters(pages: readonly Printed[], bodySize: number): (Gutte
 
 /** Whether the text of a page stands on both sides of a gutter, in whatever size. */
 function standsBeside({ lines }: Printed, { left, right, x0, x1 }: Gutter): boolean {
-  const text = lines.filter((line) => lengthOf(line) >= 15);
+  const text = lines.filter((line) => lengthOf(line) >= 15 && (line.box.x1 < x1 || line.box.x0 > x0));
   const fills = (from: number, to: number) => text.filter(({ box }) => box.x0 > from - 2 && box.x1 < to + 2 && box.x1 - box.x0 > (to - from) * 0.8).length;
-  return Math.min(fills(left, x0), fills(x1, right)) > text.length * 0.2;
+  return Math.min(fills(left, x0), fills(x1, right)) > Math.max(3, text.length * 0.2);
 }
 
 /** Whether much of the text on a page goes across both columns, and no lines fill the right one. */
@@ -71,7 +77,7 @@ function isAcross({ lines }: Printed, { x0, x1, right, bodySize }: Gutter): bool
 }
 
 /** Finds where two columns of text stand on the pages, if most of the text does. */
-export function findGutter(pages: readonly Printed[], bodySize: number): Gutter | undefined {
+export function findGutter(pages: readonly Omit<Printed, "graphics">[], bodySize: number): Gutter | undefined {
   const ofText = pages.flatMap(({ width, lines }) => lines.filter((l) => lengthOf(l) >= 15 && Math.abs(l.runs[0]!.size - bodySize) <= 0.3).map((line) => ({ line, width })));
   const left = ofText.filter(({ line, width }) => line.box.x1 < width * 0.51);
   const right = ofText.filter(({ line, width }) => line.box.x0 > width * 0.49);
@@ -79,6 +85,27 @@ export function findGutter(pages: readonly Printed[], bodySize: number): Gutter 
   if (count(left) + count(right) <= count(ofText) * 0.6 || Math.min(count(left), count(right)) <= count(ofText) * 0.15) return undefined;
   const edge = (list: typeof ofText, x: (box: Box) => number) => mostCommon(list, ({ line }) => Math.round(x(line.box)))!;
   return { left: edge(left, (b) => b.x0), right: edge(right, (b) => b.x1), x0: edge(left, (b) => b.x1), x1: edge(right, (b) => b.x0), bodySize };
+}
+
+/** How many lines fill each column of a page that is the only one with two. */
+const FEWEST_LINES = 8;
+
+/** The gutter of a page on which two columns of justified lines stand next to each other, in whatever size. Those of a table have lines drawn across both. */
+function findOwnGutter({ width, lines, graphics }: Printed): Gutter | undefined {
+  const long = lines.filter((line) => lengthOf(line) >= 15 && line.box.x1 - line.box.x0 > width * 0.25);
+  const [left, right] = [long.filter(({ box }) => box.x1 < width * 0.51), long.filter(({ box }) => box.x0 > width * 0.49)];
+  const edge = (list: readonly PdfLine[], x: (box: Box) => number) => mostCommon(list, ({ box }) => Math.round(x(box)));
+  const endingAt = (list: readonly PdfLine[], end: number | undefined) => list.filter(({ box }) => end !== undefined && Math.abs(box.x1 - end) < 1);
+  const sides = [left, right].map((list) => endingAt(list, edge(list, (box) => box.x1)));
+  if (sides.some((side) => side.length < FEWEST_LINES)) return undefined;
+  const full = sides.flat();
+  const [x0, x1] = [Math.max(...sides[0]!.map(({ box }) => box.x1)), Math.min(...sides[1]!.map(({ box }) => box.x0))];
+  const [top, bottom] = [Math.min(...full.map(({ box }) => box.y0)), Math.max(...full.map(({ box }) => box.y1))];
+  if (graphics.some(({ box }) => box.y1 - box.y0 < 4 && box.x0 < x0 && box.x1 > x1 && box.y0 > top && box.y1 < bottom)) return undefined;
+  return {
+    left: Math.min(...sides[0]!.map(({ box }) => box.x0)), right: Math.max(...sides[1]!.map(({ box }) => box.x1)), x0, x1,
+    bodySize: mostCommon(full, (line) => line.runs[0]!.size)!,
+  };
 }
 
 /**

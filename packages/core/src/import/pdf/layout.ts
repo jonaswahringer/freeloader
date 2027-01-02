@@ -70,7 +70,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
   const content = restoreLetters(pages.map((page) => drawnUnderscores(page.lines.filter((line) => !furniture.has(line)).map(joinOverprints), page.graphics)));
   const runs = content.flat().flatMap((l) => l.runs);
   const bodySize = mostCommonNear(runs, (r) => r.size, 0.25, (r) => r.text.trim().length) ?? 10;
-  const gutters = findGutters(pages.map(({ width }, p) => ({ width, lines: content[p]! })), bodySize);
+  const gutters = findGutters(pages.map(({ width, graphics }, p) => ({ width, lines: content[p]!, graphics })), bodySize);
 
   const columns: Column[] = [];
   pages.forEach((page, p) => {
