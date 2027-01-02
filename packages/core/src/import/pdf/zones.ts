@@ -145,10 +145,10 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
   });
 }
 
-function markCaptions({ rows, graphics, left, right }: Column, zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+function markCaptions({ rows, graphics, left, right }: Column, zones: readonly Zone[], { bodySize, leading }: Metrics, claim: Claim): void {
   // A table begins with a line, and can be as small as its caption.
   const rules = graphics.map((g) => g.box).filter((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > (right - left) * 0.3);
-  const goesOn = (a: Row, b: Row) => continuesCaption(a, b) && !rules.some((rule) => rule.y0 > a.baseline && rule.y1 < b.baseline - b.size * 0.5);
+  const goesOn = (a: Row, b: Row) => continuesCaption(a, b, Math.max(1.6, leading * 1.1)) && !rules.some((rule) => rule.y0 > a.baseline && rule.y1 < b.baseline - b.size * 0.5);
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
     if (zones[i]!.type !== "text") continue;
@@ -196,10 +196,11 @@ function markTextCaptions({ rows, left, right }: Column, zones: readonly Zone[],
   });
 }
 
-function continuesCaption(a: Row, b: Row): boolean {
+/** `step` is how far apart two lines can be, as a multiple of their size. */
+function continuesCaption(a: Row, b: Row, step: number): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
-  return (isAsLarge(a, b) || areSmallCapitals(a, b)) && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+  return (isAsLarge(a, b) || areSmallCapitals(a, b)) && isSentences(b) && b.baseline - a.baseline < a.size * step && !isNext;
 }
 
 /** A line in small capitals with only a few large ones is measured by the small ones. */
@@ -208,5 +209,9 @@ function areSmallCapitals(a: Row, b: Row): boolean {
   return /\p{Lu}{2}/u.test(a.text) && !isLowerCase(a) && !isLowerCase(b) && Math.min(a.size, b.size) > Math.max(a.size, b.size) * 0.75;
 }
 
-/** In a justified line, the space after a sentence can be as wide as that between two cells. */
-const isSentences = ({ cells }: Row) => cells.slice(0, -1).every((cell) => /\p{L}{2}.*[.:?!]$/u.test(cell.text.trim()));
+/** In a justified line, the space after a sentence can be as wide as that between two cells, and so can any in a line that goes on with one. */
+function isSentences({ cells, text }: Row): boolean {
+  const words = text.match(/\p{L}{2,}/gu) ?? [];
+  const goesOnWithOne = /^\s*\p{Ll}{2}/u.test(text) && words.length > 5 && words.length > cells.length * 2;
+  return goesOnWithOne || cells.slice(0, -1).every((cell) => /\p{L}{2}.*[.:?!]$/u.test(cell.text.trim()));
+}

@@ -531,3 +531,14 @@ test("tables: a header above the first line can name only the columns it stands 
   const [table] = await tablesIn(lines, [rule(108), rule(150)]);
   assert.equal(table?.[0], "||Tree|Forest|Graph");
 });
+
+test("tables: a caption goes on where its lines stand far apart, and over a line with wide spaces", async () => {
+  const small = (text: string, y: number, x = PAGE.left): PdfLine => line(text, y, { x, size: 9 });
+  const cells = [...row(200, ["alpha", 120], ["0.01", 200]), ...row(222, ["beta", 120], ["0.36", 200]), ...row(244, ["gamma", 120], ["0.25", 200])];
+  const far = Array.from({ length: 12 }, (_, i) => line(PROSE, 300 + i * 20));
+  const page = [small("Table 1: The values that were measured in each of the first", 110), small("years, of which", 128), small("the last one was the best of all those", 128, 140), ...cells, ...far];
+  const engine: PdfEngine = { open: async () => ({ pageCount: 1, page: async () => ({ width: PAGE.width, height: PAGE.height, lines: page, graphics: [] }), drawing: async () => "", close: () => {} }) };
+  const blocks = blocksOf(valid(await importPdf(new Uint8Array([1]), engine)));
+  assert.equal(blocks[0]!.kind, "caption");
+  assert.equal(blocks[0]!.items[0]!.text, "The values that were measured in each of the first years, of which the last one was the best of all those");
+});
