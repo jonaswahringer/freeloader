@@ -39,7 +39,7 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
     const hangs = hangsAt !== undefined && Math.abs(row.x0 - hangsAt) < 2;
     // Right below a line of the same paragraph that is set in just as far.
     const isLevel = current.rows.length > 1 && Math.abs(row.x0 - above.x0) < 1;
-    const back = (hangsAt !== undefined && !hangs) || (current.rows.length > 1 && isNextPoint(above, row));
+    const back = (hangsAt !== undefined && !hangs) || isNextPoint(current.rows, row);
     if (back || (!runsOn(above, row, edges, leading) && (gap || (ended && !row.besideDropCap) || (indented && !hangs && !isLevel)))) {
       hangsAt = undefined;
       out.push({ rows: [row], indented });
@@ -67,8 +67,21 @@ export function opensWithTerm(row: Row): boolean {
 /** "(1) The first", "(a) The first", "(ii) The second". */
 const opensWithMarker = (row: Row) => /^\s*\((?:\d{1,2}|[a-z]|[ivx]{2,4})\)\s/i.test(row.text);
 
-/** A marker that stands out to the left of the finished text above. */
-const isNextPoint = (above: Row, row: Row) => opensWithMarker(row) && above.x0 - row.x0 > row.size * 0.5 && endsSentence(above);
+/** Below finished text, a marker that stands out to its left, or the one that follows the marker this text opens with. */
+function isNextPoint(rows: readonly Row[], row: Row): boolean {
+  const [opener, above] = [rows[0]!, rows[rows.length - 1]!];
+  const standsOut = rows.length > 1 && opensWithMarker(row) && above.x0 - row.x0 > row.size * 0.5;
+  return (standsOut || follows(opener.text, row.text)) && endsSentence(above);
+}
+
+const MARKERS = [[..."abcdefghijklmnopqrstuvwxyz"], ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"], Array.from({ length: 30 }, (_, i) => `${i + 1}`)];
+
+/** "(b)" after "(a)", "iii." after "ii.", "(c3)" after "(c2)". */
+function follows(a: string, b: string): boolean {
+  const [first, second] = [a, b].map((text) => /^\s*(\(?)([A-Za-z](?=\d))?(\d{1,2}|[a-z]|[ivx]{2,4})([).])\s/.exec(text));
+  return first != null && second != null && [1, 2, 4].every((n) => first[n] === second[n])
+    && MARKERS.some((list) => list.includes(first[3]!) && list.indexOf(second[3]!) === list.indexOf(first[3]!) + 1);
+}
 
 /**
  * True when `row` stops short of the right edge although the next word would

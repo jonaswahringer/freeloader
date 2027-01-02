@@ -127,3 +127,10 @@ test("paragraphs: a sentence below a full line that is set in just as far opens 
 test("paragraphs: the number one below a sign at the end of a full line is no list", async () => {
   assert.deepEqual(await read(line(`${fill("All shares together are").slice(0, -2)} =`, 100), line("1. This holds.", 112)), ["paragraph All shares together are… = 1. This holds."]);
 });
+
+test("paragraphs: the next marker below a full line that ends a sentence opens a new paragraph", async () => {
+  const end = (text: string) => `${fill(text).slice(0, -1)}.`;
+  assert.equal((await read(line(end("(a) The first is so"), 100), line(end("(b) The second as well"), 112), line("(c) The third is not.", 124))).length, 3);
+  assert.equal((await read(line(end("The first is (a) and so"), 100), line("(b) is the second of them.", 112))).length, 1);
+  assert.equal((await read(line(fill("(a) This is so because of"), 100), line("(b) which is the second.", 112))).length, 1);
+});
