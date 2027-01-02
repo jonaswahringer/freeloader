@@ -65,6 +65,12 @@ test("a LaTeX source gives headings, running text and tables", () => {
   ] }]);
 });
 
+test("an empty line ends a paragraph, also below a comment or a backslash at the end of a line", () => {
+  const source = ["One thought is here. % a comment", "", "Another one goes on % a comment", "in the next line. \\", "", "A third one.\\", "goes on as well."].join("\n");
+  const { units } = readTex("made-up", papersIn(new Map([["main.tex", `\\documentclass{article}\\begin{document}\\section{Thoughts}\n${source}\\end{document}`]]))[0]!);
+  assert.deepEqual(units.map((u) => u.words.join("").trim()), ["One thought is here.", "Another one goes on in the next line.", "A third one. goes on as well."]);
+});
+
 const flow = (...blocks: string[]) => {
   const breaks: number[] = [];
   let letters = "";
@@ -94,6 +100,8 @@ test("headings need the right text and level, and made up ones cost", () => {
   assert.equal(score([1, "1 The first section"], [1, "1.1 Lists, déviations"]), 0.5);
   assert.equal(score([1, "1 The first section"], [1, "Nobody Inparticular"], [2, "1.1 Lists, déviations"]), 2 / 3);
   assert.equal(score([1, "1 The first section of two"], [2, "1.1 Lists, déviations"]), 1 / 3);
+  const one = (title: string, printed: string) => valueOf(scoreHeadings([{ level: 1, title: [title], before: 0 }], [], [{ level: 1, text: printed, at: 0 }], []));
+  assert.deepEqual([one("A method", "III. A METHOD"), one("A method", "III. METHOD"), one("Details", "A2 Details"), one("Details", "A.2. Details"), one("Details", "A.b Details"), one("Details", "IV. A. Details")], [1, 0, 1, 1, 1, 1]);
   const book = flow(...said);
   const standing = (...at: number[]) => valueOf(scoreHeadings(key.headings, [], key.headings.map((h, i) => ({ level: h.level, text: h.title.join(""), at: book.breaks[at[i]!]! })), locateAll(key.units, book.letters)));
   assert.equal(standing(1, 4), 1);

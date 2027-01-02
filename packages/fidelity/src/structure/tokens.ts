@@ -11,10 +11,11 @@ const VERBATIM = /\\begin\{(verbatim\*?|lstlisting|minted|Verbatim|alltt|comment
 export function tokenize(source: string): Token[] {
   const text = withoutComments(source.replace(/\r\n?/g, "\n").replace(VERBATIM, "\\verbatim{}").replace(/\\verb\*?([^a-zA-Z\s*])(.*?)\1/g, "\\verbatimtext{}"));
   const out: Token[] = [];
-  const pattern = /\\([a-zA-Z@]+)\*?[ \t]*(?:\n(?![ \t]*\n)[ \t]*)?|\\([^])|#(\d)|([ \t]*\n[ \t]*\n\s*)|(\s+)|([^])/gu;
+  // A backslash at the end of a line is a space, and an empty line below it ends the paragraph all the same.
+  const pattern = /\\([a-zA-Z@]+)\*?[ \t]*(?:\n(?![ \t]*\n)[ \t]*)?|\\([^\n]|\n(?![ \t]*\n)|)|#(\d)|([ \t]*\n[ \t]*\n\s*)|(\s+)|([^])/gu;
   for (const [all, word, symbol, parameter, par, space, char] of text.matchAll(pattern)) {
     if (word !== undefined) out.push({ type: "command", name: word });
-    else if (symbol !== undefined) out.push(/\s/.test(symbol) ? { type: "space" } : { type: "command", name: symbol });
+    else if (symbol !== undefined) out.push(!symbol.trim() ? { type: "space" } : { type: "command", name: symbol });
     else if (parameter !== undefined) out.push({ type: "parameter", index: Number(parameter) });
     else if (par !== undefined) out.push({ type: "par" });
     else if (space !== undefined || char === "~") out.push({ type: "space" });
@@ -27,10 +28,10 @@ export function tokenize(source: string): Token[] {
   return out;
 }
 
-/** A comment takes the end of its line with it. */
+/** A comment takes the end of its line with it, but not an empty line below it, which ends the paragraph. */
 function withoutComments(text: string): string {
   return text.split("\n").map((line) => {
     const at = /(?<!\\)(?:\\\\)*%/.exec(line);
     return at ? `${line.slice(0, at.index + at[0].length - 1)}\u0000` : `${line}\n`;
-  }).join("").replace(/\u0000[ \t]*/g, "");
+  }).join("").replace(/\u0000[ \t]*\n/g, "\n\n").replace(/\u0000[ \t]*/g, "");
 }

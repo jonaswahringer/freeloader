@@ -4,8 +4,8 @@ import { lettersOf, saysTheSame } from "./letters.ts";
 import type { Place } from "./order.ts";
 import type { Share } from "./share.ts";
 
-/** "2.1", "IV.", "A.", "Appendix B:" and "§ 3" before a title: made by the class, so the key has none. */
-const NUMBER = /^(?:§\s*)?(?:(?:appendix|chapter|section|part)\s*)?(?:(?:\d+|[A-Z]|[IVXL]+)(?:\s?[.\-]\s?(?:\d+|[A-Za-z]|[ivx]+))*\s*[.:)–—-]{0,2})(?=\s|$)\s*/i;
+/** "2.1", "IV.", "A.", "A2", "Appendix B:" and "§ 3" before a title: made by the class, so the key has none. The "A" in "III. A METHOD" is a word of the title. */
+const NUMBER = /^(?:§\s*)?(?:(?:appendix|chapter|section|part)\s*)?(?:(?:[A-Z]?\d+|[A-Z]|[IVXL]+)(?:\s?[.\-]\s?(?:\d+|(?:[A-Za-z]|[ivx]+)(?=[.:)]))|[.\-](?:[A-Za-z]|[ivx]+))*\s*[.:)–—-]{0,2})(?=\s|$)\s*/i;
 /** Headings that a class or a command prints without the key knowing of them. */
 const PRINTED_BY_CLASS = /^(abstract|references|referencesandnotes|bibliography|contents|tableofcontents|acknowledge?ments?|keywords|appendix|appendices|literature|literaturecited|supplementarymaterial|listoffigures|listoftables|noteadded|notes)$/;
 
