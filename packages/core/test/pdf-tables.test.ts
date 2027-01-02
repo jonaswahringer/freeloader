@@ -358,3 +358,12 @@ test("tables: what stands here and there between two drawn lines is one column",
   const graphics = [rule(88), ...Array.from({ length: 5 }, (_, i) => rule(105 + i * 16)), ...upright(120, 100, 116, 132, 148, 164), ...upright(160, 100, 116, 132, 148, 164)];
   assert.deepEqual(await tablesIn(lines, graphics), [["Event|Time|Place in time", "A|8|one", "B|18|two", "C|24|six", "D|25|ten"]]);
 });
+
+test("tables: names of two lines in a header are one row beside a name of one line", async () => {
+  const body = [...row(135, ["alpha", 70], ["1.5", 180], ["2.5", 260]), ...row(148, ["beta", 70], ["3.5", 180], ["4.5", 260])];
+  const rules = [rule(88), rule(118), rule(153)];
+  const wrapped = [...row(100, ["Name", 70], ["Starting", 180], ["Finishing", 260]), ...row(112, ["time", 180], ["time", 260])];
+  assert.deepEqual(await tablesIn([...wrapped, ...body], rules), [["Name|Starting time|Finishing time", "alpha|1.5|2.5", "beta|3.5|4.5"]]);
+  const units = [...row(100, ["Name", 70], ["Starting", 180], ["Finishing", 260]), ...row(112, ["s", 180], ["ms", 260])];
+  assert.deepEqual((await tablesIn([...units, ...body], rules))[0]!.slice(0, 2), ["Name|Starting|Finishing", "|s|ms"]);
+});

@@ -347,6 +347,9 @@ function goesOn(group: Group, { line, filled }: { line: Line; filled: Filled }, 
   if (isInWords && group.lines.length === 2 && step < size * 0.85 && last.line.row.baseline - first.line.row.baseline < size * 0.85 && isSame) return true;
   // Sentences that go on in small letters, in however many columns.
   if (step < size * 1.5 && own.every(({ words, above }) => above !== undefined && above.length > 2 && !/[.:;!?]$/.test(textIn(above)) && /^\p{Ll}{2}/u.test(textIn(words)))) return true;
+  // Names of two lines stand beside one of a single line.
+  const areNames = isHeader && widths.length > 2 && group.lines.length === 1 && own.length < last.filled.filter(Boolean).length;
+  if (areNames && step < size * 1.35 && own.every(({ words, above }) => above !== undefined && [above, words].every((part) => /\p{L}{3}/u.test(textIn(part))))) return true;
   if (own.length * 2 > widths.length && widths.length > 2) return false;
   const all = group.lines.reduce((n, l) => Math.max(n, l.filled.filter(Boolean).length), 0);
   return step < size * 1.5 && own.length < all && own.every(({ words, above, width, isLabel }) => {
