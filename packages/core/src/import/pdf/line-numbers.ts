@@ -1,0 +1,49 @@
+import type { Row } from "./layout.ts";
+
+/** The number a line is counted with, and where its text begins. Nothing but the number stands at an empty line. */
+interface Counted { value: number; textAt?: number }
+
+/** The small number before a line. It is as low as the line, unlike the mark of a note, and stands apart from it. */
+export function lineNumber({ cells, size, baseline }: Row): Counted | undefined {
+  const [number, next] = cells.flatMap((cell) => cell.runs).filter((run) => run.text.trim());
+  if (!number || !/^\d{1,3}\s*$/.test(number.text) || Math.abs(number.baseline - baseline) > size * 0.1) return undefined;
+  const end = number.starts[number.text.trim().length - 1]! + number.size * 0.5;
+  const textAt = next?.starts[next.text.search(/\S/)];
+  if (!next || textAt === undefined) return { value: Number(number.text) };
+  return number.size < next.size * 0.8 && textAt - end > size * 0.3 ? { value: Number(number.text), textAt } : undefined;
+}
+
+/** Most lines of a manuscript or a record are counted for its readers. The numbers are no part of the text that runs on beside them. */
+export function withoutLineNumbers(rows: readonly Row[], cut: (row: Row, x: number) => Row): Row[] {
+  const numbers = new Map(rows.map((row) => [row, lineNumber(row)]));
+  const taken = new Map<Row, Counted>();
+  let run: Row[] = [];
+  const close = () => {
+    if (run.length >= FEWEST && isRunningText(run)) for (const row of run) taken.set(row, numbers.get(row)!);
+    run = [];
+  };
+  for (const row of rows) {
+    const number = numbers.get(row);
+    if (!number) continue;
+    if (run.length > 0 && number.value !== numbers.get(run.at(-1)!)!.value + 1) close();
+    run.push(row);
+  }
+  close();
+  return rows.flatMap((row) => {
+    const number = taken.get(row);
+    return !number ? row : number.textAt === undefined ? [] : cut(row, number.textAt);
+  });
+}
+
+/** Notes and the steps of a program are counted as well, but not many of them go on in the next line. */
+const FEWEST = 4;
+
+/** Phrases of which most reach the edge at the right and many go on from the line above, as no list and no code does. */
+export function isRunningText(rows: readonly Row[]): boolean {
+  const printed = rows.filter((row) => !row.mono && /\p{L}/u.test(row.text));
+  const right = Math.max(...printed.map((row) => row.x1));
+  const isMore = (share: number, test: (row: Row) => boolean) => printed.filter(test).length > printed.length * share;
+  return printed.length * 2 > rows.length
+    && isMore(0.6, (row) => (row.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 4 && right - row.x1 < row.size * 6)
+    && isMore(0.4, (row) => /^\s*(?:\d+\s+)?\p{Ll}/u.test(row.text));
+}

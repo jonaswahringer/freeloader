@@ -2,6 +2,7 @@ import { entryOf, splitCell, toCells, type Cell, type Entry } from "./cells.ts";
 import type { Box, PdfGraphic, PdfLine, PdfPage, PdfRun } from "./engine.ts";
 import { findFurniture } from "./furniture.ts";
 import { joinOverprints, restoreLetters } from "./glyphs.ts";
+import { withoutLineNumbers } from "./line-numbers.ts";
 import { joinOffcuts } from "./offcuts.ts";
 import { drawnUnderscores } from "./underscores.ts";
 import { findGutters, splitPage, type Region } from "./regions.ts";
@@ -79,7 +80,7 @@ export function layOut(pages: readonly PdfPage[]): Layout {
     const gutter = gutters[p];
     const regions = gutter ? splitPage(content[p]!, graphics, gutter, p === 0) : splitAtFigures({ side: "full", top: -Infinity, bottom: Infinity, lines: content[p]!, graphics }, bodySize);
     regions.forEach(({ lines, ...region }, index) => {
-      const rows = toRows(lines, p + 1, index);
+      const rows = withoutLineNumbers(toRows(lines, p + 1, index), (row, x) => splitRow(row, x)?.[1] ?? row);
       if (rows.length > 0) columns.push({ ...region, page: p + 1, index, left: 0, right: 0, rows, furniture: furnitureHere });
     });
   });

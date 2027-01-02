@@ -77,3 +77,14 @@ test("programs: running text is none, where its lines are counted in the margin 
   assert.deepEqual(code(blocks), []);
   assert.ok(blocks.some((b) => b.kind === "paragraph" && /comes down .* early summer/.test(b.items[0]!.text)));
 });
+
+test("programs: lines counted in the margin run on without their numbers, and counted code in words stays a program", async () => {
+  const words = ["The river comes down from the hills in the north and", "runs past the old mill, where the road ends today and", "nobody has lived for years. In spring the water is high", "and the fields beside it are wet until the early summer."];
+  const counted = (lines: string[], style: { mono?: boolean } = {}) => lines.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text, 100 + i * 12, style)]);
+  const blocks = await read(counted(words), []);
+  assert.ok(blocks.some((b) => b.items[0]!.text === words.join(" ")), blocks.map((b) => b.items[0]!.text).join("\n"));
+  const query = ["SELECT name FROM people WHERE age IS NULL", "UNION SELECT name FROM places WHERE size IS NULL", "ORDER BY name ASC LIMIT ten OFFSET five ROWS"];
+  assert.equal(code(await read(counted(query, { mono: true }), [])).length, 1);
+  const steps = ["Pick the first node of the whole graph", "Mark all of the nodes that are near it", "Stop when there are no more nodes left"];
+  assert.equal(code(await read(counted(steps), [])).length, 1);
+});
