@@ -82,8 +82,8 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     if (b.opens || Math.abs(a.last.size - b.first.size) > 0.3) return false;
     if (Math.abs(b.indent - Math.max(0, a.entries[0]!.lines.length > 1 ? a.textIndent : 0)) > metrics.bodySize * 0.4 && !b.first.besideDropCap) return false;
     if (endsParagraph(a.last, b.first, a.right, !metrics.justified || opensWithTerm(a.first)) || (finished && opensWithTerm(b.first))) return false;
-    // Without indents nothing but the text says whether a full line was the last.
-    return !finished || (indents && newColumn);
+    // Without indents only a line that is stretched to the very edge is not the last one of its paragraph.
+    return !finished || (newColumn && (indents || (metrics.justified && Math.abs(a.right - a.last.x1) < 1)));
   }
   // The rest of an entry is set in like a quotation.
   if (b.kind === "quote" && newColumn && !overFloat && b.entries.length === 1 && !b.label && (a.kind === "bulletList" || a.kind === "numberedList")) return !isFinished(a) && goesOnInSmall(a, b);

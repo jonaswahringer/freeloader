@@ -67,6 +67,14 @@ test("a paragraph goes on over a page break, past the note it cites", async () =
   assert.deepEqual(blocks[1]!.items.map((i) => [i.marker, i.text]), [["1", "The support."]]);
 });
 
+test("where no paragraph is set in, one goes on over a page break below a sentence that ends at the very edge", async () => {
+  const first = (end: string) => page([...Array.from({ length: 6 }, (_, i) => line(full("Some text that fills its lines "), 100 + i * 12)), line(end, 172)]);
+  const next = page([line(full("It is not done here"), 76), line("but there.", 88)]);
+  const count = async (end: string) => blocksOf(await read([first(end), next])).length;
+  assert.equal(await count(`${full("and goes on").slice(0, 59)}.`), 1);
+  assert.equal(await count(`${full("and goes on").slice(0, 58)}.`), 2);
+});
+
 test("where new paragraphs are set in, a full line at the top of a page goes on, however many references there are", async () => {
   const indented = Array.from({ length: 4 }, (_, i) => [line(full("A thought that opens").slice(0, 57), 100 + i * 72, { x: 65 }), ...[1, 2, 3, 4].map((n) => line(full("and goes on "), 100 + i * 72 + n * 12)), line("until it ends.", 160 + i * 72)]).flat();
   const references = Array.from({ length: 20 }, (_, i) => line(`Author ${i}, 1984.`, 130 + i * 11, { size: 8 }));
