@@ -48,3 +48,22 @@ test("offcuts: a tall sum with its limit that opens a line goes back to it, and 
   assert.deepEqual(read([sum], [text(sum.box.x1)]), ["\uFFFDnover all the numbers is finite."]);
   assert.deepEqual(read([sum], [text(sum.box.x1 + 20)]), ["\uFFFDn", "over all the numbers is finite."]);
 });
+
+/** One small sign above another one at the same place in a hole of a line of text. */
+const stacked = (before: string, upper: string, lower: string, after: string, gap: number) => {
+  const first = line(before, 100);
+  const x = first.box.x1 + gap;
+  const end = x + Math.max(upper.length, lower.length) * 3.5;
+  const middle = (text: string) => x + (end - x - text.length * 3.5) / 2;
+  return read([line(upper, 95, { size: 7, x: middle(upper) })], [first, line(after, 100, { x: end + gap })], [line(lower, 104, { size: 7, x: middle(lower) })]).join(" // ").replace(/\s+/g, " ");
+};
+
+test("offcuts: a whole number and a half stay apart, and a sum above the line of a fraction is in brackets", () => {
+  assert.equal(stacked("Then take 2", "1", "2", "cups of water from it", 0.5), "Then take 2 1/2cups of water from it");
+  assert.equal(stacked("the middle of them is", "a+b", "2", "for all of them", 2), "the middle of them is (a+b)/2 for all of them");
+});
+
+test("offcuts: the numbers before the name of an atom and the limits of an integral are no fraction", () => {
+  assert.equal(stacked("The nucleus of ", "4", "2", "He is a small one", 0), "The nucleus of 4 2He is a small one");
+  assert.ok(!stacked("we find the whole with ∫", "1", "0", "over all the numbers", 1).includes("/"));
+});

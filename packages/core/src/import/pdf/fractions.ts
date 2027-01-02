@@ -11,9 +11,11 @@ export function partStacked(runs: readonly PdfRun[], main: Dominant): PdfRun[] {
   while (rest.length > 0) {
     const run = rest[0]!;
     const halves = isSmall(run, main) ? halvesAt(run, rest, main) : undefined;
-    if (halves && isFraction(halves, out, main)) {
+    if (halves && isFraction(halves, out, rest, main)) {
       const taken = new Set([...halves.upper, ...halves.lower]);
-      out.push(...halves.upper, signAt(halves.lower[0]!, "/", main), ...halves.lower);
+      // "2 1/2" is two and a half.
+      if (/\d$/.test(out.at(-1)?.text ?? "")) out.push(signAt(halves.upper[0]!, " ", main));
+      out.push(...inBrackets(halves.upper, main), signAt(halves.lower[0]!, "/", main), ...inBrackets(halves.lower, main));
       rest = rest.filter((other) => !taken.has(other));
       continue;
     }
@@ -44,11 +46,33 @@ function halvesAt(first: PdfRun, runs: readonly PdfRun[], main: Dominant): Halve
   return first.baseline < other.baseline ? { upper: halfOf(first), lower: halfOf(other) } : { upper: halfOf(other), lower: halfOf(first) };
 }
 
-/** Its halves are centred on each other, further apart than two indexes, and stand a little apart from the sign before them. */
-function isFraction({ upper, lower }: Halves, before: readonly PdfRun[], { size }: Dominant): boolean {
+/** A sum in one line is a half of the fraction only in brackets: "(a+b)/2". */
+function inBrackets(half: readonly PdfRun[], main: Dominant): readonly PdfRun[] {
+  const { baseline } = half.reduce((a, b) => (b.size > a.size ? b : a));
+  // What is raised or in brackets of its own is no part of the sum.
+  let text = half.filter((run) => Math.abs(run.baseline - baseline) < 0.5).map((run) => run.text).join("").trim();
+  for (let outer = text.replace(/\([^()]*\)/g, "x"); outer !== text; outer = text.replace(/\([^()]*\)/g, "x")) text = outer;
+  return /\S\s*[+−–=±-]\s*\S/.test(text) ? [signAt(half[0]!, "(", main), ...half, signAt(half[half.length - 1]!, ")", main)] : half;
+}
+
+/** Signs whose limits stand above each other as well. */
+const LIMITED = /[∫∮∑∏]$/u;
+
+/**
+ * Its halves are centred on each other, further apart than two indexes, and stand a little apart
+ * from the signs around them, as the numbers before the name of an atom do not. Two numbers after
+ * a whole one can only be a part of it.
+ */
+function isFraction({ upper, lower }: Halves, before: readonly PdfRun[], runs: readonly PdfRun[], { size }: Dominant): boolean {
+  const both = [...upper, ...lower];
   const middleOf = (half: readonly PdfRun[]) => (half[0]!.x0 + half[half.length - 1]!.x1) / 2;
+  if (lower[0]!.baseline - upper[0]!.baseline <= size * 0.68 || Math.abs(middleOf(upper) - middleOf(lower)) >= size * 0.1) return false;
   const last = before.filter((run) => run.text.trim()).at(-1);
   const end = last && (last.starts[last.text.trimEnd().length] ?? last.x1);
-  return lower[0]!.baseline - upper[0]!.baseline > size * 0.68 && Math.abs(middleOf(upper) - middleOf(lower)) < size * 0.1
-    && (end === undefined || Math.min(upper[0]!.x0, lower[0]!.x0) - end > size * 0.08);
+  const next = runs.find((run) => run.text.trim() && !both.includes(run) && run.x0 >= both[0]!.x0);
+  const start = next && next.starts[next.text.search(/\S/)];
+  const isPartOfNumber = last !== undefined && /\d\s*$/.test(last.text) && last.size > size * 0.85 && both.every((run) => /^[\d\s]+$/.test(run.text));
+  if (last && LIMITED.test(last.text.trim())) return false;
+  return isPartOfNumber || ((end === undefined || Math.min(upper[0]!.x0, lower[0]!.x0) - end > size * 0.08)
+    && (start === undefined || start - Math.max(upper.at(-1)!.x1, lower.at(-1)!.x1) > size * 0.05 || !/^\s*\p{Lu}/u.test(next!.text)));
 }
