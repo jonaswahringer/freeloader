@@ -50,3 +50,9 @@ test("lists: a new paragraph at the top of the next page is no rest of the last 
   const top = [line(fill("Here begins a thought", 66), 100, { x: 66 }), line("that is new.", 112)];
   assert.deepEqual(await read([...usual(380), ...entries], [...top, ...usual(160)]), ["bulletList One stone is larger than… the others.", "paragraph Here begins a thought… that is new."]);
 });
+
+test("lists: the rest of an entry at the top of the next page belongs to it, also where it is set in far", async () => {
+  const entries = [line(fill("1. The first is short", 62), 184, { x: 62 }), line("as this one.", 196, { x: 74 }), line(fill("2. The second goes on", 62), 208, { x: 62 }), line(fill("to the end of the page and", 74), 220, { x: 74 })];
+  const rest = [line(fill("onto the next one where it", 74), 40, { x: 74 }), line("ends.", 52, { x: 74 })];
+  assert.deepEqual(await read([...usual(30), ...entries], [...rest.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, italic: true })) })), ...usual(80)]), ["numberedList The first is short… as this one. / The second goes on… to the end of the page and… onto the next one where it… ends."]);
+});

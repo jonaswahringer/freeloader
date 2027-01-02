@@ -60,6 +60,8 @@ function joins(a: Element, b: Element, overFloat: boolean, metrics: Metrics, ind
     // Without indents nothing but the text says whether a full line was the last.
     return !finished || (indents && newColumn);
   }
+  // The rest of an entry is set in like a quotation.
+  if (b.kind === "quote" && newColumn && !overFloat && b.entries.length === 1 && !b.label && (a.kind === "bulletList" || a.kind === "numberedList")) return !isFinished(a) && goesOnInSmall(a, b);
   if (!(newColumn || a.resumed) || overFloat || a.kind !== b.kind) return false;
   switch (b.kind) {
     case "bulletList": return true;

@@ -282,6 +282,13 @@ class Reader {
     this.#at = start;
     const rows = this.#take((r, z, last) => z.type === "text" && r.x0 > left && r.cells.length === 1
       && (!last || (Math.abs(r.size - last.size) < 0.15 && r.baseline - last.baseline < r.size * 2.2)));
+    // The first line of a text that is set in less than these, as an abstract below the places of work.
+    const next = this.#row();
+    const last = rows[rows.length - 1]!;
+    if (rows.length > 1 && next && startsSmall(next) && this.#isNear(last, next) && Math.abs(last.x1 - next.x1) < 1.5) {
+      this.#at = this.#column.rows.indexOf(last);
+      rows.pop();
+    }
     if (Math.max(...rows.map((r) => r.x1)) < this.#column.right - this.#m.bodySize * 2) {
       this.#push("verse", rows, rows.map((r) => ({ lines: [r.cells[0]!.pieces] })));
       return;
@@ -303,15 +310,16 @@ class Reader {
   #paragraphs(): void {
     const first = this.#row()!;
     const next = this.#row(1);
-    // Two rows with the same indent are a set-in block, such as the rest of a
-    // list item at the top of a column, not two paragraphs of one line.
-    const isBlock = !first.besideDropCap && first.x0 - this.#column.left > first.size * 0.5 && next !== undefined && Math.abs(next.x0 - first.x0) < 1 && this.#isNear(first, next);
-    const left = isBlock ? first.x0 : this.#column.left;
+    // Two rows that are both set in are a block, such as the rest of a list item at the
+    // top of a column, not two paragraphs of one line. Its first line can be set in further.
+    const isBlock = !first.besideDropCap && next !== undefined && this.#isNear(first, next) && next.x0 - this.#column.left > first.size * 0.5
+      && (Math.abs(first.x0 - next.x0) < 1 || (first.x0 > next.x0 && first.x0 - next.x0 < first.size * 2 && !LIST_MARKER.test(next.text)));
+    const left = isBlock ? next.x0 : this.#column.left;
     const edges = { left, right: this.#column.right };
     const goesOn = (last: Row, r: Row) => (Math.abs(r.size - first.size) < 0.4 || isSameSize(last, r)) && (!isBlock || Math.abs(r.x0 - left) < 1)
       && (!this.#startsOther(r) || (startsSmall(r) && runsOn(last, r, edges, this.#m.leading)));
     const rows = this.#take((r, z, last) => z.type === "text" && (!last || isBetweenLines(last, r, this.#row(1), this.#m) || goesOn(last, r)));
-    this.#split(rows, edges);
+    this.#split(rows, isBlock ? justifiedEdges(rows) ?? edges : edges);
   }
 
   #split(rows: readonly Row[], edges: { left: number; right: number }): void {

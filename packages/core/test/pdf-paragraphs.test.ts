@@ -103,3 +103,11 @@ test("paragraphs: an accent drawn apart from its letter does not cut the line it
   assert.equal(texts.length, 1);
   assert.match(texts[0]!, /is the large .*W which is one/);
 });
+
+test("paragraphs: an abstract below the places of work is whole, and its lines end at its own edge", async () => {
+  const [x, right] = [60, 325];
+  const places = ["Department of Words, Oxford", "Institute of Letters, Ghent", "Centre for Books, Berlin"].map((text, i) => line(text, 60 + i * 12, { x: 105 + i }));
+  const text = [["We show that words", 72], ["of any kind can be joined as in T51. CAE-", x], ["T5 does so as well and", x], ["has the same meaning in", x], ["all", x]] as const;
+  const abstract = text.map(([words, from], i) => line(i === 4 ? "of them." : i === 1 ? words.padStart((right - from) / 5, "x") : fill(words, from, right), 114 + i * 12, { x: from }));
+  assert.deepEqual((await read(...places, ...abstract)).slice(1), ["paragraph We show that words… …of any kind can be joined as in T51. CAE-T5 does so as well and… has the same meaning in… of them."]);
+});

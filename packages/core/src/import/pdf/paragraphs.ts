@@ -51,7 +51,8 @@ export function splitParagraphs(rows: readonly Row[], edges: { left: number; rig
 export function justifiedEdges(rows: readonly Row[]): { left: number; right: number } | undefined {
   const [left, right] = [mostCommon(rows, (r) => Math.round(r.x0)), mostCommon(rows, (r) => Math.round(r.x1))];
   if (rows.length < 4 || left === undefined || right === undefined) return undefined;
-  const full = rows.filter((r) => Math.abs(r.x1 - right) < 1.5);
+  // A hyphen or a full stop can stand out a little.
+  const full = rows.filter((r) => Math.abs(r.x1 - right) < 2);
   return full.length >= rows.length * 0.6 && full.some((r) => Math.abs(r.x0 - left) < 1.5) ? { left, right } : undefined;
 }
 
