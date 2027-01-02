@@ -111,3 +111,35 @@ test("headings: a title like the known ones can end with a full stop where it is
     large("Thanks to all.", 230), full("They helped", 260), full("a lot", 272), large("3 Results", 310), full("The last text", 340), full("goes on", 352)]);
   assert.ok(found.some((t) => t.trim() === "Thanks to all."), found.join(" | "));
 });
+
+test("headings: a theorem right below a title in italics is no part of it", async () => {
+  const italic = (text: string, y: number) => line(text, y, { italic: true });
+  const found = await titles(paper(["I. FIRST", "II. SECOND", "III. THIRD"], [
+    full("Some text", 154), full("goes on", 166), italic("A. The large ones", 200), full("They are", 215), full("round", 227),
+    italic("B. The small ones", 260), italic("Theorem 1. Given a small one, it can be", 274), full("seen as well", 286),
+  ]));
+  assert.ok(found.includes("  B. The small ones"), found.join(" | "));
+});
+
+test("headings: parts of an appendix are counted from the first one again", async () => {
+  const italic = (text: string, y: number) => line(text, y, { italic: true });
+  const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
+  const found = await titles([
+    bold("I. FIRST", 60), ...text(84), bold("II. SECOND", 130), ...text(154), italic("A. The large ones", 200), ...text(224), italic("B. The small ones", 260), ...text(284),
+    bold("APPENDIX", 330), italic("A. Names of the stars", 354), ...text(378), italic("B. Names of the moons", 420), ...text(444),
+  ]);
+  assert.deepEqual(found.filter((t) => t.startsWith("  ")), ["  A. The large ones", "  B. The small ones", "  A. Names of the stars", "  B. Names of the moons"]);
+});
+
+test("headings: a title in small capitals stays one where only its number is larger, or a Greek letter is in it", async () => {
+  const capitals = (number: string, title: string, y: number): PdfLine => {
+    const start = line(number, y, { size: 10 });
+    const rest = line(title, y, { size: 8, x: start.box.x1 });
+    return { box: { ...start.box, x1: rest.box.x1 }, runs: [...start.runs, ...rest.runs] };
+  };
+  const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
+  const found = await titles([
+    capitals("I. F", "IRST ONE", 60), ...text(84), capitals("II. S", "ECOND ONE", 130), ...text(154), capitals("III. ", "RESULTS", 200), ...text(224), capitals("IV. O", "F τ-DECAYS", 270), ...text(294),
+  ]);
+  assert.deepEqual(found.filter((t) => /^[IV]+\./.test(t)), ["I. FIRST ONE", "II. SECOND ONE", "III. RESULTS", "IV. OF τ-DECAYS"]);
+});

@@ -12,9 +12,14 @@ export function withQuietTitles(loud: readonly Candidate[], candidates: readonly
   const quiet = repeated(candidates.filter((c) => !loud.includes(c) && isQuietTitle(c, metrics)));
   // The title of the document and its authors are larger, and there is one of each.
   const titles = loud.filter((c) => !loud.some((other) => other !== c && other.rows.includes(c.row)));
-  const sections = titles.filter((c) => titles.some((other) => other !== c && tierOf(other.look) === tierOf(c.look)));
+  const sections = titles.filter((c) => titles.some((other) => other !== c && sizeOf(other.look) === sizeOf(c.look) && other.look.capitals === c.look.capitals));
   const isMixed = sections.some((c) => c.look.capitals && sections.some((other) => !other.look.capitals && sizeOf(other.look) === sizeOf(c.look)));
   if (quiet.length === 0 && !isMixed) return new Map(loud.map((c) => [c, undefined]));
+  // Titles in capitals stand above those of their size in small letters. But an introduction
+  // in small letters is no part of a section, so where there is one the capitals say nothing.
+  const isSection = ({ row, look }: Candidate, size: number) => !look.capitals && sizeOf(look) === size && SECTION.test(row.text.trim());
+  const isAbove = (look: Look) => look.capitals && !sections.some((c) => isSection(c, sizeOf(look)));
+  const tierOf = (look: Look) => sizeOf(look) + (isAbove(look) ? 0.5 : 0);
   const tiers = [...new Set(sections.map((c) => tierOf(c.look)))].sort((a, b) => b - a);
   // In the size of the text, the order says what is further down: the first title opens a section.
   const looks = [...new Set(quiet.map(({ look }) => keyOf(look)))];
@@ -34,8 +39,7 @@ export function quietLevels(numbered: ReadonlyMap<Candidate, number>, candidates
 }
 
 const sizeOf = ({ size }: Look) => Math.round(size * 5);
-/** Titles in capitals stand above those of their size in small letters. */
-const tierOf = (look: Look) => sizeOf(look) + (look.capitals ? 0.5 : 0);
+const SECTION = /^(?:introduction|references|bibliography)$/i;
 const keyOf = ({ size, bold, italic, capitals, centred }: Look) => [Math.round(size * 2), bold, italic, capitals, centred].join(" ");
 
 /** Words in a type of their own with white around them and running text below. */

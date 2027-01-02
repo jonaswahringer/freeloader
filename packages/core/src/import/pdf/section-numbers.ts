@@ -49,6 +49,8 @@ export interface Numbered {
   /** Whether that look differs from running text. */
   isDistinct: boolean;
   size: number;
+  /** Comes after a title that says "Appendix". */
+  isAppended?: boolean;
 }
 
 type Kind = SectionNumber["kind"];
@@ -71,7 +73,10 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
   const open: { kind: Kind; value: number }[] = [];
   /** The level of titles with one number, by kind and look. */
   const levels = new Map<string, number>();
+  let isInAppendix = false;
   for (const item of items) {
+    if (item.isAppended && !isInAppendix) open.length = Math.min(open.length, 1);
+    isInAppendix = item.isAppended === true;
     // "I" after "H" is a letter.
     const follows = ({ kind, parts }: Reading) => open.some((o) => o.kind === kind && o.value + 1 === parts[0]);
     for (const reading of readingsOf(item).sort((a, b) => Number(follows(b)) - Number(follows(a)))) {
@@ -139,6 +144,12 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   return best && { kind: best.kind, look: best.look, isCapitals: best.capitals * 2 > best.length };
 }
 
+const STATEMENT = "(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?";
+const UNCOUNTED = new RegExp(`^${STATEMENT}\\s*[.:(]`, "i");
+const COUNTED = new RegExp(`^${STATEMENT}\\s+\\d+(?:\\.\\d+)*[.:]?\\s+\\(?\\p{Lu}`, "iu");
+
 /** "Theorem." or "Lemma (Zorn)": what a numbered statement opens with, where a section has its title. */
-export const opensStatement = (title: string) =>
-  /^(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?\s*[.:(]/i.test(title);
+export const opensStatement = (title: string) => UNCOUNTED.test(title);
+
+/** "Theorem 1. Given a map": a line that opens a statement, and is no part of a title. */
+export const opensNumberedStatement = (line: string) => COUNTED.test(line);

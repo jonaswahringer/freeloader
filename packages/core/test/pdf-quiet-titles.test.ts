@@ -31,3 +31,9 @@ test("titles of one size: those in capitals stand above the others", async () =>
   const pages = [[title("THE STARS", 60), ...text(80), title("The large ones", 150), ...text(170)], [title("THE MOONS", 60), ...text(80), title("The small ones", 150), ...text(170)]];
   assert.deepEqual(await outline(...pages), ["1 THE STARS", "2 The large ones", "1 THE MOONS", "2 The small ones"]);
 });
+
+test("titles of one size: where the introduction is in small letters, those in capitals are on its level", async () => {
+  const title = (words: string, y: number) => line(words, y, { size: 12, bold: true });
+  const pages = [[title("Introduction", 60), ...text(80), title("Related work", 150), ...text(170)], [title("METHODS", 60), ...text(80), title("RESULTS", 150), ...text(170)]];
+  assert.deepEqual(await outline(...pages), ["1 Introduction", "1 Related work", "1 METHODS", "1 RESULTS"]);
+});

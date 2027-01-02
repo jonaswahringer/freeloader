@@ -3,7 +3,7 @@ import { isLabel } from "./chapters.ts";
 import { pageOf } from "./contents.ts";
 import { splitBoldOpening, splitContinued, splitRunIn } from "./run-in.ts";
 import { quietLevels, withQuietTitles } from "./quiet-titles.ts";
-import { opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
+import { opensNumberedStatement, opensStatement, readNumber, sequences, type Numbered, type SectionNumber } from "./section-numbers.ts";
 import type { Zone } from "./zones.ts";
 
 interface ZonedColumn { readonly column: Column; readonly zones: Zone[] }
@@ -118,7 +118,7 @@ function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, met
   const last = rows[rows.length - 1]!;
   if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
   // "2.1" below "2" opens a title of its own.
-  if (isBelowNumber(rows[0]!, next)) return false;
+  if (isBelowNumber(rows[0]!, next) || opensNumberedStatement(next.text)) return false;
   if (isDistinct(look, metrics)) {
     const own = lookOf(next, column);
     // The further words of small capitals may all begin with a small one.
@@ -145,9 +145,12 @@ function isBelowNumber(row: Row, next: Row): boolean {
 // MARK: With numbers
 
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
+  // Below "Appendix" the parts are counted from the first one again.
+  let isAppended = false;
   const found = candidates.flatMap((candidate): (Numbered & { candidate: Candidate })[] => {
+    if (/^appendi(?:x|ces)$/i.test(candidate.row.text.trim())) isAppended = true;
     const number = readNumber(candidate.row.text);
-    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size }] : [];
+    return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size, isAppended }] : [];
   });
   return new Map(sequences(found).map(({ item, level }) => [item.candidate, level]));
 }
@@ -278,10 +281,11 @@ function lookOf(row: Row, { left, right }: Column): Look {
     return letters(pieces.filter(test)) > letters(pieces) * 0.7;
   };
   const inSmall = row.cells.flatMap((cell) => cell.runs).filter((run) => run.smallCapitals).reduce((n, run) => n + run.text.trim().length, 0);
-  const capitals = isCapitals(pieces.map((p) => p.text).join(" ")) || inSmall > row.text.trim().length * 0.6;
+  // Greek letters are signs, which stay as they are.
+  const capitals = isCapitals(pieces.map((p) => p.text).join(" ").replace(/(?<!\S)\p{Script=Greek}(?=[-\s])/gu, "")) || inSmall > row.text.trim().length * 0.6;
   return {
-    // Small capitals are capitals of two sizes.
-    size: capitals ? Math.max(...pieces.map((p) => p.size)) : row.size, bold: share((p) => p.strong), italic: share((p) => p.emphasis),
+    // Small capitals are capitals of two sizes, and at times only the number has the larger one.
+    size: capitals ? Math.max(...row.cells.flatMap((c) => c.pieces).filter((p) => /[\p{L}\p{N}]/u.test(p.text)).map((p) => p.size)) : row.size, bold: share((p) => p.strong), italic: share((p) => p.emphasis),
     capitals,
     centred: Math.abs((row.x0 + row.x1) / 2 - (left + right) / 2) < 6 && row.x0 > left + row.size,
   };
