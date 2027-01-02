@@ -144,7 +144,12 @@ function outermost(items: readonly Numbered[]): { kind: Kind; look: string; isCa
   return best && { kind: best.kind, look: best.look, isCapitals: best.capitals * 2 > best.length };
 }
 
-const STATEMENT = "(?:theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|proof|exercise|problem|question|fact|observation|algorithm|case|step)s?";
+/** What statements are called in English, German and French. */
+const STATEMENT = `(?:${[
+  "theorem|lemma|proposition|corollary|definition|remark|example|claim|conjecture|assumption|proof|exercise|problem|question|fact|observation|algorithm|case|step",
+  "satz|folgerung|korollar|bemerkung|beispiel|behauptung|vermutung|beweis|aufgabe",
+  "théorème|lemme|corollaire|définition|remarque|exemple|preuve|démonstration|exercice",
+].join("|")})s?`;
 const UNCOUNTED = new RegExp(`^${STATEMENT}\\s*[.:(]`, "i");
 const COUNTED = new RegExp(`^${STATEMENT}\\s+\\d+(?:\\.\\d+)*[.:]?\\s+\\(?\\p{Lu}`, "iu");
 

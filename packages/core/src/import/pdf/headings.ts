@@ -53,7 +53,7 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
 
   const isLoud = (c: Candidate) => (c.runIn ? hasDashed && isDashed(c) : standsOut(c, metrics));
   let inside = 0;
-  const between = isOutlined ? quietLevels(numbered, candidates, metrics) : undefined;
+  const between = isOutlined ? quietLevels(numbered, candidates, front, metrics) : undefined;
   const plain = isOutlined ? undefined : withQuietTitles(candidates.filter(isLoud), candidates, metrics);
 
   let id = 0;
@@ -287,8 +287,14 @@ function lookOf(row: Row, { left, right }: Column): Look {
     // Small capitals are capitals of two sizes, and at times only the number has the larger one.
     size: capitals ? Math.max(...row.cells.flatMap((c) => c.pieces).filter((p) => /[\p{L}\p{N}]/u.test(p.text)).map((p) => p.size)) : row.size, bold: share((p) => p.strong), italic: share((p) => p.emphasis),
     capitals,
-    centred: Math.abs((row.x0 + row.x1) / 2 - (left + right) / 2) < 6 && row.x0 > left + row.size,
+    centred: isCentred(row, left, right),
   };
+}
+
+/** With the same white on both sides. Where there is little of it, only exactly the same counts. */
+function isCentred({ x0, x1, size }: Row, left: number, right: number): boolean {
+  const offset = Math.abs((x0 + x1) / 2 - (left + right) / 2);
+  return (offset < 6 && x0 > left + size) || (offset < 1 && x0 > left + 2);
 }
 
 const isCapitals = (text: string) => (text.match(/\p{L}/gu)?.length ?? 0) > 2 && text === text.toUpperCase();

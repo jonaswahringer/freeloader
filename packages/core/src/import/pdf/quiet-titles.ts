@@ -1,6 +1,6 @@
 import type { Candidate, Look } from "./headings.ts";
 import { countWords, type Metrics } from "./layout.ts";
-import { opensStatement } from "./section-numbers.ts";
+import { opensNumberedStatement, opensStatement } from "./section-numbers.ts";
 
 /**
  * Some papers print titles without numbers in the size of their text or smaller: in
@@ -29,10 +29,14 @@ export function withQuietTitles(loud: readonly Candidate[], candidates: readonly
   ]);
 }
 
-/** The same between numbered titles: those that are printed like one of them have its level. */
-export function quietLevels(numbered: ReadonlyMap<Candidate, number>, candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
-  const quiet = repeated(candidates.filter((c) => !numbered.has(c) && isQuietTitle(c, metrics)));
-  return new Map(quiet.flatMap((candidate): [Candidate, number][] => {
+/**
+ * The same between numbered titles: those that are printed like one of them have its level.
+ * In `front` of the first one stand names as well, so there one alone says nothing.
+ */
+export function quietLevels(numbered: ReadonlyMap<Candidate, number>, candidates: readonly Candidate[], front: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
+  const quiet = candidates.filter((c) => !numbered.has(c) && isQuietTitle(c, metrics));
+  const several = repeated(quiet);
+  return new Map(quiet.filter((c) => several.includes(c) || (!front.includes(c) && !statesFormula(c))).flatMap((candidate): [Candidate, number][] => {
     const alike = [...numbered].filter(([title]) => keyOf(title.look) === keyOf(candidate.look)).map(([, level]) => level);
     return alike.length > 0 ? [[candidate, Math.min(...alike)]] : [];
   }));
@@ -50,14 +54,17 @@ function isQuietTitle({ look, rows, row, runIn, above, below, index, zoned: { co
     && (look.centred || Math.abs(row.x0 - column.left) < bodySize * 0.8)
     && (above === undefined || above > 1.3) && below !== undefined && below > 1.15
     && after.some((next) => Math.abs(next.size - bodySize) < 0.3 && (after.length < 4 || next.x1 - next.x0 > (column.right - column.left) * 0.5))
-    && countWords(after[0]!) > 1 && /^["“‘(]?\p{Lu}/u.test(after[0]!.text.trim()) && !/[=<>≤≥∈]/.test(text)
-    && text.length < 120 && /^\p{Lu}.*\p{L}{3}.*[^.:;,]$/u.test(text) && !opensStatement(text);
+    && countWords(after[0]!) > 1 && /^["“‘(]?\p{Lu}/u.test(after[0]!.text.trim())
+    && text.length < 120 && /^\p{Lu}.*\p{L}{3}.*[^.:;,]$/u.test(text) && !opensStatement(text) && !opensNumberedStatement(text);
 }
 
-/** Those whose look is found on three places and two pages. */
+/** Those whose look is found on three places and two pages. What states a formula doesn't count, but can be one of them. */
 function repeated(titles: readonly Candidate[]): Candidate[] {
+  const plain = titles.filter((c) => !statesFormula(c));
   return titles.filter(({ look }) => {
-    const alike = titles.filter((other) => keyOf(other.look) === keyOf(look));
+    const alike = plain.filter((other) => keyOf(other.look) === keyOf(look));
     return alike.length > 2 && new Set(alike.map(({ row }) => row.page)).size > 1;
   });
 }
+
+const statesFormula = ({ rows }: Candidate) => rows.some((row) => /[=<>≤≥∈]/.test(row.text));

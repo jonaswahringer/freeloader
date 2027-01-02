@@ -37,3 +37,25 @@ test("titles of one size: where the introduction is in small letters, those in c
   const pages = [[title("Introduction", 60), ...text(80), title("Related work", 150), ...text(170)], [title("METHODS", 60), ...text(80), title("RESULTS", 150), ...text(170)]];
   assert.deepEqual(await outline(...pages), ["1 Introduction", "1 Related work", "1 METHODS", "1 RESULTS"]);
 });
+
+test("quiet titles: one can end with a formula or fill most of its line, where others look the same", async () => {
+  const title = (words: string, length = words.length) => line(words, 120, { size: 9, bold: true, x: (PAGE.left + PAGE.right - length * 4.5) / 2 });
+  const start = title("Further data for", 23);
+  const formula = line(" V = 3E", 120, { size: 9, x: start.box.x1 });
+  const ended: PdfLine = { box: { ...start.box, x1: formula.box.x1 }, runs: [...start.runs, ...formula.runs] };
+  const wide = "The width of the stage between all of the smallest stars of them";
+  const titles = ["Data of the stars", "Data of the moons", "Data of the planets", wide].map((words) => title(words));
+  const pages = [...titles, ended].map((printed) => [...text(60), printed, ...text(146)]);
+  assert.deepEqual(await outline(...pages), ["Data of the stars", "Data of the moons", "Data of the planets", wide, "Further data for V = 3E"].map((words) => `1 ${words}`));
+});
+
+test("quiet titles: one in italics is a title where the numbered ones of a level look like it, and no statement", async () => {
+  const italic = (words: string, y: number) => line(words, y, { italic: true });
+  const section = (number: string, ...lines: PdfLine[]) => [line(number, 60, { bold: true }), ...text(84), ...lines];
+  const pages = [
+    section("1. STARS", italic("1.1. The large ones", 140), ...text(160), italic("1.2. The small ones", 220), ...text(240)),
+    section("2. MOONS", italic("What we can see of them", 140), ...text(160)),
+    section("3. PLANETS", italic("Bemerkung 3. Sie haben Monde", 140), ...text(160)),
+  ];
+  assert.deepEqual(await outline(...pages), ["1 1. STARS", "2 1.1. The large ones", "2 1.2. The small ones", "1 2. MOONS", "2 What we can see of them", "1 3. PLANETS"]);
+});
