@@ -51,3 +51,14 @@ test("section numbers: I after H is a letter, and alone a roman number before a 
   assert.equal(readNumber("I INTRODUCTION")?.kind, "roman");
   assert.equal(readNumber("I have seen it"), undefined);
 });
+
+test("section numbers: the parts of a supplement are counted on their own, below its title or in the style of the sections", () => {
+  const read = (text: string) => { const n = readNumber(text); return n && [n.kind, ...n.parts]; };
+  assert.deepEqual(read("S.1 Model"), ["supplement", 1]);
+  assert.deepEqual(read("S2.3 Data"), ["supplement", 2, 3]);
+  assert.equal(read("s1 model"), undefined);
+  assert.deepEqual(levels("big|1 Introduction", "big|2 Results", "bold|S.1 Model", "bold|S.2 Data"), ["1 1 Introduction", "1 2 Results", "2 S.1 Model", "2 S.2 Data"]);
+  assert.deepEqual(levels("big|1 Introduction", "big|2 Results", "big|S1 Model", "bold|S1.1 Data", "big|S2 Fit"), [
+    "1 1 Introduction", "1 2 Results", "1 S1 Model", "2 S1.1 Data", "1 S2 Fit",
+  ]);
+});

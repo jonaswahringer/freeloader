@@ -1,6 +1,7 @@
-/** The number in front of a title: "2.1", "IV.", "B", "Appendix C:", "3)". */
+/** The number in front of a title: "2.1", "IV.", "B", "Appendix C:", "3)", "S.1". */
 export interface SectionNumber {
-  kind: "decimal" | "roman" | "letter" | "small";
+  /** "S.1" and "S1.2" count the parts of a supplement. */
+  kind: "decimal" | "roman" | "letter" | "small" | "supplement";
   /** One for each level the number names: 2.1 is [2, 1]. */
   parts: number[];
   /** Characters it takes up, with its punctuation. */
@@ -14,14 +15,15 @@ export interface SectionNumber {
   also?: { kind: "letter"; parts: number[] };
 }
 
-const NUMBER = /^\s*(?:§\s*|(?:section|appendix)\s+)?(?:(\d{1,2}(?:\s?\.\s?\d{1,2})*)|([IVXL]{1,6})|([A-Z])((?:\.\d{1,2})*)|([a-z]))\s*([.:)]{0,2})(?=\s)\s*/i;
+const NUMBER = /^\s*(?:§\s*|(?:section|appendix)\s+)?(?:(S\.?)?(\d{1,2}(?:\s?\.\s?\d{1,2})*)|([IVXL]{1,6})|([A-Z])((?:\.\d{1,2})*)|([a-z]))\s*([.:)]{0,2})(?=\s)\s*/i;
 
 export function readNumber(text: string): SectionNumber | undefined {
   const match = NUMBER.exec(text);
   if (!match) return undefined;
-  const [all, decimal, roman, letter, deeper, , mark] = match;
+  const [all, supplement, decimal, roman, letter, deeper, , mark] = match;
   const rest = { length: all.length, isPunctuated: mark !== "", isItem: mark!.includes(")"), isAppendix: /^\s*appendix/i.test(all) };
-  if (decimal !== undefined) return { kind: "decimal", parts: decimal.split(".").map(Number), ...rest };
+  if (supplement?.startsWith("s")) return undefined;
+  if (decimal !== undefined) return { kind: supplement ? "supplement" : "decimal", parts: decimal.split(".").map(Number), ...rest };
   const sign = roman ?? letter;
   if (sign === undefined) return undefined;
   if (sign === sign.toLowerCase()) return mark ? { kind: "small", parts: [letterValue(sign)], ...rest } : undefined;
@@ -49,7 +51,7 @@ export interface Numbered {
   /** Whether that look differs from running text. */
   isDistinct: boolean;
   size: number;
-  /** Comes after a title that says "Appendix". */
+  /** Comes after a title that says "Appendix" or "Supplementary material". */
   isAppended?: boolean;
 }
 
@@ -102,8 +104,8 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
 
   function levelOfSingle({ kind, parts }: Reading, { number, look, isDistinct, isCapitals }: T): number | undefined {
     const value = parts[0]!;
-    // Letters in the very style of the sections are appendices. Below roman numbers, letters can look alike too.
-    const isAppendix = kind === "letter" && (number.isAppendix || (!number.isItem && look === top?.look && (top.kind === "decimal" || isCapitals === top.isCapitals)));
+    // Letters in the very style of the sections are appendices, and so is a supplement. Below roman numbers, letters can look alike too.
+    const isAppendix = (kind === "letter" || kind === "supplement") && (number.isAppendix || (!number.isItem && look === top?.look && (top.kind === "decimal" || isCapitals === top.isCapitals)));
     if (isAppendix || (!number.isItem && look === top?.look && kind === top.kind)) {
       return isNext(value, open[0]?.kind === kind ? open[0].value : 0) ? 1 : undefined;
     }

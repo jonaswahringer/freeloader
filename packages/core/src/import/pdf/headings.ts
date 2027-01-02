@@ -149,10 +149,10 @@ function isBelowNumber(row: Row, next: Row): boolean {
 // MARK: With numbers
 
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
-  // Below "Appendix" the parts are counted from the first one again.
+  // Below "Appendix" or "Supplementary material" the parts are counted from the first one again.
   let isAppended = false;
   const found = candidates.flatMap((candidate): (Numbered & { candidate: Candidate })[] => {
-    if (/^appendi(?:x|ces)$/i.test(candidate.row.text.trim())) isAppended = true;
+    if (/^(?:appendi(?:x|ces)|supplement(?:ary|al)?(?:\s+(?:materials?|information))?)$/i.test(candidate.row.text.trim())) isAppended = true;
     const number = readNumber(candidate.row.text);
     return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: isDistinct(candidate.look, metrics), size: candidate.look.size, isAppended }] : [];
   });
