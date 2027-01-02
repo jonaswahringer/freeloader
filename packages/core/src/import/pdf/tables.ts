@@ -9,6 +9,8 @@ export interface Table extends Grid {
   printed: readonly Row[];
   /** Tables that stand to the right of it, in the same rows. */
   beside?: readonly Grid[];
+  /** Text above or below the shorter ones of these, in rows that the longest one goes on in. */
+  texts?: readonly (readonly Row[])[];
 }
 
 interface Rule { x0: number; x1: number; y0: number; y1: number; isDouble?: boolean }
@@ -70,14 +72,17 @@ function readSides(sides: readonly Rule[][], rows: readonly Row[], shapes: reado
     const end = sides[i + 1] ? (line!.x1 + sides[i + 1]![0]!.x0) / 2 : Infinity;
     const parts = rest.map((row) => splitRow(row, end) ?? (row.x0 < end ? [row, undefined] : [undefined, row]));
     rest = parts.flatMap(([, right]) => right ?? []);
-    return stackedTables(parts.flatMap(([left]) => left ?? []), shapes.filter((b) => b.x0 > line!.x0 - 4 && b.x1 < line!.x1 + 4), width, () => true);
+    const own = parts.flatMap(([left]) => left ?? []);
+    return { own, tables: stackedTables(own, shapes.filter((b) => b.x0 > line!.x0 - 4 && b.x1 < line!.x1 + 4), width, () => true) };
   });
   // Each side has as many, or they are no tables that stand in rows.
-  if (stacks.some((tables) => tables.length !== stacks[0]!.length)) return [];
-  return stacks[0]!.map((first, i) => {
-    const beside = stacks.slice(1).map((tables) => tables[i]!);
+  if (stacks.some(({ tables }) => tables.length !== stacks[0]!.tables.length)) return [];
+  return stacks[0]!.tables.map((first, i) => {
+    const beside = stacks.slice(1).map(({ tables }) => tables[i]!);
     const lines = [first, ...beside].flatMap((table) => table.printed.map((row) => row.baseline));
-    return { ...first, beside, printed: printed.filter((row) => row.baseline >= Math.min(...lines) - 1 && row.baseline <= Math.max(...lines) + 1) };
+    const isAmong = (row: Row) => row.baseline >= Math.min(...lines) - 1 && row.baseline <= Math.max(...lines) + 1;
+    const texts = stacks.map(({ own, tables }) => own.filter((row) => isAmong(row) && !tables.some((table) => table.printed.includes(row))));
+    return { ...first, beside, texts: texts.filter((text) => text.length > 0), printed: printed.filter(isAmong) };
   });
 }
 

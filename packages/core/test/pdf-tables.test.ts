@@ -542,3 +542,13 @@ test("tables: a caption goes on where its lines stand far apart, and over a line
   assert.equal(blocks[0]!.kind, "caption");
   assert.equal(blocks[0]!.items[0]!.text, "The values that were measured in each of the first years, of which the last one was the best of all those");
 });
+
+test("tables: text below the shorter one of two tables that stand side by side stays", async () => {
+  const cells = (n: number, x: number): [string, number][] => [[`name ${n}`, x], [`${n}.5`, x + 90]];
+  const lines = [0, 1, 2, 3, 4, 5].flatMap((n) => row(100 + n * 13, ...cells(n, 65), ...(n < 4 ? cells(n + 20, 215) : [])));
+  const text = [line("Both were made in the same", 152, { x: 210 }), line("year by the same people.", 165, { x: 210 })];
+  const rules = [88, 104, 170].map((y) => rule(y, "stroke", 60, 195)).concat([88, 104, 143].map((y) => rule(y, "stroke", 205, 340)));
+  const blocks = await read([...lines, ...text], rules);
+  assert.deepEqual(blocks.filter((b) => b.kind === "table").map((b) => b.items.length), [6, 4]);
+  assert.ok(blocks.some((b) => b.items[0]!.text === "Both were made in the same year by the same people."), JSON.stringify(blocks.map((b) => b.items[0]!.text)));
+});
