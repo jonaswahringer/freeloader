@@ -506,3 +506,10 @@ test("tables: rows of cells with no line around them are a table right below the
   assert.deepEqual(await tablesIn([line(PROSE, 100), ...cells(140), line(PROSE, 220)], []), []);
   assert.deepEqual(await tablesIn([line(PROSE, 100), line("Table 1: Shares of each", 140, { x: 120 }), ...cells(160), line(PROSE, 196), line(PROSE, 208)], []), []);
 });
+
+test("tables: a caption in small capitals goes on in a line with few large ones", async () => {
+  const cells = [...row(160, ["alpha", 120], ["0.01", 200]), ...row(172, ["beta", 120], ["0.36", 200]), ...row(184, ["gamma", 120], ["0.25", 200])];
+  const blocks = await read([line("TABLE I", 110, { x: 180, size: 8 }), line("RESULTS FOR THE SEQUENCES OF A", 120, { x: 120, size: 8 }), line("CYCLIC CODE IN THE INTERVAL", 130, { x: 125, size: 6.4 }), line("[0, 12].", 140, { x: 180, size: 8 }), ...cells], []);
+  assert.equal(blocks.find((b) => b.kind === "caption")?.items[0]!.text, "RESULTS FOR THE SEQUENCES OF A CYCLIC CODE IN THE INTERVAL [0, 12].");
+  assert.equal(blocks.filter((b) => b.kind === "table").length, 1);
+});

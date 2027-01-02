@@ -199,7 +199,13 @@ function markTextCaptions({ rows, left, right }: Column, zones: readonly Zone[],
 function continuesCaption(a: Row, b: Row): boolean {
   // "The same as in" can go on with "Figure 2 but larger" on the next line.
   const isNext = captionType(b.text) !== undefined && (opensCaption(b.text) || /[.:!?]\s*$/.test(a.text));
-  return isAsLarge(a, b) && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+  return (isAsLarge(a, b) || areSmallCapitals(a, b)) && isSentences(b) && b.baseline - a.baseline < a.size * 1.6 && !isNext;
+}
+
+/** A line in small capitals with only a few large ones is measured by the small ones. */
+function areSmallCapitals(a: Row, b: Row): boolean {
+  const isLowerCase = (row: Row) => /\p{Ll}{2}/u.test(row.text);
+  return /\p{Lu}{2}/u.test(a.text) && !isLowerCase(a) && !isLowerCase(b) && Math.min(a.size, b.size) > Math.max(a.size, b.size) * 0.75;
 }
 
 /** In a justified line, the space after a sentence can be as wide as that between two cells. */
