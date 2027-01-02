@@ -96,6 +96,7 @@ function shapesAbove(graphics: readonly PdfGraphic[], rows: readonly Row[], plac
   // An underscore in a label can be drawn as well.
   const isSpeck = ({ x0, y0, x1, y1 }: Box) => Math.max(x1 - x0, y1 - y0) < bodySize * 0.5;
   const above = graphics.map((g) => fitStroke(g, place)).filter(({ box }) => box.y0 > place.y0 && box.y1 < place.y1 + bodySize && !isSpeck(box)).sort((a, b) => b.box.y1 - a.box.y1);
+  const tables = tablesAbovePictures(graphics, bodySize);
   const shapes: PdfGraphic[] = [];
   let top = place.y1;
   for (const shape of above) {
@@ -103,10 +104,23 @@ function shapesAbove(graphics: readonly PdfGraphic[], rows: readonly Row[], plac
     const isNext = shape.box.y1 > top - bodySize * (shapes.length === 0 ? 4 : 1);
     // A table ends with a line, and has words above it that are none of a drawing. A frame has a drawing right above its line.
     const isFoot = isRule(shape.box, place) && !above.some(({ box }) => Math.min(box.x1 - box.x0, box.y1 - box.y0) > bodySize && Math.abs(box.y1 - shape.box.y1) < bodySize);
-    if (!isNext && isFoot) break;
+    if ((!isNext && isFoot) || tables.some((table) => shape.box.y1 > table.y0 && shape.box.y1 < table.y1 + 1)) break;
     if (isNext || areLabels(rows.filter((row) => row.baseline > gap.y0 && row.baseline < gap.y1), gap, bodySize)) top = shapes.push(shape) === 1 ? shape.box.y0 : Math.min(top, shape.box.y0);
   }
   return shapes;
+}
+
+/** A table can end right above a picture: three lines or more with the same ends, from the first to the last. */
+function tablesAbovePictures(graphics: readonly PdfGraphic[], bodySize: number): Box[] {
+  const rules = graphics.map((g) => g.box).filter((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > bodySize * 5);
+  const pictures = graphics.filter((g) => g.kind === "image" && g.box.y1 - g.box.y0 > bodySize * 2);
+  return pictures.flatMap(({ box }) => {
+    const last = rules.find((rule) => box.y0 > rule.y0 && box.y0 < rule.y1 + bodySize && box.x0 > rule.x0 - bodySize && box.x1 < rule.x1 + bodySize);
+    const table = last ? rules.filter((rule) => rule.y1 <= last.y1 && Math.abs(rule.x0 - last.x0) < 1 && Math.abs(rule.x1 - last.x1) < 1) : [];
+    const y0 = Math.min(...table.map((rule) => rule.y0));
+    // A frame around another picture is none.
+    return table.length > 2 && !pictures.some((g) => g.box.y0 > y0 && g.box.y1 < box.y0) ? [{ ...last!, y0 }] : [];
+  });
 }
 
 const isRule = (box: Box, { x0, x1 }: Box) => box.y1 - box.y0 < 2 && box.x1 - box.x0 > (x1 - x0) * 0.3;
@@ -141,14 +155,16 @@ function readsAsText(rows: readonly Row[]): boolean {
 }
 
 /** Words drawn inside a figure: the small rows directly above its caption, or above what is drawn there. */
-export function markFigureText(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+export function markFigureText({ rows, graphics }: Column, zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+  const tables = tablesAbovePictures(graphics, bodySize);
+  const isInTable = (row: Row) => tables.some((table) => row.baseline > table.y0 && row.baseline < table.y1);
   rows.forEach((_, i) => {
     const zone = zones[i]!;
     const before = zones[i - 1];
     if (zone.type !== "caption" || zone.of !== "figure" || before === undefined || before.type === "caption") return;
     let at = i - 1;
     while (zones[at]?.type === "figure") at--;
-    while (at >= 0 && zones[at]?.type === "text" && rows[at]!.size < bodySize * 0.8) claim(at--, { type: "figure" });
+    while (at >= 0 && zones[at]?.type === "text" && rows[at]!.size < bodySize * 0.8 && !isInTable(rows[at]!)) claim(at--, { type: "figure" });
     // A chart's title is larger than its labels, and bold.
     if (at >= 0 && at < i - 1 && zones[at]?.type === "text" && rows[at]!.bold && rows[at]!.size < bodySize) claim(at, { type: "figure" });
   });

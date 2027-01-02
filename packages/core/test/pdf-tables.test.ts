@@ -390,3 +390,22 @@ test("tables: between lines under some columns, lines that would not fit into on
   const below = rule(133.5, "stroke", 170, 340);
   assert.deepEqual(await tablesIn(lines, [rule(88), rule(106), below, rule(160), ...upright]), [["Samples|Step|Training set|Testing set", "No. 1|weekly|First 40 weeks (83%)|Last 8 weeks (17%)", "No. 2|weekly|First 44 weeks (92%)|Last 4 weeks (8%)"]]);
 });
+
+test("tables: one right above a picture is no part of it, however small its type is", async () => {
+  const small = (y: number, ...cells: [string, number][]) => cells.map(([text, x]) => line(text, y, { x, size: 7.5 }));
+  const lines = [
+    ...small(70, ["Event", 70], ["First", 180], ["Second", 260]), ...small(84, ["Rain", 70], ["0.15", 180], ["0.20", 260]), ...small(98, ["Snow", 70], ["0.28", 180], ["0.44", 260]),
+    line("Figure 1. What was seen in the sky.", 215, { size: 9 }),
+  ];
+  const picture: PdfGraphic = { kind: "image", box: { x0: 65, x1: 335, y0: 105, y1: 200 } };
+  assert.deepEqual(await tablesIn(lines, [rule(60), rule(74), rule(88), rule(102), picture]), [["Event|First|Second", "Rain|0.15|0.20", "Snow|0.28|0.44"]]);
+});
+
+test("tables: a header between two lines is one right below a caption as small, and with no line at the foot", async () => {
+  const small = (y: number, ...cells: [string, number][]) => cells.map(([text, x]) => line(text, y, { x, size: 9 }));
+  const lines = [
+    line("Table 1. How much there is of each.", 78, { size: 9 }), ...small(91, ["amount of each sign", 120]),
+    ...small(104, ["0.50", 120], ["I-X-Y", 200]), ...small(115, ["0.25", 120], ["I-X-Z", 200]), ...small(126, ["0.75", 120], ["I-Y-Z", 200]),
+  ];
+  assert.equal((await tablesIn(lines, [rule(82), rule(94)]))[0]?.length, 4);
+});

@@ -49,8 +49,8 @@ export function findZones(column: Column, metrics: Metrics): Zone[] {
   markFigures(column, metrics, claim);
   markPanels(rows, graphics, width, metrics, claim);
   markCode(rows, zones, metrics, claim);
-  markCaptions(rows, zones, metrics, claim);
-  markFigureText(rows, zones, metrics, claim);
+  markCaptions(column, zones, metrics, claim);
+  markFigureText(column, zones, metrics, claim);
   for (const row of findContents(column)) claim(rows.indexOf(row), { type: "contents" });
   // Nobody can read a table as small as the numbers along the axes of a chart.
   const tables = findTables(rows, graphics, width, (row) => zones[rows.indexOf(row)] === TEXT && row.size > metrics.bodySize * 0.45);
@@ -176,7 +176,10 @@ function markCode(rows: readonly Row[], zones: readonly Zone[], { bodySize, lead
   });
 }
 
-function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+function markCaptions({ rows, graphics, left, right }: Column, zones: readonly Zone[], { bodySize }: Metrics, claim: Claim): void {
+  // A table begins with a line, and can be as small as its caption.
+  const rules = graphics.map((g) => g.box).filter((b) => b.y1 - b.y0 < 2 && b.x1 - b.x0 > (right - left) * 0.3);
+  const goesOn = (a: Row, b: Row) => continuesCaption(a, b) && !rules.some((rule) => rule.y0 > a.baseline && rule.y1 < b.baseline - b.size * 0.5);
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
     if (zones[i]!.type !== "text") continue;
@@ -186,7 +189,7 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
     // A bold line in small type directly above code is its caption, numbered or not.
     if (!of && row.bold && row.size < bodySize * 0.95) {
       let next = i + 1;
-      while (rows[next] && zones[next]!.type === "text" && continuesCaption(rows[next - 1]!, rows[next]!)) next++;
+      while (rows[next] && zones[next]!.type === "text" && goesOn(rows[next - 1]!, rows[next]!)) next++;
       if (zones[next]?.type === "code" && rows[next]!.top - rows[next - 1]!.bottom < bodySize * 2) of = "listing";
     }
     if (!of) continue;
@@ -195,7 +198,7 @@ function markCaptions(rows: readonly Row[], zones: readonly Zone[], { bodySize }
     claim(i, zone);
     const isBelowLabel = (next: Row) => isCaptionLabel(row.text) && next.cells.length === 1 && next.size < row.size + 0.15 && next.baseline - row.baseline < row.size * 1.8;
     if (rows[i + 1] && zones[i + 1]!.type === "text" && isBelowLabel(rows[i + 1]!)) claim(++i, zone);
-    while (rows[i + 1] && zones[i + 1]!.type === "text" && continuesCaption(rows[i]!, rows[i + 1]!)) claim(++i, zone);
+    while (rows[i + 1] && zones[i + 1]!.type === "text" && goesOn(rows[i]!, rows[i + 1]!)) claim(++i, zone);
   }
 }
 

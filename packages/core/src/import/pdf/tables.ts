@@ -101,7 +101,7 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
   });
   const taken = new Set(tables.flatMap((table) => table.printed));
   for (const rule of rules) {
-    const bands = aroundRule(rows, rule, (row) => isFree(row) && !taken.has(row));
+    const bands = aroundRule(rows, rule, rules, (row) => isFree(row) && !taken.has(row));
     if (!bands || isDrawing(marksIn(shapes, bands.flat(), bands[0]![0]!.size * 2), bands.flat())) continue;
     // Above regular rows, signs in the header can be raised or lowered.
     const isRegular = bands[1]!.length > 2 && !isFormula(bands[1]!, 0) && bands[1]!.every((row) => row.cells.length === bands[1]![0]!.cells.length);
@@ -154,16 +154,18 @@ function isAlgorithm(printed: readonly Row[]): boolean {
 }
 
 /** The rows of a table whose only line is the one below its header. */
-function aroundRule(rows: readonly Row[], rule: Rule, isFree: (row: Row) => boolean): Row[][] | undefined {
+function aroundRule(rows: readonly Row[], rule: Rule, rules: readonly Rule[], isFree: (row: Row) => boolean): Row[][] | undefined {
   // Groups of rows can stand further apart than lines of text.
   const fits = (row: Row | undefined, near: number): row is Row =>
     row !== undefined && isFree(row) && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * (row.cells.length > 2 ? 2.6 : 2);
   const next = rows.findIndex((row) => row.baseline > rule.y1);
   const isIndex = (row: Row) => neighbours(rows, row).some((other) => row.size < other.size * 0.85 && Math.abs(other.baseline - row.baseline) < other.size * 0.8);
+  // The words of a header between two lines can stand close to each other.
+  const isFramed = (row: Row | undefined) => row !== undefined && rules.some((other) => Math.abs(other.x0 - rule.x0) < 1 && Math.abs(other.x1 - rule.x1) < 1 && other.y1 < row.baseline && other.y1 > row.top - row.size);
   const [above, below]: [Row[], Row[]] = [[], []];
-  for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0) && (rows[i]!.cells.length > 1 || isIndex(rows[i]!)); i--) above.unshift(rows[i]!);
+  for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0) && (rows[i]!.cells.length > 1 || isIndex(rows[i]!) || isFramed(rows[i])); i--) above.unshift(rows[i]!);
   for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && (rows[i]!.cells.length > 1 || isWrapped(rows[i]!, below)); i++) below.push(rows[i]!);
-  return above.some((row) => row.cells.length > 1) && above.length > 0 && below.length > 0 ? [above, below] : undefined;
+  return (above.some((row) => row.cells.length > 1) || (isFramed(above[0]) && below.length > 2)) && above.length > 0 && below.length > 0 ? [above, below] : undefined;
 }
 
 /** Goes on with a cell of the row above, but not with the first one. */
