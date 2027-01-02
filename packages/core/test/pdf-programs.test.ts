@@ -68,3 +68,12 @@ test("programs: counted steps in the size of the text are code, with the caption
   assert.deepEqual(code(blocks).map((b) => b.items.length), [3]);
   assert.equal(blocks.filter((b) => b.kind === "caption").length, 1);
 });
+
+test("programs: running text is none, where its lines are counted in the margin or stand between lines below a title", async () => {
+  const words = ["The river comes down from the hills in the north and", "runs past the old mill, where the road ends today and", "nobody has lived for years. In spring the water is high", "and the fields beside it are wet until the early summer."];
+  const counted = words.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text, 100 + i * 12)]);
+  assert.deepEqual(code(await read(counted, [])), []);
+  const blocks = await read([line("Procedure 4 How to find the mill", 100), ...words.map((text, i) => line(text, 118 + i * 12))], [rule(88), rule(105), rule(160)]);
+  assert.deepEqual(code(blocks), []);
+  assert.ok(blocks.some((b) => b.kind === "paragraph" && /comes down .* early summer/.test(b.items[0]!.text)));
+});

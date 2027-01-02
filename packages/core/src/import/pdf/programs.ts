@@ -1,5 +1,5 @@
 import type { Box, PdfGraphic } from "./engine.ts";
-import type { Row } from "./layout.ts";
+import { countWords, type Row } from "./layout.ts";
 
 /** A program in words, as it floats in a paper: its title, and its steps, each on a line. */
 export interface Program { title: Row[]; steps: Row[] }
@@ -18,7 +18,7 @@ export function findPrograms(rows: readonly Row[], graphics: readonly PdfGraphic
     const isNear = (rule: Box | undefined): rule is Box => rule !== undefined && Math.abs(rule.y0 - row.baseline) < row.size * MOST_APART;
     const program = (from: Box | undefined, to: Box | undefined, title: Row[]) => {
       const steps = from && to && isAlike(from, to) ? between(from.y0, to.y0) : [];
-      return steps.length > 1 && !hasGap(steps) ? [{ title, steps }] : [];
+      return steps.length > 1 && !hasGap(steps) && !(areProse(steps) && areFull(steps)) ? [{ title, steps }] : [];
     };
     if (TITLE.test(row.text) && below[0]) {
       const title = between(row.baseline - 1, below[0].y0);
@@ -62,7 +62,7 @@ export function findCounted(rows: readonly Row[], bodySize: number): Program[] {
     else if (numbers[i] !== undefined) programs.push({ title: [], steps: [row] });
     else if (goesOn && row.size < bodySize * 0.95 && numbers[i - 1] !== undefined && row.x0 > before!.x0 + row.size) program!.push(row);
   });
-  return programs.filter(({ steps }) => steps.filter((row) => lineNumber(row) !== undefined && row.text.length > 4).length > 1);
+  return programs.filter(({ steps }) => !areProse(steps) && steps.filter((row) => lineNumber(row) !== undefined && row.text.length > 4).length > 1);
 }
 
 /** The small number before a line of code. It is as low as the line, unlike the mark of a note, and stands apart from it. */
@@ -71,6 +71,18 @@ function lineNumber({ cells, size, baseline }: Row): number | undefined {
   if (!number || !/^\d{1,3}\s*$/.test(number.text) || Math.abs(number.baseline - baseline) > size * 0.1) return undefined;
   const end = number.starts[number.text.trim().length - 1]! + number.size * 0.5;
   return !next || (number.size < next.size * 0.8 && next.starts[next.text.search(/\S/)]! - end > size * 0.3) ? Number(number.text) : undefined;
+}
+
+/** Most are whole phrases in words, as the lines of a manuscript or of a poem that are counted. Code has signs in it. */
+function areProse(steps: readonly Row[]): boolean {
+  const printed = steps.filter((step) => /\p{L}/u.test(step.text));
+  return printed.filter((step) => countWords(step) > 4 && !/[=(){}[\]<>_;:←]/.test(step.text)).length > printed.length * 0.6;
+}
+
+/** Most reach the edge at the right, as running text does. */
+function areFull(steps: readonly Row[]): boolean {
+  const right = Math.max(...steps.map((step) => step.x1));
+  return steps.filter((step) => right - step.x1 < step.size * 2).length > steps.length * 0.6;
 }
 
 const isCode = (steps: readonly Row[]) => steps.filter((step) => step.mono).length * 2 > steps.length;
