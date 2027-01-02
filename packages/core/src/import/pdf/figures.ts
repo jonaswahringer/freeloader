@@ -23,18 +23,21 @@ export function markFigures({ rows, graphics, left, right }: Column, { bodySize,
   const isEnd = (r: Row, above: Row | undefined) => above !== undefined && isLong(above) && isBody(r) && countWords(r) > 0 && Math.abs(r.x0 - left) < 1 && r.baseline - above.baseline < leading * bodySize * 1.2;
   const prose = new Set(rows.filter((r, i) => isLong(r) || isEnd(r, rows[i - 1])));
   const isProse = (r: Row) => prose.has(r);
+  const isNext = (r: Row, above: Row) => isAsLarge(r, above) && r.baseline - above.baseline < leading * bodySize * 1.2;
+  // "The same as in" can go on with "Figure 2. Dots are" on the next line.
+  const opensHere = (r: Row, above: Row | undefined) => opensCaption(r.text) && !(above && isNext(r, above) && countWords(above) > 3 && /[\p{L},]\s*$/u.test(above.text));
   /** Claims the caption that begins here, and says where it ends. */
   const claimCaption = (at: number, of: "figure" | "listing"): number => {
     const zone: Zone = { type: "caption", of };
     claim(at, zone);
     let n = at + 1;
-    while (rows[n] && isAsLarge(rows[n]!, rows[at]!) && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2 && !opensCaption(rows[n]!.text)) claim(n++, zone);
+    while (rows[n] && isAsLarge(rows[n]!, rows[at]!) && rows[n]!.baseline - rows[n - 1]!.baseline < leading * bodySize * 1.2 && !opensHere(rows[n]!, rows[n - 1])) claim(n++, zone);
     return n;
   };
   rows.forEach((caption, i) => {
     const above = rows[i - 1];
     const apart = !above || caption.baseline - above.baseline > leading * bodySize * 1.2 || !isProse(above);
-    if (!apart || !opensCaption(caption.text) || captionType(caption.text) !== "figure") return;
+    if (!apart || !opensHere(caption, above) || captionType(caption.text) !== "figure") return;
     const floor = rows.slice(0, i).filter(isProse).at(-1)?.baseline ?? 0;
     const shapes = drawnAbove(i, floor);
     if (shapes.length === 0) {

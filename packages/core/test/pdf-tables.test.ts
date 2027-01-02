@@ -434,3 +434,20 @@ test("tables: rows in small type stand no further apart than those around them",
   const lines = [...row(100, ["Name", 70], ["Left", 180], ["Right", 260]), ...small(128, ["a + b", 70], ["c", 180], ["d", 260]), ...small(156, ["a - b", 70], ["e", 180], ["f", 260]), ...row(180, ["alpha", 70], ["1.5", 180], ["2.5", 260])];
   assert.deepEqual(await tablesIn(lines, [rule(88), rule(190)]), [["Name|Left|Right", "a + b|c|d", "a - b|e|f", "alpha|1.5|2.5"]]);
 });
+
+test("tables: below a header in words with one line, names in the middle of their two lines go on", async () => {
+  const lines = [
+    ...row(100, ["nothing", 130], ["length", 200], ["weight", 270]),
+    ...row(118, ["impossible", 130], ["slow", 200], ["slow", 270]), ...row(124, ["Ones", 70]), ...row(130, ["now", 130], ["(1)", 200], ["(2)", 270]),
+    ...row(148, ["impossible", 130], ["fast", 200], ["slow", 270]), ...row(154, ["Twos", 70]), ...row(160, ["now", 130], ["(3)", 200], ["(4)", 270]),
+  ];
+  const [table] = await tablesIn(lines, [rule(105)]);
+  assert.deepEqual(table?.map((r) => r.split("|")[0]).filter(Boolean), ["Ones", "Twos"]);
+});
+
+test("tables: one below a caption whose last line opens with the name of another figure is no drawing", async () => {
+  const caption = ["Figure 6. The same for all of the other ones that we have seen, in two colours,", "with a line for each of them that goes from the left to the right, and with the", "values of the years before and after it, where there are any, all drawn as in", "Figure 5. See the text."];
+  const drawing: PdfGraphic = { kind: "fill", box: { x0: 100, x1: 300, y0: 5, y1: 25 } };
+  const lines = [...caption.map((text, i) => line(text, 50 + i * 9, { size: 8 })), ...row(112, ["Name", 70], ["Value", 260]), ...row(130, ["alpha", 70], ["1.5", 260]), ...row(143, ["beta", 70], ["2.5", 260])];
+  assert.deepEqual(await tablesIn(lines, [drawing, rule(100), rule(117), rule(148)]), [["Name|Value", "alpha|1.5", "beta|2.5"]]);
+});

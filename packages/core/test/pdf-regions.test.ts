@@ -96,3 +96,9 @@ test("regions: a table between lines set in from both edges goes across, though 
   // Between two lines over the whole page, such as those at its head and foot, there can be columns.
   assert.deepEqual(read(columns(180, 10), [rule(30, 465, 90), rule(30, 465, 320)]), ["left 10", "right 10"]);
 });
+
+test("regions: a table with long cells that go over the gutter goes across, also between lines over the whole page", () => {
+  const rule = (y0: number): PdfGraphic => ({ kind: "stroke", box: { x0: 32, x1: 463, y0, y1: y0 + 1 } });
+  const table = [0, 1, 2].flatMap((i) => [line("Name", 104 + i * 12, { x: 40 }), line("what this name says about all of them", 104 + i * 12, { x: 205 })]);
+  assert.deepEqual(read([...table, ...columns(180, 10)], [rule(90), rule(135)]), ["full 6", "left 10", "right 10"]);
+});

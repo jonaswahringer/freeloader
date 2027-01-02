@@ -196,14 +196,16 @@ function markedSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[],
 function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], gutter: Gutter): Span[] {
   const { x0, x1, bodySize } = gutter;
   const width = gutter.right - gutter.left;
-  const crosses = (box: Box) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize
-    && (box.x1 - box.x0 > width * 0.7 || Math.abs((box.x0 + box.x1) / 2 - (x0 + x1) / 2) < width * 0.1);
+  const isOver = (box: Box) => box.x0 < x0 - bodySize && box.x1 > x1 + bodySize;
+  const crosses = (box: Box) => isOver(box) && (box.x1 - box.x0 > width * 0.7 || Math.abs((box.x0 + box.x1) / 2 - (x0 + x1) / 2) < width * 0.1);
   // A line of text that begins at the edge of the page needs to go no further than into the next column.
   const isWide = lines.map(({ box }) => crosses(box) || (Math.abs(box.x0 - gutter.left) < 2 && box.x1 > x1 + bodySize * 3));
   const isText = (l: PdfLine) => Math.abs(l.runs[0]!.size - bodySize) < 0.3 && l.box.x1 - l.box.x0 > (x0 - gutter.left) * 0.75;
   const prose = lines.filter((l, i) => !isWide[i] && (isText(l) || isInBlock(l, lines, gutter)));
   const proseIn = ({ y0, y1 }: Span) => prose.filter((l) => middle(l) > y0 && middle(l) < y1);
   const isClear = (span: Span) => proseIn(span).length === 0;
+  // Long cells can begin anywhere and go over the gutter, as no line of a column does.
+  const isOverGutter = (span: Span) => proseIn(span).every(({ box }) => isOver(box));
   // The last line of a text that goes across can be as long as a line of a column.
   const hasColumns = (span: Span) => proseIn(span).length > 1;
 
@@ -218,7 +220,7 @@ function wideSpans(lines: readonly PdfLine[], graphics: readonly PdfGraphic[], g
   rules.forEach((rule, i) => {
     const next = rules.slice(i + 1).find((r) => Math.abs(r.x0 - rule.x0) < 3 && Math.abs(r.x1 - rule.x1) < 3);
     const between = next && { y0: rule.y0, y1: next.y1 };
-    if (between && (isClear(between) || isSetIn(rule, between)) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
+    if (between && (isOverGutter(between) || isSetIn(rule, between)) && lines.some((l) => middle(l) > between.y0 && middle(l) < between.y1)) across.push(between);
   });
 
   across.push(...markedSpans(lines, graphics, gutter));

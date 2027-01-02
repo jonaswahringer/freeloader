@@ -109,7 +109,9 @@ function stackedTables(rows: readonly Row[], shapes: readonly Box[], width: numb
     if (!bands || isDrawing(marksIn(shapes, bands.flat(), bands[0]![0]!.size * 2), bands.flat())) continue;
     // Above regular rows, signs in the header can be raised or lowered.
     const isRegular = bands[1]!.length > 2 && !isFormula(bands[1]!, 0) && bands[1]!.every((row) => row.cells.length === bands[1]![0]!.cells.length);
-    const mostTight = isRegular ? 1 : 0;
+    // No formula stands below several names in words.
+    const isNamed = bands[0]!.some((row) => row.cells.length > 2 && row.cells.every((cell) => /\p{L}{3}/u.test(cell.text)));
+    const mostTight = isRegular || isNamed ? 1 : 0;
     const table = readPart({ bands, top: rule, mostTight, isLined: false }, shapes);
     if (!table || table.printed.some((row) => neighbours(rows, row).some((other) => taken.has(other)))) continue;
     tables.push(table);
@@ -164,11 +166,13 @@ function aroundRule(rows: readonly Row[], rule: Rule, rules: readonly Rule[], is
     row !== undefined && isFree(row) && row.x0 > rule.x0 - 4 && row.x1 < rule.x1 + 4 && Math.abs(row.baseline - near) < row.size * (row.cells.length > 2 ? 2.6 : 2);
   const next = rows.findIndex((row) => row.baseline > rule.y1);
   const isIndex = (row: Row) => neighbours(rows, row).some((other) => row.size < other.size * 0.85 && Math.abs(other.baseline - row.baseline) < other.size * 0.8);
+  // A cell in the middle of two lines.
+  const isMiddle = (row: Row) => row.cells.length === 1 && neighbours(rows, row).some((other) => isBeside(row, other));
   // The words of a header between two lines can stand close to each other.
   const isFramed = (row: Row | undefined) => row !== undefined && rules.some((other) => Math.abs(other.x0 - rule.x0) < 1 && Math.abs(other.x1 - rule.x1) < 1 && other.y1 < row.baseline && other.y1 > row.top - row.size);
   const [above, below]: [Row[], Row[]] = [[], []];
   for (let i = next - 1; next > 0 && fits(rows[i], above[0]?.baseline ?? rule.y0) && (rows[i]!.cells.length > 1 || isIndex(rows[i]!) || isFramed(rows[i])); i--) above.unshift(rows[i]!);
-  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && (rows[i]!.cells.length > 1 || isWrapped(rows[i]!, below)); i++) below.push(rows[i]!);
+  for (let i = next; next >= 0 && fits(rows[i], below.at(-1)?.baseline ?? rule.y1) && (rows[i]!.cells.length > 1 || isMiddle(rows[i]!) || isWrapped(rows[i]!, below)); i++) below.push(rows[i]!);
   return (above.some((row) => row.cells.length > 1) || (isFramed(above[0]) && below.length > 2)) && above.length > 0 && below.length > 0 ? [above, below] : undefined;
 }
 
