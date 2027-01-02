@@ -59,12 +59,16 @@ export function markHeadings(columns: readonly ZonedColumn[], metrics: Metrics):
   let id = 0;
   const taken = new Set<Row>();
   for (const candidate of candidates) {
-    if (taken.has(candidate.row)) continue;
+    // One line can end a title and open another, but is cut only once.
+    if (taken.has(candidate.row) || (candidate.runIn && taken.has(candidate.runIn.printed))) continue;
     inside = numbered.get(candidate) ?? inside;
     const level = plain ? plain.get(candidate) : numbered.get(candidate) ?? (candidate === title ? 1 : candidate.isOpening ? lowest : unnumberedLevel(candidate, known, front.includes(candidate), metrics, inside) ?? between?.get(candidate));
     if (plain ? !plain.has(candidate) : level === undefined) continue;
     id++;
-    if (candidate.runIn) separate(candidate, candidate.runIn);
+    if (candidate.runIn) {
+      separate(candidate, candidate.runIn);
+      taken.add(candidate.runIn.printed);
+    }
     for (const row of candidate.rows) {
       taken.add(row);
       candidate.zoned.zones[candidate.zoned.column.rows.indexOf(row)] = { type: "heading", id, level };
@@ -95,7 +99,7 @@ function candidatesIn(zoned: ZonedColumn, metrics: Metrics): Candidate[] {
     if (title && rest) return [{ row: title, zoned, index, rows: [title], look: lookOf(title, column), above, below: undefined, runIn: { printed: row, rest } }];
     const next = column.rows[index + 1];
     const isFull = column.right - row.x1 < metrics.bodySize;
-    const [end, text] = (isFull && next && zones[index + 1]!.type === "text" && readNumber(row.text)?.isPunctuated ? splitContinued(row, next) : undefined) ?? [];
+    const [end, text] = (isFull && next && zones[index + 1]!.type === "text" && readNumber(row.text)?.isPunctuated && !readNumber(next.text)?.isPunctuated ? splitContinued(row, next) : undefined) ?? [];
     if (end && text) return [{ row, zoned, index, rows: [row, end], look: lookOf(row, column), above, below: undefined, runIn: { printed: next!, rest: text } }];
     const [opening, after] = (!isPoint && (above === undefined || above > 1.2) ? splitBoldOpening(row) : undefined) ?? [];
     if (opening && after) return [{ row: opening, zoned, index, rows: [opening], look: lookOf(opening, column), above, below: undefined, runIn: { printed: row, rest: after }, isOpening: true }].filter((c) => above === undefined || above > 1.5 || isDashed(c));
@@ -119,8 +123,8 @@ function isEntry(row: Row, column: Column): boolean {
 function goesOn(rows: readonly Row[], next: Row, column: Column, look: Look, metrics: Metrics): boolean {
   const last = rows[rows.length - 1]!;
   if (next.baseline - last.baseline >= look.size * Math.max(1.5, metrics.leading * 1.15)) return false;
-  // "2.1" below "2" opens a title of its own.
-  if (isBelowNumber(rows[0]!, next) || opensNumberedStatement(next.text)) return false;
+  // "2.1" below "2" opens a title of its own, and so does "2.2" below "2.1".
+  if (isBelowNumber(rows[0]!, next) || countsOn(rows[0]!, next) || opensNumberedStatement(next.text)) return false;
   // Right below the first word after the number.
   const isUnder = rows[0]!.cells.length === 2 && Math.abs(next.x0 - rows[0]!.cells[1]!.box.x0) < 1;
   if (isDistinct(look, metrics)) {
@@ -146,6 +150,13 @@ function isBelowNumber(row: Row, next: Row): boolean {
   return inner.parts.length === outer.parts.length + 1 && outer.parts.every((part, i) => part === inner.parts[i]);
 }
 
+/** Whether two rows open with section numbers that follow each other, such as "2.1" and "2.2". */
+function countsOn(row: Row, next: Row): boolean {
+  const [one, other] = [readNumber(row.text), readNumber(next.text)];
+  if (!one || other?.kind !== one.kind || other.parts.length !== one.parts.length || !(other.isPunctuated || other.parts.length > 1)) return false;
+  return other.parts.every((part, i) => part === one.parts[i]! + (i === one.parts.length - 1 ? 1 : 0));
+}
+
 // MARK: With numbers
 
 function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): Map<Candidate, number> {
@@ -156,7 +167,7 @@ function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): M
     if (/^(?:appendi(?:x|ces)|supplement(?:ary|al)?(?:\s+(?:materials?|information))?)$/i.test(candidate.row.text.trim())) isAppended = true;
     const number = readNumber(candidate.row.text);
     const isPlain = !isDistinct(candidate.look, metrics);
-    if (isPlain && (hasLargeTitles || isStep(candidate, number))) return [];
+    if ((isPlain && hasLargeTitles) || isStep(candidate, number, metrics)) return [];
     return number && isApart(candidate, number, metrics) && readsAsTitle(candidate, number, metrics) ? [{ number, candidate, look: `${keyOf(candidate.look)} ${hasLikeNumber(candidate, number)}`, isCapitals: candidate.look.capitals, isDistinct: !isPlain, size: candidate.look.size, isAppended }] : [];
   });
   return new Map(sequences(found).map(({ item, level }) => [item.candidate, level]));
@@ -169,9 +180,9 @@ function haveLargeTitles(candidates: readonly Candidate[], { largestText }: Metr
   return large.some((key) => large.filter((other) => other === key).length > 2);
 }
 
-/** One of several steps right below each other, with no text between them. Two of them are some only from the first one on, as a section can be empty. */
-function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNumber | undefined): boolean {
-  if (number?.parts.length !== 1) return false;
+/** One of several steps right below each other, with no text between them. Two of them in the type of the text are some only from the first one on, as a section can be empty. */
+function isStep({ zoned: { column }, index, rows, look }: Candidate, number: SectionNumber | undefined, metrics: Metrics): boolean {
+  if (number?.parts.length !== 1 || look.size > metrics.largestText * 1.05) return false;
   const counts = (row: Row | undefined, value: number) => {
     const other = row && readNumber(row.text);
     return other?.kind === number.kind && other.parts.length === 1 && other.parts[0] === value;
@@ -179,7 +190,7 @@ function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNu
   let [before, after] = [0, 0];
   while (counts(column.rows[index - 1 - before], number.parts[0]! - 1 - before)) before++;
   while (counts(column.rows[index + rows.length + after], number.parts[0]! + 1 + after)) after++;
-  return before + after > 1 || (before + after === 1 && number.parts[0]! - before === 1);
+  return before + after > 1 || (!isDistinct(look, metrics) && before + after === 1 && number.parts[0]! - before === 1);
 }
 
 /** Whether the number is as bold as its title. That of a point in a list often is not. */

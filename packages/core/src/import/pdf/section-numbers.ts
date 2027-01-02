@@ -57,6 +57,8 @@ export interface Numbered {
 
 type Kind = SectionNumber["kind"];
 interface Reading { kind: Kind; parts: number[] }
+/** A number that later ones can be below. `isFirst` if it is the first part of its title's number: "A", and not the 1 of "A.1". */
+interface Open { kind: Kind; value: number; isFirst: boolean }
 
 /** Some numbers may be missing where a title was not seen. */
 const MOST_MISSING = 2;
@@ -72,7 +74,7 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
   const top = outermost(items);
   const out: { item: T; level: number }[] = [];
   /** The open number of each level, outermost first. */
-  const open: { kind: Kind; value: number }[] = [];
+  const open: Open[] = [];
   /** The level of titles with one number, by kind and look. */
   const levels = new Map<string, number>();
   let isInAppendix = false;
@@ -82,11 +84,13 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
     // "I" after "H" is a letter.
     const follows = ({ kind, parts }: Reading) => open.some((o) => o.kind === kind && o.value + 1 === parts[0]);
     for (const reading of readingsOf(item).sort((a, b) => Number(follows(b)) - Number(follows(a)))) {
-      const level = reading.parts.length > 1 ? levelOfParts(reading.parts) : levelOfSingle(reading, item);
+      const level = reading.parts.length > 1 ? levelOfParts(reading) : levelOfSingle(reading, item);
       if (level === undefined) continue;
       open.length = Math.min(open.length, level - 1);
-      while (open.length < level - 1) open.push({ kind: reading.kind, value: reading.parts[open.length] ?? 1 });
-      open.push({ kind: reading.kind, value: reading.parts[reading.parts.length - 1]! });
+      const { kind, parts } = reading;
+      const outside = level - parts.length;
+      while (open.length < level - 1) open.push({ kind, value: parts[open.length - outside] ?? 1, isFirst: open.length === outside });
+      open.push({ kind, value: parts[parts.length - 1]!, isFirst: parts.length === 1 });
       out.push({ item, level });
       break;
     }
@@ -94,9 +98,11 @@ export function sequences<T extends Numbered>(items: readonly T[]): { item: T; l
   return out;
 
   /** "2.1" says itself how deep it is. The title above it may not have been seen, but can't be a later one. */
-  function levelOfParts(parts: readonly number[]): number | undefined {
-    const level = parts.length;
-    const [value, above] = [parts[level - 1]!, parts[level - 2]!];
+  function levelOfParts({ kind, parts }: Reading): number | undefined {
+    // "A.1" is below "A", which can itself stand below "I".
+    const outside = open.map((o) => o.isFirst && o.kind === kind && (o.value === parts[0] || o.value + 1 === parts[0])).lastIndexOf(true);
+    const level = Math.max(0, outside) + parts.length;
+    const [value, above] = [parts[parts.length - 1]!, parts[parts.length - 2]!];
     const [parent, sibling] = [open[level - 2], open[level - 1]];
     if (parent !== undefined && above !== parent.value) return above === parent.value + 1 && isNext(value, 0) ? level : undefined;
     return isNext(value, sibling?.value ?? 0) ? level : undefined;

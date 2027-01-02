@@ -62,3 +62,9 @@ test("section numbers: the parts of a supplement are counted on their own, below
     "1 1 Introduction", "1 2 Results", "1 S1 Model", "2 S1.1 Data", "1 S2 Fit",
   ]);
 });
+
+test("section numbers: a letter with a number is below the letter, wherever that stands", () => {
+  assert.deepEqual(levels("big|I. Methods", "bold|A. Samples", "text|A.1. Collection", "text|A.2. Storage", "bold|B. Measures", "text|B.1. Tools", "big|II. Results"), [
+    "1 I. Methods", "2 A. Samples", "3 A.1. Collection", "3 A.2. Storage", "2 B. Measures", "3 B.1. Tools", "1 II. Results",
+  ]);
+});

@@ -85,3 +85,10 @@ test("titles of one size: one that comes again and again between others makes th
   const pages = [0, 1, 2].map((n) => names.slice(n * 2, n * 2 + 2).flatMap((name, i) => [line(name, 60 + i * 100, { size: 12, bold: true }), ...text(80 + i * 100)]));
   assert.deepEqual(await outline(...pages), names.map((name) => `1 ${name}`));
 });
+
+test("titles of one size: a few that come again do not make the others the names of speakers", async () => {
+  const names = ["Forecast", "Summary", "Summary", "Notes", "Findings", "Summary", "Notes", "Notes"];
+  const title = (words: string, y: number) => line(words, y, { size: 12, bold: true });
+  const pages = [0, 2, 4, 6].map((i) => [title(names[i]!, 100), ...text(126), title(names[i + 1]!, 240), ...text(266)]);
+  assert.deepEqual(await outline(...pages), names.map((name) => `1 ${name}`));
+});

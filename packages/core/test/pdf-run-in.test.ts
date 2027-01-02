@@ -86,3 +86,15 @@ test("run-in titles: words in bold that open paragraphs can hold digits, and lab
   assert.equal((await open("Step", "Case", "Equation")).length, 3);
   assert.equal((await open("Program 2", "Program 4", "Algorithm 1")).length, 3);
 });
+
+test("run-in titles: below a title that fills its line, one with a number of its own is another", async () => {
+  const bold = (text: string, y: number) => line(text, y, { bold: true });
+  const long = "2. A long title with many more words, which ends at the edge";
+  const lines = [bold("1. Introduction", 60), line("Some text comes first.", 90), bold(long, 150), runIn("3. Methods.", "This is printed once", 190), line("and goes on here.", 202), bold("4. Results", 260), line("The text before the last", 290), line("The last line.", 302)];
+  const engine: PdfEngine = { open: async () => ({ pageCount: 1, page: async () => ({ ...PAGE, lines, graphics: [] }), drawing: async () => "<svg/>", close: () => {} }) };
+  const book = valid(await importPdf(new Uint8Array([1]), engine, { name: "book.pdf" }));
+  const text = book.chapters.flatMap((c) => c.sections.flatMap((s) => s.blocks)).map(blockText).join(" ");
+  assert.deepEqual(book.chapters.map((c) => c.title), ["1. Introduction", long, "3. Methods.", "4. Results"]);
+  assert.equal(text.split("This is printed once").length, 2);
+  assert.match(text, /The last line\.$/);
+});

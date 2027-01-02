@@ -122,3 +122,14 @@ test("notes: small print with a line as wide as itself between its rows is a tab
   const texts = await read({ lines: USUAL }, { lines, graphics: [rule(490, 90, 300), rule(504, 90, 300), rule(528, 90, 300)] });
   assert.deepEqual(texts.map((t) => t.split(" ")[0]), ["paragraph", "table"]);
 });
+
+test("notes: a power in a title is not the number of a note", async () => {
+  const join = (...parts: PdfLine[]): PdfLine => ({ box: { ...parts[0]!.box, x1: parts.at(-1)!.box.x1 }, runs: parts.flatMap((part) => part.runs) });
+  const raise = (before: string, y: number, size: number, bold = false) => { const first = line(before, y, { size, bold }); return join(first, line("4", y - 4, { size: size * 0.6, bold, x: first.box.x1 })); };
+  const note = line("4", 496, { size: 5 });
+  const texts = await read({
+    lines: [raise("1. Why f(x)", 60, 14, true), ...USUAL, raise("It was found by us", 250, 10), join(note, line(" In the summer.", 500, { size: 8, x: note.box.x1 }))],
+    graphics: [rule(486)],
+  });
+  assert.deepEqual(texts.slice(-2), ["paragraph It was found by us4", "footnote In the summer."]);
+});

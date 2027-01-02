@@ -207,3 +207,13 @@ test("headings: plain numbered titles are some where one of them has no text bel
   const found = await titles([line("1. Introduction", 60), ...text(84), line("2. Methods", 130), line("3. Results", 154), ...text(178), line("4. Outlook", 224), ...text(248)]);
   assert.deepEqual(found.map((title) => title.trim()), ["1. Introduction", "2. Methods", "3. Results", "4. Outlook"]);
 });
+
+test("headings: two that count on right below each other are two", async () => {
+  const found = await titles(paper(names, [bold("2.1. Fresh samples", 144), bold("2.2. Frozen samples", 158), full("All of them", 184), full("were new", 196)]));
+  assert.deepEqual(found.filter((title) => title.startsWith("  2.")), ["  2.1. Fresh samples", "  2.2. Frozen samples"]);
+});
+
+test("headings: steps in bold right below each other are none", async () => {
+  const found = await titles([full("Some text", 60), full("goes on", 72), bold("1. Open the cover", 110), bold("2. Lift the lever", 129), bold("3. Close the cover", 148), full("More text", 190), full("goes on", 202)]);
+  assert.ok(!found.some((title) => /cover|lever/.test(title)), found.join(" | "));
+});

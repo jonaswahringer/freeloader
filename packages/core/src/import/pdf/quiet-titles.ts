@@ -100,7 +100,7 @@ function areSpeakers(titles: readonly Candidate[], candidates: readonly Candidat
     if (before && before.part === part && before.at < at - 1) back.add(name);
     last.set(name, { at: at++, part });
   }
-  return back.size * 2 >= last.size;
+  return back.size * 2 > last.size;
 }
 
 const statesFormula = ({ rows }: Candidate) => rows.some((row) => /[=<>≤≥∈]/.test(row.text));
