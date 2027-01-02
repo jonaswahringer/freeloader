@@ -85,6 +85,8 @@ test("programs: lines counted in the margin run on without their numbers, and co
   assert.ok(blocks.some((b) => b.items[0]!.text === words.join(" ")), blocks.map((b) => b.items[0]!.text).join("\n"));
   const query = ["SELECT name FROM people WHERE age IS NULL", "UNION SELECT name FROM places WHERE size IS NULL", "ORDER BY name ASC LIMIT ten OFFSET five ROWS"];
   assert.equal(code(await read(counted(query, { mono: true }), [])).length, 1);
+  const nested = words.flatMap((text, i) => [line(`${i + 1}`, 100 + i * 12, { size: 6, x: PAGE.left - 10 }), line(text.toLowerCase().slice(0, 50), 100 + i * 12, { x: PAGE.left + i * 10 })]);
+  assert.equal(code(await read(nested, [])).length, 1);
   const steps = ["Pick the first node of the whole graph", "Mark all of the nodes that are near it", "Stop when there are no more nodes left"];
   assert.equal(code(await read(counted(steps), [])).length, 1);
 });

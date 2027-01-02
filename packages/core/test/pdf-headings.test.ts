@@ -196,6 +196,12 @@ test("headings: a title of three letters is one, like the numbered ones", async 
   assert.ok(found.includes("Ink"), found.join(" | "));
 });
 
+test("headings: two counted steps right below each other are none", async () => {
+  const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
+  const found = await titles([...text(60), line("1. Open the cover", 96), line("2. Lift the lever", 120), ...text(144)]);
+  assert.ok(!found.some((title) => /cover|lever/.test(title)), found.join(" | "));
+});
+
 test("headings: plain numbered titles are some where one of them has no text below it", async () => {
   const text = (y: number) => [full("Some text", y), full("goes on", y + 12)];
   const found = await titles([line("1. Introduction", 60), ...text(84), line("2. Methods", 130), line("3. Results", 154), ...text(178), line("4. Outlook", 224), ...text(248)]);

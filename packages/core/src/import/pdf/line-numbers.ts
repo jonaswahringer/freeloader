@@ -38,12 +38,13 @@ export function withoutLineNumbers(rows: readonly Row[], cut: (row: Row, x: numb
 /** Notes and the steps of a program are counted as well, but not many of them go on in the next line. */
 const FEWEST = 4;
 
-/** Phrases of which most reach the edge at the right and many go on from the line above, as no list and no code does. */
+/** Phrases that begin below each other, of which most reach the edge at the right and many go on from the line above, as no list and no code does. */
 export function isRunningText(rows: readonly Row[]): boolean {
   const printed = rows.filter((row) => !row.mono && /\p{L}/u.test(row.text));
   const right = Math.max(...printed.map((row) => row.x1));
   const isMore = (share: number, test: (row: Row) => boolean) => printed.filter(test).length > printed.length * share;
-  return printed.length * 2 > rows.length
+  const startOf = (row: Row) => lineNumber(row)?.textAt ?? row.x0;
+  return printed.length * 2 > rows.length && printed.some((first) => isMore(0.7, (row) => Math.abs(startOf(row) - startOf(first)) < 1))
     && isMore(0.6, (row) => (row.text.match(/\p{L}{2,}/gu)?.length ?? 0) > 4 && right - row.x1 < row.size * 6)
     && isMore(0.4, (row) => /^\s*(?:\d+\s+)?\p{Ll}/u.test(row.text));
 }

@@ -165,11 +165,11 @@ function numberedHeadings(candidates: readonly Candidate[], metrics: Metrics): M
 /** Several titles in one large type without numbers. Then what is counted in the type of the text is no title. */
 function haveLargeTitles(candidates: readonly Candidate[], { largestText }: Metrics): boolean {
   const isTitle = (text: string) => /^(?=\p{Lu}).*\p{L}{3}/u.test(text) && !/[=<>|]|[.,;:]$/.test(text);
-  const large = candidates.filter((c) => c.look.size >= largestText * 1.3 && isParted(c) && !readNumber(c.row.text) && isTitle(c.row.text.trim())).map(({ look }) => keyOf(look));
+  const large = candidates.filter((c) => c.look.size >= largestText * 1.15 && isParted(c) && !readNumber(c.row.text) && isTitle(c.row.text.trim())).map(({ look }) => keyOf(look));
   return large.some((key) => large.filter((other) => other === key).length > 2);
 }
 
-/** One of three steps or more right below each other, with no text between them. */
+/** One of several steps right below each other, with no text between them. Two of them are some only from the first one on, as a section can be empty. */
 function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNumber | undefined): boolean {
   if (number?.parts.length !== 1) return false;
   const counts = (row: Row | undefined, value: number) => {
@@ -179,7 +179,7 @@ function isStep({ zoned: { column }, index, rows }: Candidate, number: SectionNu
   let [before, after] = [0, 0];
   while (counts(column.rows[index - 1 - before], number.parts[0]! - 1 - before)) before++;
   while (counts(column.rows[index + rows.length + after], number.parts[0]! + 1 + after)) after++;
-  return before + after > 1;
+  return before + after > 1 || (before + after === 1 && number.parts[0]! - before === 1);
 }
 
 /** Whether the number is as bold as its title. That of a point in a list often is not. */
